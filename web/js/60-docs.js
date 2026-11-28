@@ -96,6 +96,7 @@ function announceSearch() {
   const empty = searching && areas && !hits && !searchPending()
   const se = $('searchEmpty')
   if (se) se.hidden = !empty
+  $('searchInContent').hidden = searchFilters.content
   const nav = $('nav')
   if (nav) nav.classList.toggle('search-empty', empty)
   if (!searching) { qc.textContent = ''; return }
@@ -474,6 +475,7 @@ $('q').onkeydown = e => {
   e.preventDefault(); clearTimeout(findT); runSearch()
 }
 $('qClear').onclick = () => clearSearch(true)
+$('searchInContent').onclick = () => toggleSearchFilter('content')
 $('qFilter').onclick = e => {
   e.stopPropagation()
   document.getElementById('searchFilters') ? closeSearchFilters() : openSearchFilters()

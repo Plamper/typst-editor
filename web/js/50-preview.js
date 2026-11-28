@@ -7,7 +7,7 @@ let cmpWait = 0, lastInfra = false // compiler missing / last render infra error
 const typstReady = () => !!window.$typst?.resetShadow // true once lazy bundle arrived (exports only; preview compiles in the worker below)
 const PV_WORKER_URL = '/vendor/typst-all-in-one-0.8.0-rc3-89646b6f5523.js' // pinned, self-hosted (see vendor/); bundles Typst 0.15.1 (= CLI 0.15.1), RC chosen deliberately for compiler parity
 const PV_WORKER_WASM = '/vendor/typst-compiler-0.8.0-rc3-85a071522388.wasm' // worker compiles only: no renderer WASM needed (pdf.js draws)
-// measured 10.10.: no `new Worker` anywhere in web/ â€” compile + full raster ran on the main thread, typing stalled on big docs
+// measured 10.10.: no `new Worker` anywhere in web/ — compile + full raster ran on the main thread, typing stalled on big docs
 const PV_WORKER_SRC = `
 self.window = self // typst bundle touches bare window at import time (renderer heritage): alias it, compile never needs DOM
 var T = null, M = null, baseFontBytes = [], loadedFontSig = '|'
@@ -1175,7 +1175,7 @@ function scrollApplyPreview() { // page + offset survive new page sizes and zoom
   r.pv = true
 }
 
-async function renderDirect(id, preview) { // fallback: no worker (exotic browser, blocked bundle) â€” same output, main thread
+async function renderDirect(id, preview) { // fallback: no worker (exotic browser, blocked bundle) — same output, main thread
   let cmp = null // single compile: error path reuses its diagnostics (no second compile)
   const myDoc = docId, myTplName = tplName
   if (!myDoc || myTplName) return
@@ -1276,7 +1276,7 @@ function diagRange(d, doc) { // F20: real column ranges from compiler diagnostic
   let sl = -1, sc = 0, el = -1, ec = 0, explicit = true
   const raw = d.range != null ? d.range : (d.span != null ? d.span : d.location)
   if (typeof raw === 'string') {
-    let m = raw.match(/(\d+)\s*:\s*(\d+)\s*[-â€“;]\s*(\d+)\s*:\s*(\d+)/) // "sl:sc-el:ec"
+    let m = raw.match(/(\d+)\s*:\s*(\d+)\s*[-–;]\s*(\d+)\s*:\s*(\d+)/) // "sl:sc-el:ec"
     if (m) { sl = +m[1]; sc = +m[2]; el = +m[3]; ec = +m[4] }
     else if ((m = raw.match(/(\d+)\s*:\s*(\d+)/))) { sl = +m[1]; sc = +m[2]; el = sl; ec = sc } // point: "sl:sc"
     else if ((m = raw.match(/(\d+)/))) { sl = +m[1]; sc = 0; el = sl; ec = -1; explicit = false } // line only: whole line (legacy)
@@ -1328,13 +1328,13 @@ function paintErr() { // compile errors via lint (F1): every column range render
     const r = d && d.path === tabPath(activeFile) ? diagRange(d, doc) : null // marks for the text in the editor (the document text or the open tab)
     const msg = diagText(d, r ? doc.sliceString(r.from, r.to) : '')
     if (r) {
-      diags.push({ from: r.from, to: r.to, severity: 'error', message: msg + (d.hints && d.hints.length ? '\n' + d.hints.map(h => 'â†’ ' + h).join('\n') : ''), source: 'typst' })
+      diags.push({ from: r.from, to: r.to, severity: 'error', message: msg + (d.hints && d.hints.length ? '\n' + d.hints.map(h => '→ ' + h).join('\n') : ''), source: 'typst' })
       if (!byLine.has(r.line)) byLine.set(r.line, { line: r.line, col: r.explicit ? r.col : 0, from: r.from, to: r.to, raw: msg, msg: msg + t('preview.lineSuffix', { line: r.line, col: r.explicit ? ':' + r.col : '' }) })
     } else { // foreign file (package) or no position: no mark possible, but never drop it
       let where = (d && d.package ? d.package + ' ' : '') + (d && d.path && !/(^|\/)__doc__\.typ$/.test(d.path) ? d.path : '')
       const at = String((d && (d.range || d.span || d.location)) || '').match(/(\d+)/)
       if (where && at) where += ':' + (+at[1] + 1)
-      const full = (where ? where + ' Â· ' : '') + msg
+      const full = (where ? where + ' · ' : '') + msg
       if (!general.some(g => g.msg === full)) general.push({ line: 0, col: 0, from: -1, raw: msg, msg: full, tab: keyForPath(d && d.path), jl: at ? +at[1] + 1 : 0 })
     }
   }
@@ -1349,7 +1349,7 @@ function paintErr() { // compile errors via lint (F1): every column range render
   errKey = key
   for (const d of cmpWarns) { // warnings: only for the text in the editor, yellow squiggle + message on hover
     const r = d && d.path === tabPath(activeFile) ? diagRange(d, doc) : null
-    if (r) diags.push({ from: r.from, to: r.to, severity: 'warning', message: (d.message || '') + (d.hints && d.hints.length ? '\n' + d.hints.map(h => 'â†’ ' + h).join('\n') : ''), source: 'typst' })
+    if (r) diags.push({ from: r.from, to: r.to, severity: 'warning', message: (d.message || '') + (d.hints && d.hints.length ? '\n' + d.hints.map(h => '→ ' + h).join('\n') : ''), source: 'typst' })
   }
   errLines = [...byLine].map(([, e]) => e).sort((a, b) => a.line - b.line).concat(general)
   const lineDeco = []
@@ -1392,7 +1392,7 @@ function showErrList() { // click badge: list errors, click row jumps to the exa
   errLines.forEach(e => { // no line (package error): text row, nowhere to jump
     const r = el(e.line || e.tab != null ? 'button' : 'div', 'er')
     if (e.line) r.appendChild(el('span', 'ln', t('preview.errRow', { line: e.line, col: e.col ? ':' + e.col : '' })))
-    r.appendChild(el('span', 'em', e.msg.split('\n')[0].replace(/ Â· (line|Zeile) \d+(:\d+)?$/, '')))
+    r.appendChild(el('span', 'em', e.msg.split('\n')[0].replace(/ · (line|Zeile) \d+(:\d+)?$/, '')))
     if (!e.line && e.tab != null) r.onclick = async () => { await switchTab(e.tab); if (e.jl && e.jl <= cm.state.doc.lines) { const p = cm.state.doc.line(e.jl).from; cm.dispatch({ selection: { anchor: p } }); cmGlide(p); cm.focus() } }
     if (e.line) r.onclick = () => { const p = errLivePos(e); cm.dispatch({ selection: { anchor: Math.max(0, Math.min(cm.state.doc.length, p)) } }); cmGlide(p); cm.focus() } // list stays open: only the x closes it
     box.appendChild(r)

@@ -93,8 +93,10 @@ async function openChanges({ url, sid, list = [], onClose = null }) {
   const head = el('div', 'chgHead'), sum = el('span', 'chgSum')
   const sel = el('select', 'chgSince'); sel.setAttribute('aria-label', t('changes.since'))
   const opt = (v, txt) => { const o = el('option', null, txt); o.value = v; sel.appendChild(o) }
-  if (watch?.base) opt(watch.base, t('changes.lastSeen') + (watch.seen_at ? ' · ' + ago(watch.seen_at) : ''))
-  list.filter(s => s.id !== watch?.base).forEach(s => opt(s.id, (s.label ? versionName(s) + ' · ' : '') + dayLabel(s.created_at) + ', ' + versionTime(s.created_at)))
+  const verLabel = s => (s.label ? versionName(s) + ' · ' : '') + dayLabel(s.created_at) + ', ' + versionTime(s.created_at)
+  const base = list.find(s => s.id === watch?.base) // the last-viewed baseline can be a listed version: keep its name visible
+  if (watch?.base) opt(watch.base, base ? verLabel(base) + ' · ' + t('changes.lastSeen') : t('changes.lastSeen') + (watch.seen_at ? ' · ' + ago(watch.seen_at) : ''))
+  list.filter(s => s.id !== watch?.base).forEach(s => opt(s.id, verLabel(s)))
   if (![...sel.options].some(o => o.value === sid)) opt(sid, '…')
   sel.value = sid
   const x = icoBtn(null, ICO_X); x.title = t('common.close'); x.setAttribute('aria-label', t('common.close')); x.onclick = close

@@ -177,7 +177,7 @@ function showLinkTip(url, x, y) {
     linkTip.style.whiteSpace = 'nowrap'; linkTip.style.overflow = 'hidden'; linkTip.style.textOverflow = 'ellipsis'
     document.body.appendChild(linkTip)
   }
-  linkTip.textContent = url.length > 60 ? url.slice(0, 60) + 'â€¦' : url
+  linkTip.textContent = url.length > 60 ? url.slice(0, 60) + '…' : url
   const w = linkTip.offsetWidth || 240
   linkTip.style.left = Math.max(8, Math.min(x - w / 2, innerWidth - w - 8)) + 'px'
   linkTip.style.top = Math.max(8, y - (linkTip.offsetHeight || 32) - 10) + 'px'

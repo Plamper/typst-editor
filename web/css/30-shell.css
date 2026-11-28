@@ -120,6 +120,8 @@ aside .doc.sel:not(.renaming):hover, aside .fhd.sel:not(.renaming):hover, aside 
 aside:has(.sel) .doc:focus-visible, aside:has(.sel) .fhd:focus-visible, aside:has(.sel) .fhd > b:focus-visible { outline: none; }
 aside .empty { min-height: 30px; padding: 6px 8px; font-size: 12.5px; color: var(--faint); }
 #searchEmpty { padding: 18px 8px; text-align: center; }
+#searchEmpty > span { display: block; }
+#searchInContent { margin-top: 10px; }
 #nav.search-empty > h3,
 #nav.search-empty > .sidebar-drop,
 #nav.search-empty > div:not(#searchEmpty):not(#searchNone) { display: none !important; } /* one global empty state, no per-area noise */

@@ -125,7 +125,7 @@ document.addEventListener('submit', function (e) { // form is parsed below: capt
     <input type="file" id="docPick" multiple style="display:none">
     <div id="nav">
       <div id="searchNone" class="empty" data-i18n="docs.sfNone" hidden>No options selected</div>
-      <div id="searchEmpty" class="empty" data-i18n="docs.noHits" hidden>Nothing found</div>
+      <div id="searchEmpty" class="empty" hidden><span data-i18n="docs.noHits">Nothing found</span><button id="searchInContent" type="button" data-i18n="docs.sfContent" hidden>Search file contents</button></div>
       <h3 id="ownH" title="Drop here = no folder" data-i18n-title="docs.dropNoFolder" role="button" tabindex="0" aria-expanded="true" aria-controls="own" data-i18n="docs.secDocs">Documents</h3><div id="own"></div>
       <div id="moduleDrop" class="sidebar-drop"><h3 id="tplH" role="button" tabindex="0" aria-expanded="true" aria-controls="tpls" data-i18n="docs.secFiles">Modules</h3><div id="tpls"></div></div>
       <h3 id="libH" role="button" tabindex="0" aria-expanded="true" aria-controls="libs" data-i18n="docs.secLibraries">Libraries</h3><div id="libs"></div>

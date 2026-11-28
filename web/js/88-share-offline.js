@@ -45,7 +45,7 @@ function renderShares() {
   const ok = el('button', null, t('share.add'))
   const go = () => { if ((doc !== docId || project !== docProject) || ok.disabled || !inp.value.trim()) return; ok.disabled = true; api('POST', shareUrl,
     { username: inp.value.trim(), role: sel.value })
-    .then(() => { if (doc === docId) { inp.value = ''; loadShares() } }).catch(e => toast(e.message)).finally(() => ok.disabled = false) }
+    .then(() => { if (doc === docId) { inp.value = ''; loadShares() } }).catch(e => toast(e.status === 400 ? t('share.addFailed') : e.message)).finally(() => ok.disabled = false) }
   ok.onclick = go; inp.onkeydown = e => { if (e.key === 'Enter') go() }
   row.append(inp, sel, ok); p.appendChild(row)
   const list = el('div'); list.id = 'shares'

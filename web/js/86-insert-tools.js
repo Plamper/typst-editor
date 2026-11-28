@@ -48,8 +48,14 @@ async function loadMembers() {
       && ![...$('pop').querySelectorAll('input')].some(i => i.value.trim())) renderPop() // refresh @-colors, keep drafts untouched
 }
 function wireMentions(inp) {
-  let box = null
+  let box = null, at = 0
   const close = () => { if (box) { box.remove(); box = null } }
+  const pick = n => {
+    const s = inp.selectionStart
+    inp.value = inp.value.slice(0, s).replace(/@[\w-]*$/, '@' + n + ' ') + inp.value.slice(s)
+    inp.focus(); close()
+  }
+  const mark = i => { at = (i + box.children.length) % box.children.length; [...box.children].forEach((b, j) => b.classList.toggle('on', j === at)) }
   inp.addEventListener('input', () => {
     close()
     const m = inp.value.slice(0, inp.selectionStart).match(/@([\w-]*)$/)
@@ -60,19 +66,23 @@ function wireMentions(inp) {
     box = el('div', 'mbox')
     list.forEach(n => {
       const b = el('button', null, '@' + n)
-      b.onmousedown = e => {
-        e.preventDefault()
-        const s = inp.selectionStart
-        inp.value = inp.value.slice(0, s).replace(/@[\w-]*$/, '@' + n + ' ') + inp.value.slice(s)
-        inp.focus(); close()
-      }
+      b.onmousedown = e => { e.preventDefault(); pick(n) }
       box.appendChild(b)
     })
-    inp.parentNode.style.position = 'relative'
-    inp.parentNode.appendChild(box)
+    inp.parentNode.appendChild(box); mark(0)
+    const r = inp.getBoundingClientRect() // fixed: the comment popover scrolls and would clip an absolute list
+    const below = r.bottom + 4 + box.offsetHeight <= innerHeight
+    box.style.left = r.left + 'px'; box.style.top = (below ? r.bottom + 4 : r.top - 4 - box.offsetHeight) + 'px'
   })
   inp.addEventListener('blur', () => setTimeout(close, 200))
-  inp.addEventListener('keydown', e => { if (e.key === 'Escape') close() })
+  inp.addEventListener('keydown', e => { // registered before the field's own Enter/Escape handler, so an open list wins
+    if (!box) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') mark(at + (e.key === 'ArrowDown' ? 1 : -1))
+    else if (e.key === 'Enter' || e.key === 'Tab') pick(box.children[at].textContent.slice(1))
+    else if (e.key === 'Escape') close()
+    else return
+    e.preventDefault(); e.stopImmediatePropagation()
+  })
 }
 function richText(text) { // @-names colored, rest text (no user HTML)
   const p = el('p', 'tx')

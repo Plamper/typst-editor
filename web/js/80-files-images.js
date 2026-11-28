@@ -254,7 +254,7 @@ function paintTabs() {
     b.append(ic, el('span', 'tn', nm.split('/').pop()))
     const ec = tabErrs(k)
     if (ec) { const e = el('span', 'te', String(ec)); e.title = t('files.tabErrors', { n: ec }); b.appendChild(e) }
-    b.setAttribute('aria-label', !k ? t('files.editMain') : t('files.editTab', { name: nm }))
+    b.setAttribute('aria-label', t('files.editTab', { name: nm }))
     b.onclick = () => switchTab(k)
     b.ondblclick = () => { if (canEdit) { const p = projects.find(p => p.id === docProject); if (main) renameProjectDocument({ id: entry.document, title }); else if (p) renameProjectEntry(p, entry.name); else toast(t('projects.contextGone')) } }
     w.appendChild(b)

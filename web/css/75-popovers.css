@@ -103,9 +103,9 @@
 #symPop .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; max-height: 240px; overflow: auto; }
 #symPop .grid button { background: none; border: 0; box-shadow: none; border-radius: var(--r-sm); min-height: 38px; padding: 4px 0; font-size: 17px; color: var(--text); }
 #symPop .grid button:hover { background: var(--hover); }
-.mbox { position: absolute; top: 100%; left: 0; z-index: var(--z-pop); min-width: 160px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); }
+.mbox { position: fixed; z-index: var(--z-pop); min-width: 160px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); }
 .mbox button { display: block; width: 100%; min-height: 30px; padding: 5px 10px; text-align: left; background: none; border: 0; box-shadow: none; border-radius: var(--r-xs); font-size: 13px; color: var(--text); }
-.mbox button:hover { background: var(--hover); color: var(--text); }
+.mbox button:hover, .mbox button.on { background: var(--hover); color: var(--text); }
 
 /* Comments */
 #pop { position: absolute; left: 56px; z-index: var(--z-pop); width: 336px; max-width: min(calc(100vw - 32px), calc(100% - 16px)); max-height: 80vh; overflow: auto; background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--sh-pop); font-size: 13px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }

@@ -477,7 +477,7 @@ function movePop() {
   const pop = $('pop')
   if (popAnchor == null || pop.classList.contains('errs')) return
   const text = getT(), selection = cm.state.selection.main
-  const thread = threads.find(th => String(th.id) === popHomeId)
+  const thread = threads.find(th => String(th.id) === popHomeId) || threads.find(th => String(th.id) === popThreadId) // home deleted while paged away: stay at the shown comment
   const target = window.suggestionPopup || (popFresh && !selection.empty ? selection : thread && threadEditorRange(thread))
   const from = target?.from ?? posOfLine(text, popAnchor)
   const to = target?.to ?? from
@@ -565,6 +565,7 @@ function renderPop() {
   bar.append(title, barActs); pop.appendChild(bar)
   requestAnimationFrame(movePop)
   if (window.suggestionPopup) { barActs.appendChild(x); if (window.suggestionPopup.session) sessionCard(window.suggestionPopup); else renderSuggestionBox(window.suggestionPopup); return }
+  if (popThreadId && !threads.some(th => String(th.id) === popThreadId)) { closePop(true); return } // the shown comment is gone (deleted, decided): close instead of jumping to a neighbour
   const line = cm.state.doc.line(popAnchor)
   const list = threads.filter(th => {
     if (String(th.id) === popThreadId) return true
@@ -747,9 +748,7 @@ function threadCard(th) {
   if (!roC && th._proposedDelete && mayWithdraw(th)) acts.appendChild(keepButton(session, doc, th, fresh))
   else if (canDel && !own._proposedDelete) {
     const del = icoBtn('ib', ICO_TRASH); del.classList.add('danger'); del.title = t('comments.delThread'); del.setAttribute('aria-label', del.title)
-    del.onclick = () => pendingSug ? decideSuggestion(th, 'reject', doc, epoch) : current() && saveCommentChange(proposal, doc, own, null).then(fresh).then(() => {
-      if (doc === docId && epoch === openN && !window.suggestionPopup && !$('pop').querySelector('.th')) closePop() // last thread gone; a change card stays open
-    }).catch(e => toast(e.message))
+    del.onclick = () => pendingSug ? decideSuggestion(th, 'reject', doc, epoch) : current() && saveCommentChange(proposal, doc, own, null).then(fresh).catch(e => toast(e.message))
     acts.appendChild(del)
   }
   d.appendChild(hd)
@@ -849,8 +848,9 @@ function commentPackage() {
   const s = window.changeSession
   return s && !s.original ? s.package?.id || 'draft' : ''
 }
+let commentsSeq = 0, commentsShown = 0 // live events, polls and own refreshes overlap: an older answer never wins
 async function loadComments(force) {
-  const doc = docId, epoch = openN
+  const doc = docId, epoch = openN, seq = ++commentsSeq
   if (!doc) return
   const session = window.changeSession, pkg = commentPackage()
   const scoped = threads.filter(th => !th.package_id || th.package_id === pkg)
@@ -863,9 +863,15 @@ async function loadComments(force) {
       : pkg ? api('GET', `${url}?package_id=${encodeURIComponent(pkg)}`).then(data => [...data.comments, ...(data.changes || [])]) : [],
   ])
   if (doc !== docId || epoch !== openN || session !== window.changeSession || pkg !== commentPackage()) return
+  const paintPop = () => {
+    const draft = [...$('pop').querySelectorAll('input,textarea')].some(i => i.value.trim())
+    if (popAnchor != null && !draft && (force || !$('pop').contains(document.activeElement))) renderPop()
+  }
+  if (seq < commentsShown) { if (force) paintPop(); return }
+  commentsShown = seq
   const combined = proposalComments(live.comments, proposed).filter(th => !th.suggestion_status || th.suggestion_status === 'pending')
   const s = (pkg ? pkg + ':' : '') + JSON.stringify(combined)
-  if (s === lastC) { repaintCommentRanges(); return } // poll: nothing new, keep inputs untouched - but re-derive ranges the first sync skipped
+  if (s === lastC) { repaintCommentRanges(); if (force) paintPop(); return } // poll: nothing new, keep inputs untouched - but re-derive ranges the first sync skipped; an own action still repaints the card a parallel live event left stale
   const prevById = new Map(threads.map(th => [th.id, th]))
   lastC = s; threads = combined
   for (const th of threads) {
@@ -879,8 +885,7 @@ async function loadComments(force) {
   }
   if (!activeFile) { initRanges(); reanchor(); gutter(); refreshHl() } // file tab: do not touch main anchors
   paintBadge()
-  const draft = [...$('pop').querySelectorAll('input,textarea')].some(i => i.value.trim())
-  if (popAnchor != null && !draft && (force || !$('pop').contains(document.activeElement))) renderPop()
+  paintPop()
 }
 function paintBadge() { // count open threads, click jumps to next
   const b = $('cBadge'), open = threads.filter(t => !t.resolved)
