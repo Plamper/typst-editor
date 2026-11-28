@@ -2,7 +2,7 @@
 function projectEditable(p) { return p.can_edit_library ?? ['owner', 'editor'].includes(p.role) }
 function canStageProjectDelete(project) {
   const s = window.changeSession
-  return !!s && s.project === project && !s.original && !s.busy && (!s.package || s.package.author === user || ['owner', 'editor'].includes(docRole))
+  return !!s && s.project === project && !s.original && !s.busy && (!s.package || s.package.open && (s.package.author === user || ['owner', 'editor'].includes(docRole)))
 }
 function projectEntries(p) {
   const documents = p.documents || [...lastOwn, ...lastShared].filter(d => d.project_id === p.id)

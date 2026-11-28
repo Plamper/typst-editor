@@ -254,6 +254,13 @@ def comment(ctx: Ctx, path: str, text: str = "", quote: str = "", line: int = 0,
     if delete or resolved is not None:
         if not id:
             raise err(400, "bad_request", "id of the comment is required (read the document to see them)")
+        con = db.connect()
+        try:
+            live = con.execute("SELECT 1 FROM comments WHERE id=? AND doc_id=? AND package_id=''", (id, node["doc_id"])).fetchone()
+        finally:
+            con.close()
+        if not live:
+            raise err(404, "not_found", "That comment is gone")
         if delete:
             need_own(ctx, "SELECT username FROM comments WHERE id=? AND doc_id=?", (id, node["doc_id"]), "comments")
             return rc.delete_comment(node["doc_id"], id, req, ctx.user)
@@ -274,7 +281,7 @@ def comment(ctx: Ctx, path: str, text: str = "", quote: str = "", line: int = 0,
     con = db.connect()
     try:
         if reply_to:
-            p = con.execute("SELECT parent_id FROM comments WHERE id=? AND doc_id=?", (reply_to, node["doc_id"])).fetchone()
+            p = con.execute("SELECT parent_id FROM comments WHERE id=? AND doc_id=? AND package_id=''", (reply_to, node["doc_id"])).fetchone()
             if not p:
                 raise err(404, "not_found", "That thread is gone")
             if p["parent_id"]:
@@ -294,8 +301,9 @@ def comment(ctx: Ctx, path: str, text: str = "", quote: str = "", line: int = 0,
 def _unread(ctx: Ctx, since: str) -> list[dict]:
     con = db.connect()
     try:
-        rows = con.execute("SELECT id,type,doc_id,text,project_id,ref,actor,created_at FROM notifications "
-                           "WHERE recipient=? AND is_read=0 AND created_at>? ORDER BY created_at LIMIT ?",
+        rows = con.execute("SELECT n.id,n.type,n.doc_id,n.text,n.project_id,n.ref,n.actor,n.created_at FROM notifications n "
+                           "LEFT JOIN comments c ON c.id=n.ref WHERE n.recipient=? AND n.is_read=0 AND n.created_at>? "
+                           "AND (n.type<>'mention' OR c.package_id='') ORDER BY n.created_at LIMIT ?",
                            (ctx.user, since, INBOX_MAX * 4)).fetchall()
         out = []
         for r in rows:

@@ -176,7 +176,7 @@ function watchSidebar() { // live sidebar: external list changes (MCP, other tab
     sideESErr = 0
     const es = sideES = new EventSource('/api/events')
     es.onopen = () => { sideESErr = 0; sideESRearms = 0; if (user) loadInbox().catch(() => {}) } // (re)connect resets counters
-    es.addEventListener('sidebar', () => { if (!user) { if (sideES === es) sideES = null; return es.close() } sideResourcesDirty = true; filesDirty = true; queueSidebar() })
+    es.addEventListener('sidebar', () => { if (!user) { if (sideES === es) sideES = null; return es.close() } sideResourcesDirty = true; filesDirty = true; queueSidebar(); refreshSessionPackage().catch(() => {}) })
     es.addEventListener('comment', e => { if (e.data === docId) loadComments().catch(() => {}) })
     es.addEventListener('notification', () => { if (user) loadInbox().catch(() => {}) })
     es.addEventListener('member', e => { if (e.data === docId) { loadMembers(); sidebar() } })
@@ -962,7 +962,7 @@ async function openDoc(id) {
           toast(t('docs.stashFound'), () => { // opt-in: others may have edited since, never overwrite silently
             if (n !== openN || !ytext) return
             localStorage.removeItem('typst-pending-' + id)
-            setYText(pend); setT(pend); shadow = pend; queueSave(); queueRender(); paintOutline()
+            setYText(pend); setT(pend); shadow = pend; reanchor(); gutter(); refreshHl(); queueSave(); queueRender(); paintOutline()
             toast(t('docs.stashRestored'))
           }, t('docs.restore'), 15000)
           setTimeout(() => { if (n === openN) localStorage.removeItem('typst-pending-' + id) }, 15000) // ignored: drop the stash

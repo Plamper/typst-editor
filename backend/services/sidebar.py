@@ -53,8 +53,8 @@ def emit(user: str, etype: str, doc_id: str = "") -> None:
     _push(user, f"{etype}:{doc_id}" if doc_id else etype)
 
 
-def doc_users(doc_id: str) -> list[str]:
-    """Owner + sharees of a doc (event fan-out, read-only)."""
+def doc_users(doc_id: str, guests: bool = True) -> list[str]:
+    """Owner + sharees of a doc (event fan-out, read-only); guests=False: project people only."""
     from backend import db as _db
 
     con = _db.connect()
@@ -62,15 +62,15 @@ def doc_users(doc_id: str) -> list[str]:
         d = con.execute("SELECT owner, project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
         if not d:
             return []
-        rows = con.execute("SELECT username FROM shares WHERE doc_id=?", (doc_id,)).fetchall()
+        rows = con.execute("SELECT username FROM shares WHERE doc_id=?", (doc_id,)).fetchall() if guests else []
         members = con.execute("SELECT username FROM project_members WHERE project_id=?", (d["project_id"],)).fetchall()
         return list({d["owner"], *[r["username"] for r in rows], *[r["username"] for r in members]})
     finally:
         con.close()
 
 
-def emit_doc(doc_id: str, etype: str, exclude: str = "") -> None:
+def emit_doc(doc_id: str, etype: str, exclude: str = "", guests: bool = True) -> None:
     """Typed per-doc event to everyone with access (owner + sharees)."""
-    for user in doc_users(doc_id):
+    for user in doc_users(doc_id, guests):
         if user != exclude:
             emit(user, etype, doc_id)

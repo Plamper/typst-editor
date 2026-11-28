@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS comments (
     suggestion_old TEXT,
     replacement TEXT,
     suggestion_status TEXT NOT NULL DEFAULT '',
+    package_id TEXT NOT NULL DEFAULT '', -- non-empty: comment scoped to a change package, hidden in live doc
+    anchor_quote TEXT,
+    anchor_range TEXT,
+    replaces_id TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    resolve INTEGER, -- proposed comment change: done state to set, NULL = unchanged
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_comments_doc ON comments(doc_id);

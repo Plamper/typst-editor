@@ -70,6 +70,7 @@ def transfer(source: str, target: str, kind: str, doc_id: str, name: str,
                         con.execute('UPDATE docs SET project_id=?,owner=?,title=?,folder=?,content=?,yjs=?,updated_at=? WHERE id=?', (target, target_owner, title, dest_folder, text, yjs, now, doc_id))
                         if source != target:
                             con.execute('DELETE FROM invites WHERE doc_id=?', (doc_id,))
+                            con.execute("DELETE FROM comments WHERE doc_id=? AND package_id<>''", (doc_id,))  # the old project's proposals stay there
                     else:
                         con.execute('INSERT INTO docs(id,owner,title,content,folder,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)', (new_id, target_owner, title, text, dest_folder, target, now, now))
                 else:

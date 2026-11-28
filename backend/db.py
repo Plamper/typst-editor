@@ -669,10 +669,39 @@ def _migrate_v35(con: sqlite3.Connection) -> None:
             con.execute(f"ALTER TABLE project_snapshots ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
 
+def _migrate_v36(con: sqlite3.Connection) -> None:
+    if "package_id" not in _cols(con, "comments"):
+        con.execute("ALTER TABLE comments ADD COLUMN package_id TEXT NOT NULL DEFAULT ''")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_comments_pkg ON comments(package_id, doc_id)")
+
+
+def _migrate_v37(con: sqlite3.Connection) -> None:
+    cols = _cols(con, "comments")
+    for name in ("anchor_quote", "anchor_range"):
+        if name not in cols:
+            con.execute(f"ALTER TABLE comments ADD COLUMN {name} TEXT")
+
+
+def _migrate_v38(con: sqlite3.Connection) -> None:
+    cols = _cols(con, "comments")
+    if "replaces_id" not in cols:
+        con.execute("ALTER TABLE comments ADD COLUMN replaces_id TEXT")
+    if "deleted" not in cols:
+        con.execute("ALTER TABLE comments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+
+
+def _migrate_v39(con: sqlite3.Connection) -> None:
+    if "resolve" not in _cols(con, "comments"):
+        con.execute("ALTER TABLE comments ADD COLUMN resolve INTEGER")
+    # v38 stored a proposed done state in `resolved` of text-less changes; it now sits next to a proposed text.
+    con.execute("UPDATE comments SET resolve=resolved, resolved=0 WHERE replaces_id IS NOT NULL AND deleted=0 AND text=''")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
     _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8, _migrate_v9, _migrate_v10,
-    _migrate_v11, _migrate_v12, _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16, _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20, _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24, _migrate_v25, _migrate_v26, _migrate_v27, _migrate_v28, _migrate_v29, _migrate_v30, _migrate_v31, _migrate_v32, _migrate_v33, _migrate_v34, _migrate_v35,
+    _migrate_v11, _migrate_v12, _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16, _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20, _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24, _migrate_v25, _migrate_v26, _migrate_v27, _migrate_v28, _migrate_v29, _migrate_v30, _migrate_v31, _migrate_v32, _migrate_v33, _migrate_v34, _migrate_v35, _migrate_v36,
+    _migrate_v37, _migrate_v38, _migrate_v39,
 )
 
 

@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend import db, deps
 from backend.schemas import AnchorSet, CommentEdit, CommentNew, ResolveSet, SuggestionBatch, SuggestionNew
-from backend.services import notifications
+from backend.services import change_packages as packages
+from backend.services import notifications, projects
+from backend.services.sidebar import emit_doc
 
 router = APIRouter()
 log = logging.getLogger("typst.main")
@@ -18,6 +20,21 @@ log = logging.getLogger("typst.main")
 # there); oversized values just degrade here so N comments cannot ship
 # 20 KB rows each.
 _SUGGESTION_VIEW_CAP = 4000
+
+
+def _need_package(con: sqlite3.Connection, doc_id: str, package_id: str, user: str, write: bool = False) -> sqlite3.Row | None:
+    if not package_id:
+        return None
+    row = con.execute(
+        f"SELECT d.project_id, s.author, {packages.OPEN_SQL} AS open FROM docs d JOIN suggestion_packages s ON s.project_id=d.project_id "
+        "WHERE d.id=? AND s.id=?", (doc_id, package_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Package not found")
+    projects.require(con, row["project_id"], user)
+    if write and not row["open"]:
+        raise HTTPException(409, "This proposal is completed")
+    return row
 
 
 def _suggestion_view(row: sqlite3.Row) -> dict:
@@ -73,26 +90,37 @@ def reject_suggestion(doc_id: str, cid: str, req: Request, user: str = Depends(d
 
 
 @router.get("/api/docs/{doc_id}/comments")
-def list_comments(doc_id: str, req: Request, user: str = Depends(deps.me)) -> dict:
+def list_comments(doc_id: str, req: Request, package_id: str = "", user: str = Depends(deps.me)) -> dict:
     deps.limited(req, "files_list")
     deps.check_doc_id(doc_id)
     deps.need_access(user, doc_id)
+    pkg = package_id.strip()
     con = db.connect()
     try:
+        _need_package(con, doc_id, pkg, user)
         rows = con.execute("SELECT id, username, author, anchor, quote, text, parent_id, resolved, created_at, "
-                           "suggestion_old, replacement, suggestion_status FROM comments "
-                           "WHERE doc_id=? ORDER BY created_at", (doc_id,)).fetchall()
+                           "suggestion_old, replacement, suggestion_status, package_id, anchor_quote, anchor_range, "
+                           "replaces_id, deleted, resolve FROM comments WHERE doc_id=? AND package_id=? ORDER BY created_at",
+                           (doc_id, pkg)).fetchall()
         tops = []
         reps: dict[str, list] = {}
+        changes = []
         for r in rows:
             d = _suggestion_view(r)
-            if d["parent_id"]:
+            d["deleted"] = bool(d["deleted"])
+            if d["replaces_id"]:
+                changes.append(d)
+            elif d["parent_id"]:
                 reps.setdefault(d["parent_id"], []).append(d)
             else:
                 tops.append(d)
+        ids = {t["id"] for t in tops}
         for t in tops:
             t["replies"] = reps.get(t["id"], [])
-        return {"comments": tops}
+        for parent, replies in reps.items():
+            if parent not in ids:
+                changes.extend(replies)
+        return {"comments": tops, "changes": changes} if pkg else {"comments": tops}
     finally:
         con.close()
 
@@ -101,34 +129,53 @@ def list_comments(doc_id: str, req: Request, user: str = Depends(deps.me)) -> di
 def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(deps.me)) -> dict:
     deps.check_doc_id(doc_id)
     deps.limited(req, "comments")
-    deps.need_access(user, doc_id)
-    if not b.text.strip() or len(b.text) > 2000:
+    role = deps.need_access(user, doc_id)
+    text = "" if b.deleted else b.text.strip()
+    if (not text and not b.replaces_id) or len(b.text) > 2000 or (b.deleted and not b.replaces_id):
         raise HTTPException(400, "Comment: 1-2000 chars")
     if b.anchor < 0:
         raise HTTPException(400, "Anchor < 0")
     cid = db.new_id("c_")
     ref = cid
-    con = db.connect()
-    try:
+    pkg = b.package_id.strip()
+    if b.replaces_id:
+        if not pkg or b.parent_id:
+            raise HTTPException(400, "Comment changes belong to a proposal")
+        with db.tx() as con:
+            row = _need_package(con, doc_id, pkg, user, write=True)
+            if not row or row["author"] != user:
+                raise HTTPException(403, "Only the proposal's author proposes comment changes")
+            change = packages.stage_comment_change(con, user, role, pkg, doc_id, b.replaces_id, text, b.resolved, b.deleted, b.base)
+            package = packages.meta(con, pkg)
+        projects.notify(row["project_id"])
+        emit_doc(doc_id, "comment", exclude=user, guests=False)
+        return {"id": change, "package": package}
+    with db.tx() as con:
         if b.parent_id:
-            p = con.execute("SELECT parent_id FROM comments WHERE id=? AND doc_id=?",
+            p = con.execute("SELECT parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                             (b.parent_id, doc_id)).fetchone()
             if not p:
                 raise HTTPException(404, "Thread gone")
-            if p["parent_id"]:
+            if p["parent_id"] or p["replaces_id"]:
                 raise HTTPException(400, "Nested replies not allowed")
-            # The inbox renders whole threads: point a reply mention at the
-            # thread root, otherwise the reply id is not in `threads`.
-            ref = b.parent_id
+            if p["package_id"]:
+                if pkg and pkg != p["package_id"]:
+                    raise HTTPException(400, "Reply belongs to another proposal")
+                pkg = p["package_id"]
+            if not pkg:
+                # The inbox renders whole threads: point a live reply mention at the thread root.
+                ref = b.parent_id
+        _need_package(con, doc_id, pkg, user, write=True)
         q = b.quote[:500]
         anchor = max(1, b.anchor)  # 1-based (UI); 0 = top alias -> line 1
-        con.execute("INSERT INTO comments (id, doc_id, username, author, anchor, quote, text, parent_id, created_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?)",
-                    (cid, doc_id, user, "", anchor, q if q.strip() else "", b.text.strip(), b.parent_id, db.now_iso()))
-        con.commit()
-    finally:
-        con.close()
-    notifications.notify_mentions(doc_id, user, b.text, ref)
+        con.execute(
+            "INSERT INTO comments (id, doc_id, username, author, anchor, quote, text, parent_id, package_id, anchor_quote, "
+            "anchor_range, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, doc_id, user, "", anchor, q if q.strip() else "", text, b.parent_id, pkg,
+             b.anchor_quote, None if pkg or b.parent_id else b.anchor_range, db.now_iso()),
+        )
+    notifications.notify_mentions(doc_id, user, text, ref)
+    emit_doc(doc_id, "comment", exclude=user, guests=not pkg)
     return {"id": cid}
 
 
@@ -137,50 +184,58 @@ def delete_comment(doc_id: str, cid: str, req: Request, user: str = Depends(deps
     deps.check_doc_id(doc_id)
     deps.limited(req, "comments")
     role = deps.need_access(user, doc_id)
-    con = db.connect()
-    try:
-        t = con.execute("SELECT username, parent_id, suggestion_status FROM comments WHERE id=? AND doc_id=?",
+    changed = False  # the proposals' pending comment changes moved
+    with db.tx() as con:
+        t = con.execute("SELECT username, parent_id, suggestion_status, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not t:
             raise HTTPException(404, "Comment gone")
+        _need_package(con, doc_id, t["package_id"], user, write=True)
         if role != "owner" and t["username"] != user:
             raise HTTPException(403, "Only author or owner")
         top = cid if not t["parent_id"] else t["parent_id"]
         a = con.execute("SELECT suggestion_status FROM comments WHERE id=?", (top,)).fetchone()
         if a and a["suggestion_status"] == "pending":
             raise HTTPException(400, "Use accept/reject for suggestions")
-        if t["parent_id"]:
+        out: dict = {"ok": True}
+        if not t["package_id"]:
+            changed = packages.delete_live_comment(con, cid) > 0
+        elif t["replaces_id"]:  # withdraw a proposed comment change
             con.execute("DELETE FROM comments WHERE id=?", (cid,))
+            out["package"] = packages.meta(con, t["package_id"])
+            changed = True
         else:
             con.execute("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
-        con.commit()
-        return {"ok": True}
-    finally:
-        con.close()
+        project = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+    if changed and project and project[0]:
+        projects.notify(project[0])
+    emit_doc(doc_id, "comment", exclude=user, guests=not t["package_id"])
+    return out
 
 
 @router.post("/api/docs/{doc_id}/comments/{cid}/anchor")
 def move_comment(doc_id: str, cid: str, b: AnchorSet, req: Request, user: str = Depends(deps.me)) -> dict:
     deps.check_doc_id(doc_id)
     deps.limited(req, "files_list")  # background anchor shifts on edit: must not starve comment writes
-    deps.need_access(user, doc_id)
+    role = deps.need_access(user, doc_id)
     if b.anchor < 0:
         raise HTTPException(400, "Anchor < 0")
-    con = db.connect()
-    try:
-        r = con.execute("SELECT username, suggestion_status FROM comments WHERE id=? AND doc_id=? AND parent_id IS NULL",
+    with db.tx() as con:
+        r = con.execute("SELECT username, suggestion_status, package_id FROM comments WHERE id=? AND doc_id=? AND parent_id IS NULL",
                         (cid, doc_id)).fetchone()
         if not r:
             raise HTTPException(404, "Comment gone")
-        if r["username"] != user:
+        _need_package(con, doc_id, r["package_id"], user, write=True)
+        if r["username"] != user and not (b.anchor_range and not r["package_id"] and role in ("owner", "editor")):
             raise HTTPException(403, "Only author")
         if r["suggestion_status"] == "pending":
             raise HTTPException(400, "Use accept/reject for suggestions")
-        con.execute("UPDATE comments SET anchor=? WHERE id=?", (max(1, b.anchor), cid))
-        con.commit()
-        return {"ok": True}
-    finally:
-        con.close()
+        if b.anchor_range:
+            con.execute("UPDATE comments SET anchor=?,anchor_range=? WHERE id=? AND anchor_range IS ?",
+                        (max(1, b.anchor), b.anchor_range, cid, b.previous_range))
+        else:
+            con.execute("UPDATE comments SET anchor=? WHERE id=?", (max(1, b.anchor), cid))
+    return {"ok": True}
 
 
 @router.post("/api/docs/{doc_id}/comments/{cid}/edit")
@@ -190,20 +245,18 @@ def edit_comment(doc_id: str, cid: str, b: CommentEdit, req: Request, user: str 
     deps.need_access(user, doc_id)
     if not b.text.strip() or len(b.text.strip()) > 2000:
         raise HTTPException(400, "Comment: 1-2000 chars")
-    con = db.connect()
-    try:
-        r = con.execute("SELECT username FROM comments WHERE id=? AND doc_id=?",
+    with db.tx() as con:
+        r = con.execute("SELECT username, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
-        if not r:
+        if not r or r["replaces_id"]:
             raise HTTPException(404, "Comment gone")
+        _need_package(con, doc_id, r["package_id"], user, write=True)
         if r["username"] != user:
             raise HTTPException(403, "Only author")
         before = con.execute("SELECT text FROM comments WHERE id=?", (cid,)).fetchone()["text"]
         con.execute("UPDATE comments SET text=? WHERE id=?", (b.text.strip(), cid))
-        con.commit()
-    finally:
-        con.close()
     notifications.notify_mentions(doc_id, user, b.text, cid, before)
+    emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
     return {"ok": True}
 
 
@@ -212,20 +265,20 @@ def resolve_comment(doc_id: str, cid: str, b: ResolveSet, req: Request, user: st
     deps.check_doc_id(doc_id)
     deps.limited(req, "comments")
     role = deps.need_access(user, doc_id)
-    con = db.connect()
-    try:
-        r = con.execute("SELECT username, parent_id FROM comments WHERE id=? AND doc_id=?",
+    with db.tx() as con:
+        r = con.execute("SELECT username, parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
-        if not r:
+        if not r or r["replaces_id"]:
             raise HTTPException(404, "Comment gone")
+        _need_package(con, doc_id, r["package_id"], user, write=True)
         top = cid if not r["parent_id"] else r["parent_id"]
-        a = con.execute("SELECT username,suggestion_status FROM comments WHERE id=?", (top,)).fetchone()
+        a = con.execute("SELECT username,suggestion_status,package_id FROM comments WHERE id=?", (top,)).fetchone()
+        if a and a["package_id"] != r["package_id"]:
+            raise HTTPException(400, "Resolve the thread itself, not a proposal's reply")
         if role != "owner" and (not a or a["username"] != user):
             raise HTTPException(403, "Only author or owner")
         if a and a["suggestion_status"]:
             raise HTTPException(400, "Use accept/reject for suggestions")
         con.execute("UPDATE comments SET resolved=? WHERE id=?", (1 if b.resolved else 0, top))
-        con.commit()
-        return {"ok": True}
-    finally:
-        con.close()
+    emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
+    return {"ok": True}

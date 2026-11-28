@@ -20,6 +20,7 @@ from backend import config, db, deps, sync
 from backend.constants import MAX_TXT, TITLE_MAX
 from backend.services import project_files, projects, quota, resources, trash
 from backend.services.locks import _named_lock
+from backend.services.sidebar import emit_doc
 
 log = logging.getLogger("typst.main")
 
@@ -130,16 +131,99 @@ def validate_file(file: dict) -> None:
         project_files.clean(file.get("target", ""))
 
 
+# Per package row `s`: pending comment changes, and whether anything is left to review
+# (files, comment changes, or a discussion that was never accepted).
+COMMENT_CHANGES_SQL = "(SELECT COUNT(*) FROM comments WHERE package_id=s.id AND replaces_id IS NOT NULL)"
+OPEN_SQL = ("(json_array_length(s.files)>0 OR " + COMMENT_CHANGES_SQL + ">0"
+            " OR (s.accepted=0 AND EXISTS(SELECT 1 FROM comments WHERE package_id=s.id)))")
+
+
 def get(con, project: str, package: str) -> dict:
-    row = con.execute("SELECT * FROM suggestion_packages WHERE id=? AND project_id=?", (package, project)).fetchone()
+    row = con.execute(f"SELECT s.*, {COMMENT_CHANGES_SQL} AS comment_changes, {OPEN_SQL} AS open "
+                      "FROM suggestion_packages s WHERE id=? AND project_id=?", (package, project)).fetchone()
     if not row:
         raise HTTPException(404, "Proposal package gone")
     result = dict(row)
     result["files"] = [normalize(f) for f in json.loads(row["files"])]
+    result["open"] = bool(row["open"])
     return result
 
 
-def save(user: str, project: str, title: str, files: list[dict], package: str = "", revision: int = 0, author_name: str = "") -> dict:
+def _comment_change_docs(con, package: str) -> set[str]:
+    return {r[0] for r in con.execute("SELECT doc_id FROM comments WHERE package_id=? AND replaces_id IS NOT NULL", (package,))}
+
+
+def meta(con, package: str) -> dict:
+    """Bumps the revision: a reviewer must have seen every comment change they accept."""
+    con.execute("UPDATE suggestion_packages SET revision=revision+1,updated_at=? WHERE id=?", (db.now_iso(), package))
+    row = con.execute(f"SELECT s.revision, {COMMENT_CHANGES_SQL} AS comment_changes, {OPEN_SQL} AS open "
+                      "FROM suggestion_packages s WHERE id=?", (package,)).fetchone()
+    return {"revision": row["revision"], "comment_changes": row["comment_changes"], "open": bool(row["open"])}
+
+
+def stage_comment_change(con, user: str, role: str | None, package: str, doc_id: str, replaces: str, text: str,
+                         resolved: bool | None, deleted: bool, base: str | None = None) -> str | None:
+    """One pending change per live comment: new text and/or done state, or its deletion. None: nothing left to propose."""
+    target = con.execute("SELECT username, parent_id, text, resolved FROM comments "
+                         "WHERE id=? AND doc_id=? AND package_id='' AND suggestion_status=''", (replaces, doc_id)).fetchone()
+    if not target:
+        raise HTTPException(404, "Comment gone")
+    if resolved is not None and target["parent_id"]:
+        raise HTTPException(400, "Only threads can be resolved")
+    if target["username"] != user and (text or role != "owner"):
+        raise HTTPException(403, "Only author or owner")
+    existing = con.execute("SELECT id, text, resolve, suggestion_old FROM comments WHERE package_id=? AND replaces_id=?",
+                           (package, replaces)).fetchone()
+    old = existing["suggestion_old"] if existing else target["text"] if base is None else base
+    resolve = existing["resolve"] if existing else None
+    if deleted:
+        text, resolve = "", None
+    else:
+        text = text or (existing["text"] if existing else "")
+        if resolved is not None:
+            resolve = None if resolved == bool(target["resolved"]) else int(resolved)
+        if text == old:
+            text = ""
+    if not deleted and not text and resolve is None:
+        if existing:
+            con.execute("DELETE FROM comments WHERE id=?", (existing["id"],))
+        return None
+    if existing:
+        con.execute("UPDATE comments SET text=?, deleted=?, resolve=? WHERE id=?", (text, int(deleted), resolve, existing["id"]))
+        return existing["id"]
+    cid = db.new_id("c_")
+    con.execute("INSERT INTO comments(id,doc_id,username,text,package_id,replaces_id,deleted,resolve,suggestion_old,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)", (cid, doc_id, user, text, package, replaces, int(deleted), resolve, old, db.now_iso()))
+    return cid
+
+
+def delete_live_comment(con, cid: str) -> int:
+    """A live thread or reply goes with its package replies and every pending change to it; returns the changes dropped."""
+    dropped = con.execute("DELETE FROM comments WHERE replaces_id IN (SELECT id FROM comments WHERE id=? OR parent_id=?)", (cid, cid)).rowcount
+    con.execute("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
+    return dropped
+
+
+def apply_comment_changes(con, package: str, doc_ids: set[str]) -> None:
+    """Proposed edits, deletions and resolves of live comments; edits and deletions lose to a newer live edit."""
+    for doc_id in doc_ids:
+        for row in con.execute("SELECT id, replaces_id, text, deleted, resolve, suggestion_old FROM comments "
+                               "WHERE package_id=? AND doc_id=? AND replaces_id IS NOT NULL", (package, doc_id)).fetchall():
+            unchanged = con.execute("SELECT 1 FROM comments WHERE id=? AND package_id='' AND text IS ?",
+                                    (row["replaces_id"], row["suggestion_old"])).fetchone()
+            if row["deleted"] and unchanged:
+                delete_live_comment(con, row["replaces_id"])
+            elif not row["deleted"]:
+                if row["text"] and unchanged:
+                    con.execute("UPDATE comments SET text=? WHERE id=?", (row["text"], row["replaces_id"]))
+                if row["resolve"] is not None:
+                    con.execute("UPDATE comments SET resolved=? WHERE id=? AND package_id=''", (row["resolve"], row["replaces_id"]))
+            con.execute("DELETE FROM comments WHERE id=?", (row["id"],))
+
+
+def save(user: str, project: str, title: str, files: list[dict], package: str = "", revision: int = 0, author_name: str = "",
+         *, comments: list[dict] | None = None) -> dict:
+    posted = []
     with _named_lock("packages:" + project):
         # Phase 1 (no write tx): snapshots, validation and serialization run
         # OUTSIDE BEGIN IMMEDIATE so a big draft cannot stall other writers;
@@ -153,6 +237,8 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
                 raise HTTPException(403, "Only the author or an editor may correct a proposal")
             if previous and previous["revision"] != revision:
                 raise HTTPException(409, "Proposal changed; reopen the current version")
+            if previous and not previous["open"]:
+                raise HTTPException(409, "This proposal is completed")
             identities = set()
             file_ids = set()
             for file in files:
@@ -216,6 +302,9 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
             if previous and previous["author"] != user and role not in ("owner", "editor"):
                 raise HTTPException(403, "Only the author or an editor may correct a proposal")
             quota.check_quota(owner, deny, con2)
+            current = con2.execute("SELECT revision FROM suggestion_packages WHERE id=?", (package,)).fetchone() if previous else None
+            if previous and (not current or current[0] != revision):
+                raise HTTPException(409, "Proposal changed; reopen the current version")
             now = db.now_iso()
             if previous:
                 con2.execute(
@@ -228,11 +317,51 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
                     "INSERT INTO suggestion_packages(id,project_id,author,author_name,title,files,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
                     (package, project, user, author_name.strip()[:40], title, payload, now, now),
                 )
+                ids: dict[str, str] = {}
+                changed: set[str] = set()
+                for comment in sorted(comments or [], key=lambda c: bool(c.get("parent_id"))):
+                    doc_id, text = comment["doc_id"], comment["text"].strip()
+                    parent, replaces, deleted = comment.get("parent_id"), comment.get("replaces_id"), bool(comment.get("deleted"))
+                    parent = ids.get(parent or "", parent)
+                    doc_role = db.role_on(con2, user, doc_id)
+                    valid = doc_role and con2.execute(
+                        "SELECT 1 FROM docs WHERE id=? AND project_id=? AND trashed=0", (doc_id, project),
+                    ).fetchone()
+                    if replaces:
+                        if not valid or parent or replaces in changed:
+                            raise HTTPException(400, "Invalid proposal comment")
+                        changed.add(replaces)
+                        try:
+                            stage_comment_change(con2, user, doc_role, package, doc_id, replaces, text,
+                                                 comment.get("resolved"), deleted, comment.get("base"))
+                        except HTTPException as error:
+                            if error.status_code != 404:  # deleted meanwhile: the change has nothing left to land on
+                                raise
+                        continue
+                    if parent:
+                        row = con2.execute("SELECT parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
+                                           (parent, doc_id)).fetchone()
+                        valid = valid and row and not row["parent_id"] and not row["replaces_id"] and row["package_id"] in ("", package)
+                    if not valid or not text or deleted:
+                        raise HTTPException(400, "Invalid proposal comment")
+                    cid = db.new_id("c_")
+                    con2.execute(
+                        "INSERT INTO comments(id,doc_id,username,anchor,quote,anchor_quote,text,parent_id,package_id,created_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (cid, doc_id, user, comment["anchor"], comment["quote"], comment["anchor_quote"], text, parent, package, now),
+                    )
+                    if comment.get("client_id"):
+                        ids[comment["client_id"]] = cid
+                    posted.append((doc_id, text, cid))
             result = get(con2, project, package)
+            if not previous and not result["open"]:
+                raise HTTPException(400, "An empty package cannot be submitted")
     quota.invalidate_quota_cache(owner)
     projects.notify(project)
     from backend.services import notifications
     notifications.notify_proposal(project, user, result["id"], title)
+    for doc_id, text, cid in posted:
+        notifications.notify_mentions(doc_id, user, text, cid)
     return result
 
 
@@ -488,7 +617,10 @@ def accept(
                             accepted += 1
                         writes.append((file, content))
                     if not writes and not stale_marked and not proposal["files"] and not file_id:
-                        return proposal, [], []
+                        if not proposal["open"]:
+                            return proposal, [], []
+                        accepted = 1  # nothing but comments: accepting closes the package
+                        break
                     if not writes and not stale_marked:
                         raise HTTPException(409, "No pending changes selected")
                     required = dependencies(con, project, proposal["files"], writes, include_dependencies) if writes else []
@@ -572,6 +704,11 @@ def accept(
                     "UPDATE suggestion_packages SET files=?,revision=revision+1,accepted=accepted+?,updated_at=? WHERE id=?",
                     (encode(remaining), accepted, db.now_iso(), package),
                 )
+                # Comment changes land with their document's text, or with the whole package; the package's own discussion stays.
+                open_docs = {f.get("doc_id") for f in remaining if f["kind"] == "document"}
+                accepted_docs = {f.get("doc_id") for f in proposal["files"] if f["id"] in selection}
+                comment_docs = {d for d in _comment_change_docs(con, package) if d not in open_docs and (not file_id or d in accepted_docs)}
+                apply_comment_changes(con, package, comment_docs)
                 quota.check_quota(owner, 0, con)
                 result = get(con, project, package)
         except Exception:
@@ -596,6 +733,8 @@ def accept(
             log.warning("proposal accept snap %s: %s", doc_id, e)
     quota.invalidate_quota_cache(owner)
     projects.notify(project)
+    for doc_id in comment_docs:
+        emit_doc(doc_id, "comment", exclude=user)
     notifications.notify_reviewed(project, user, proposal["author"], package, proposal["title"],
-                                  "accepted" if not result["files"] else "partly accepted")
+                                  "accepted" if not result["open"] else "partly accepted")
     return result, updates, deleted_documents
