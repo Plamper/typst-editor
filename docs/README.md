@@ -6,7 +6,7 @@ This folder holds the documentation for Typst Editor, a self-hosted, collaborati
 
 ### Running a server
 
-1. [Installation](self-hosting/installation.md): run the container with Docker or Compose, create the first account, run without Docker.
+1. [Installation](self-hosting/installation.md): run the container with Docker or Compose, create the first account, reset a forgotten password, run without Docker.
 2. [Configuration](self-hosting/configuration.md): every setting, where to put it, defaults and startup checks.
 3. [Reverse proxy and TLS](self-hosting/reverse-proxy.md): expose the app on a domain with Caddy or nginx, proxy trust and cookies.
 4. [Single Sign-On (OIDC)](self-hosting/single-sign-on.md): log in through Authentik, Authelia, Kanidm or any OpenID Connect provider.

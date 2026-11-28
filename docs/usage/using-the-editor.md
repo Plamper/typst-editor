@@ -27,6 +27,12 @@ Documents cannot be included in other documents; put shared content into `.typ` 
 
 Packages from the Typst package registry (`#import "@preview/..."`) are loaded by the browser from `packages.typst.org`.
 
+Reloading the page reopens the document you had open. A new browser tab starts on the start page.
+
+### Search
+
+The search box at the top of the sidebar matches names and file contents. A number next to a row counts the hits inside it; clicking the row opens it with the first hit selected. The filter icon next to the box chooses where to search: projects, modules, shared projects, trash, the outline of the open document and file contents.
+
 ### Selecting several entries
 
 Files, documents and folders in the sidebar can be selected together, also across projects:
@@ -35,14 +41,14 @@ Files, documents and folders in the sidebar can be selected together, also acros
 - Up/Down move between rows, Shift+Up/Down extend the selection, Ctrl+Space toggles a row, Ctrl+A selects every visible entry and Esc clears the selection.
 - The menu of a selected row (three dots or right-click) duplicates, copies, moves or trashes the whole selection. Dragging a selected row takes all of them along, Delete moves them to the trash.
 
-### Templates and trash
+### Global modules and trash
 
-- Save a document as a personal template and start new documents from it.
-- Deleted documents, files and templates go to the trash first and can be restored from there.
+- **Global modules** are your own reusable Typst snippets, available in every project. Save the editor text as a global module and insert it at the cursor in any document.
+- Deleted documents, files and modules go to the trash first and can be restored from there.
 
 ## Roles
 
-Every project has one owner. The owner can share the project with other users as **editor** or **reviewer**, directly or through an invite link (valid for 7 days).
+Every project has one owner. The owner can share the project with other users as **editor** or **reviewer** by entering their username. They need an account on the server first.
 
 | Role | Can do |
 |---|---|
@@ -56,7 +62,7 @@ Downgrading a member from editor to reviewer takes effect immediately, including
 
 - **Comments** are attached to lines. Reply to them and resolve them when done.
 - **Mentions**: write `@username` in a comment to notify someone.
-- **Proposals**: reviewers (and agents in proposal mode) hand in changes as a proposal package. Owners and editors look at the diff and accept or discard it hunk by hunk. Nothing changes before a human accepts it.
+- **Proposals**: reviewers (and agents in proposal mode) hand in their changes as a proposal. Owners and editors look at the diff and accept or discard it change by change, or accept all changes at once. Nothing changes before a human accepts it.
 - **Inbox**: mentions, proposals and review results arrive in your inbox.
 
 ## Versions
@@ -85,7 +91,7 @@ The project owner can turn on **Save versions as Git commits** in the version se
 
 ## Account settings
 
-In the settings you can change your password, upload an avatar, manage API keys for agents (see [Agents and MCP](agents-and-mcp.md)) and adjust editor preferences such as the spell-check language.
+In the settings you can change your password (if you forgot it, your administrator can set a new one, see [Installation](../self-hosting/installation.md#forgotten-passwords)), upload an avatar, manage API keys for agents (see [Agents and MCP](agents-and-mcp.md)) and adjust editor preferences such as the spell-check language.
 
 ## Limits
 

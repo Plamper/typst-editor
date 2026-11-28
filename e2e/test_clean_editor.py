@@ -557,7 +557,7 @@ def test_own_repetitive_csv_proposal_can_be_viewed_and_withdrawn(page):
     assert page.evaluate("[...window.changeSession.files.values()].find(f => f.path === 'data.csv').content") == content
     expect(page.locator('.package-modified .t').filter(has_text='data.csv')).to_be_visible()
     page.locator('#sugBar button[aria-label="Proposal actions"]').click()
-    page.locator('#pickPop button.pkRow').filter(has_text='Delete package').click()
+    page.locator('#pickPop button.pkRow').filter(has_text='Delete proposal').click()
     page.click('#mYes')
     page.wait_for_function('!window.changeSession')
     assert page.request.get(f'/api/projects/{project}/proposals').json()['packages'] == []

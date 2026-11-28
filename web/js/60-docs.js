@@ -2,8 +2,10 @@
 let folders = [], lastOwn = [], lastShared = [], lastTrash = [], findQ = '', findT = 0
 let contentHits = new Map(), contentHitQ = '', searchN = 0
 let searchFold = new Set() // folders collapsed during this search; the saved state stays untouched
-const SEARCH_DEFAULTS = Object.freeze({ projects: true, modules: true, shared: true, trash: true, outline: false, content: false })
+const SEARCH_DEFAULTS = Object.freeze({ projects: true, modules: true, shared: true, trash: true, outline: false, content: true })
 const SEARCH_FILTER_KEY = 'typst_search_filters'
+const LAST_DOC_KEY = 'typst_last_doc' // per tab: a reload reopens the document, a new tab starts on the welcome page
+const bootDoc = (() => { try { return JSON.parse(sessionStorage.getItem(LAST_DOC_KEY) || 'null') } catch (e) { return null } })() // read before the boot closeView() clears it
 let searchFilters = (() => {
   let saved = {}
   try { saved = JSON.parse(sessionStorage.getItem(SEARCH_FILTER_KEY) || '{}') || {} } catch (e) {}
@@ -280,7 +282,7 @@ function refreshDocRole(d) {
   docRole = role
   const ro = openedTrashed || role === 'reviewer'
   cm.dispatch({ effects: editableComp.reconfigure(editMode(window.changeSession ? !window.changeSession.original && !window.changeSession.busy && !window.changeSession.files.get(sessionKey(sessionCurrent()))?.binary && window.changeSession.files.get(sessionKey(sessionCurrent()))?.action !== 'delete' && (!window.changeSession.package || window.changeSession.package.author === user || ['owner', 'editor'].includes(role)) && !openedTrashed : window.suggestionDraft ? !window.suggestionDraft.busy && !openedTrashed : tabCanEdit(activeFile))) })
-  $('role').textContent = openedTrashed ? t('docs.trashBadge') : t(({ owner: 'common.roleOwner', editor: 'common.roleEditor', reviewer: 'common.roleReader' })[role])
+  $('role').textContent = openedTrashed ? t('docs.trashBadge') : t(({ owner: 'common.roleOwner', editor: 'common.roleEditor', reviewer: 'common.roleReviewer' })[role])
   $('roBanner').style.display = ro ? '' : 'none'
   for (const id of ['renBtn', 'shareBtn', 'del']) $(id).style.display = role === 'owner' && !openedTrashed ? '' : 'none'
   for (const id of ['imgBtn', 'mediaBtn', 'tplBtn', 'symBtn']) $(id).style.display = openedTrashed ? 'none' : '' // reviewer keeps the media manager (read-only, copy chips only)
@@ -308,7 +310,7 @@ function docRow(x, shared, bare) { // row: click opens, duplicate, trash (own), 
   div.dataset.docId = x.id // stable across sidebar repaints: an open row menu can refocus its new button
   div.setAttribute('role', 'button')
   div.appendChild(searchTextEl('t', shared && !bare ? t('docs.sharedRow', { owner: x.owner, title: x.title }) : x.title))
-  const roleName = ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReader') })[x.role] || x.role
+  const roleName = ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[x.role] || x.role
   div.title = shared ? t('docs.sharedTitle', { owner: x.owner, title: x.title, role: roleName }) : x.title
   const open = () => {
     const q = searchFindQ('d:' + x.id)
@@ -876,6 +878,7 @@ function closeView() { // no doc open: buttons off, empty view in
   $('roBanner').style.display = 'none'
   $('tools').style.display = 'none'; $('pvTools').style.display = 'none'
   setWelcome(true)
+  try { sessionStorage.removeItem(LAST_DOC_KEY) } catch (e) {}
   paintTabs() // hides the tab bar: no doc open
   paintOwn(); paintShared(lastShared) // clear the active row highlight
   setT(''); gutter(); paintOutline()
@@ -895,6 +898,7 @@ async function openDoc(id) {
   if (tplName) setView('split')
   hidePops()
   docId = id; docRole = d.role; tplName = ''; docProject = d.project_id || ''; docFolder = d.folder || ''
+  try { sessionStorage.setItem(LAST_DOC_KEY, JSON.stringify({ user, id })) } catch (e) {}
   scrollRestore = scrollRead(id)
   if (scrollRestore) scrollRestore.epoch = n
   openedTrashed = !!d.trashed
@@ -905,7 +909,7 @@ async function openDoc(id) {
   $('renBtn').style.display = d.role === 'owner' && !openedTrashed ? '' : 'none'
   $('viewSeg').style.display = ''; $('cNew').style.display = openedTrashed ? 'none' : ''
   const rl = $('role')
-  rl.textContent = openedTrashed ? t('docs.trashBadge') : ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReader') })[d.role] || d.role
+  rl.textContent = openedTrashed ? t('docs.trashBadge') : ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[d.role] || d.role
   rl.title = openedTrashed ? t('docs.clickRestore') : ''
   rl.style.cursor = openedTrashed ? 'pointer' : ''
   rl.onclick = openedTrashed ? restoreOpen : null

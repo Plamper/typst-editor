@@ -67,6 +67,16 @@ echo "REGISTRATION_INVITE_TOKEN=$(openssl rand -hex 32)" >> .env
 
 The token must have at least 16 characters, otherwise the server refuses to start. Restart with `docker compose up -d` after changing it.
 
+## Forgotten passwords
+
+There is no self-service reset. As the administrator, set a new password for the user; the script asks for it twice and signs the user out everywhere:
+
+```bash
+docker compose exec app python scripts/reset_password.py alice
+```
+
+Without Docker, run `python scripts/reset_password.py alice` with the same `DATA_DIR` as the app. `--stdin` reads the password from standard input instead of a prompt.
+
 ## Health check
 
 The image defines a Docker health check against `GET /healthz`. Check the state with:

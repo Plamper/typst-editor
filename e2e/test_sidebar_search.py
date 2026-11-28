@@ -46,7 +46,7 @@ def test_filter_menu_states_and_session_persistence(page):
     expect(menu.locator('[data-sf="shared"]')).to_have_attribute("aria-checked", "true")
     expect(menu.locator('[data-sf="trash"]')).to_have_attribute("aria-checked", "true")
     expect(menu.locator('[data-sf="outline"]')).to_have_attribute("aria-checked", "false")
-    expect(menu.locator('[data-sf="content"]')).to_have_attribute("aria-checked", "false")
+    expect(menu.locator('[data-sf="content"]')).to_have_attribute("aria-checked", "true")
     assert not _has_filter_dot(page)
     menu.locator('[data-sf="outline"]').click()
     expect(menu.locator('[data-sf="outline"]')).to_have_attribute("aria-checked", "true")
@@ -70,9 +70,9 @@ def test_filter_menu_tools_and_content_checkbox(page):
     page.fill("#q", "anything")
     menu = _open_filters(page)
     expect(menu.locator('[data-sf="content"] .sfSw')).to_have_count(0)  # same check mark as every area
-    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("")
+    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("✓")  # content search is on by default
     menu.locator('[data-sf="content"]').click()
-    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("✓")
+    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("")
     expect(menu.locator('[data-act="clear"]')).to_have_attribute("title", "Clear selection")
     expect(menu.locator('[data-act="reset"]')).to_have_attribute("title", "Reset filters")
     assert _has_filter_dot(page)
@@ -82,8 +82,8 @@ def test_filter_menu_tools_and_content_checkbox(page):
         page.eval_on_selector("body", "e => getComputedStyle(e).color")
 
     menu.locator('[data-act="reset"]').click()
-    expect(menu.locator('[data-sf="content"]')).to_have_attribute("aria-checked", "false")
-    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("")
+    expect(menu.locator('[data-sf="content"]')).to_have_attribute("aria-checked", "true")
+    expect(menu.locator('[data-sf="content"] .ck')).to_have_text("✓")
     expect(menu.locator('[data-sf="projects"]')).to_have_attribute("aria-checked", "true")
     assert not _has_filter_dot(page)
 
@@ -169,7 +169,8 @@ def test_project_search_filters_entries_and_shows_full_paths(page):
 def test_content_search_badges_and_opens_find_in_document(page):
     _setup(page, "search_content")
     page.fill("#q", "needletexte")
-    expect(page.locator("#own .doc", has_text="Alpha doc")).to_have_count(0)  # content is opt-in
+    _toggle_filter(page, "content")  # off: only names match
+    expect(page.locator("#own .doc", has_text="Alpha doc")).to_have_count(0)
     expect(page.locator("#searchEmpty")).to_be_visible()
     expect(page.locator("#searchEmpty")).to_contain_text("Nothing found")
     expect(page.locator("#own .empty")).to_be_hidden()  # one global message, not one per area
@@ -283,7 +284,6 @@ def test_content_search_supports_a_single_character(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
 
-    _toggle_filter(page, "content")
     page.fill("#q", "q")
     row = page.locator("#own .doc", has_text="Gamma")
     expect(row).to_be_visible()

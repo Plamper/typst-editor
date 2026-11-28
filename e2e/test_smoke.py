@@ -70,7 +70,7 @@ def test_6_export_typ_downloads(page):
     type_source(page, "= Export me")
     page.click("#exportBtn")
     with page.expect_download() as dl:
-        page.locator("#menu").get_by_text("Download as .typ").click()
+        page.locator("#menu").get_by_text("Export as .typ").click()
     assert dl.value.suggested_filename.endswith(".typ")
 
 

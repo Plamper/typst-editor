@@ -18,6 +18,9 @@ def _open_doc(page, name, content="= Intro\n\nSome needletexte here.\n"):
 
 def test_empty_search_offers_content_search(page):
     _open_doc(page, "qw_search")
+    page.click("#qFilter")  # content search is on by default: turn it off first
+    page.locator('#searchFilters [data-sf="content"]').click()
+    page.keyboard.press("Escape")
     page.fill("#q", "needletexte")
     expect(page.locator("#searchEmpty")).to_be_visible()
     hint = page.locator("#searchInContent")
@@ -103,3 +106,26 @@ def test_deleting_a_comment_closes_its_card_instead_of_jumping_to_a_neighbour(pa
     expect(card).to_be_hidden()
     page.locator("[data-comment-id]", has_text="first").click()
     expect(card.locator(".th .tx")).to_have_text("note first")
+
+
+def test_reload_reopens_the_document_of_this_tab(page, ctx):
+    _open_doc(page, "qw_reload")
+    page.reload()
+    page.wait_for_function("window.__booted === true")
+    expect(page.locator("#title")).to_have_text("Alpha doc")
+    expect(page.locator("#welcome")).to_be_hidden()
+
+    other = ctx.new_page()  # a new tab starts on the start page
+    other.goto("/")
+    other.wait_for_function("window.__booted === true")
+    expect(other.locator("#welcome")).to_be_visible()
+    other.close()
+
+    tab = page.locator("#tabs .tabw").first  # closing the document: a reload stays on the start page
+    tab.hover()
+    tab.locator("button.tx").click()
+    expect(page.locator("#welcome")).to_be_visible()
+    page.reload()
+    page.wait_for_function("window.__booted === true")
+    page.wait_for_timeout(500)
+    expect(page.locator("#welcome")).to_be_visible()

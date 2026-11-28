@@ -23,9 +23,9 @@ async function loadShares() {
   shares = next
   renderShares()
 }
-function roleSel(cur) { // Reader/Editor options, translated labels, backend values untouched
+function roleSel(cur) { // Reviewer/Editor options, translated labels, backend values untouched
   const s = el('select')
-  ;[['reviewer', t('common.roleReader')], ['editor', t('common.roleEditor')]].forEach(([v, lab]) => {
+  ;[['reviewer', t('common.roleReviewer')], ['editor', t('common.roleEditor')]].forEach(([v, lab]) => {
     const o = el('option', null, lab); o.value = v; if (v === cur) o.selected = true; s.appendChild(o)
   })
   return s
@@ -111,7 +111,7 @@ async function loadInvites() { // open links: display + revoke only (link only a
   if (list.length) box.appendChild(el('div', null, t('share.linksHint')))
   list.forEach(inv => {
     const div = el('div')
-    const roleName = ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReader') })[inv.role] || inv.role
+    const roleName = ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[inv.role] || inv.role
     div.appendChild(el('span', 'who', t('share.inviteRow', { role: roleName, hint: inv.hint, date: (inv.created_at || '').slice(0, 10) })))
     const x = icoBtn(null, ICO_X); x.title = t('share.revoke'); x.setAttribute('aria-label', x.title)
     x.onclick = () => api('DELETE', `/api/docs/${doc}/invites/${inv.hint}`).then(() => { if (doc === docId) loadInvites() }).catch(e => toast(e.message))

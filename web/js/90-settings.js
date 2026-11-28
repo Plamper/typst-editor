@@ -349,7 +349,7 @@ function renderSettings() {
   const ksec = (...kids) => sec(...kids)
   const kn = keepField(el('input'), 'keyName'); kn.placeholder = t('settings.keyName'); kn.maxLength = 40; kn.setAttribute('aria-label', t('settings.keyName'))
   const rs = el('select'); rs.setAttribute('aria-label', t('common.roleAria'))
-  ;[['editor', t('common.roleEditor')], ['reviewer', t('settings.roleReviewer')]].forEach(([v, lab]) => { const o = el('option', null, lab); o.value = v; rs.appendChild(o) })
+  ;[['editor', t('common.roleEditor')], ['reviewer', t('common.roleReviewer')]].forEach(([v, lab]) => { const o = el('option', null, lab); o.value = v; rs.appendChild(o) })
   const ms = el('select'); ms.setAttribute('aria-label', t('settings.keyMode')); ms.title = t('settings.keyMode')
   ;[['auto', t('settings.modeAuto')], ['direct', t('settings.modeDirect')], ['propose', t('settings.modePropose')]].forEach(([v, lab]) => { const o = el('option', null, lab); o.value = v; ms.appendChild(o) })
   const es = el('select'); es.setAttribute('aria-label', t('settings.expiry'))
@@ -400,7 +400,7 @@ function renderSettings() {
       pc.style.fontSize = '11.5px'; pc.style.overflowWrap = 'anywhere'; pc.style.minWidth = '0'
       pc.title = k.prefix ? `tpe_${k.prefix}…` : ''
       const rsel = el('select', 'keyRoleSel') // role editable in place: PATCH keeps the secret alive
-      ;[['editor', t('common.roleEditor')], ['reviewer', t('settings.roleReviewer')]].forEach(([v, lab]) => {
+      ;[['editor', t('common.roleEditor')], ['reviewer', t('common.roleReviewer')]].forEach(([v, lab]) => {
         const o = el('option', null, lab); o.value = v; if (v === k.role) o.selected = true; rsel.appendChild(o)
       })
       rsel.setAttribute('aria-label', t('settings.roleForKey', { name: k.name }))

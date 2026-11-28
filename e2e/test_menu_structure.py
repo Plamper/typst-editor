@@ -25,7 +25,7 @@ def test_menubar_groups_actions_into_submenus(page):
     assert all(not label.endswith("…") for label in _labels(page))
     menu.locator("button").filter(has_text="Export").click()
     expect(page.locator("#submenu")).to_be_visible()
-    assert _labels(page, "#submenu")[0] == "Download as .typ"
+    assert _labels(page, "#submenu")[0] == "Export as .typ"
     _close(page)
 
     page.locator('#menubar [data-menu="edit"]').click()

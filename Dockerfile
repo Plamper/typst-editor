@@ -23,9 +23,9 @@ RUN set -eux; \
     apt-get purge -y --auto-remove curl xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     typst --version
-# Runtime contents: the backend, the backup script, the built frontend (FRONT_FILES in backend/routers/frontend.py) and vendor/
+# Runtime contents: the backend, the backup and password reset scripts, the built frontend (FRONT_FILES in backend/routers/frontend.py) and vendor/
 COPY backend/ ./backend/
-COPY scripts/backup.py ./scripts/backup.py
+COPY scripts/backup.py scripts/reset_password.py ./scripts/
 COPY index.html vendor-cm.js manifest.json icon.svg icon-192.png icon-512.png docker-entrypoint.sh ./
 COPY vendor/ ./vendor/
 ENV DATA_DIR=/app/data

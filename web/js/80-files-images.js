@@ -338,7 +338,7 @@ async function switchTab(name, nosave, preserveView = false) { // true = switche
   cm.dispatch({ effects: editableComp.reconfigure(editMode(tabCanEdit(name))) })
   $('cNew').style.display = 'none'
   $('save').textContent = tabCanEdit(name) ? t('docs.saved') : ''
-  $('save').title = tabCanEdit(name) ? '' : t('common.roleReader')
+  $('save').title = tabCanEdit(name) ? '' : t('shell.readOnly')
   tabSig = ''; paintTabs(); paintOwn(); paintShared(lastShared); gutter(); closePop(); paintOutline()
   cm.dispatch({ effects: setHl.of(RangeSet.of([])) }) // file tab: no main highlights as ghosts
   if (!preserveView) tabRestoreState(activeFile)

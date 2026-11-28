@@ -7,19 +7,26 @@ const source = fs.readFileSync('web/js/96-login-actions.js', 'utf8')
 const start = source.indexOf('let tokenInvalid = false') // bootSession + the /api/me boot block
 const restore = source.slice(start, source.indexOf('try { (window.requestIdleCallback', start))
 
-test('late session initialization respects an already-started document navigation', async () => {
-  for (const openN of [0, 1]) {
+test('boot reopens the document of this tab only when it is still visible to the same user', async () => {
+  const cases = [
+    [{ user: 'alice', id: 'd1' }, '', ['d1']],
+    [{ user: 'alice', id: 'd1' }, 'other', []], // a navigation already started
+    [{ user: 'bob', id: 'd1' }, '', []], // another account signed in in this tab
+    [{ user: 'alice', id: 'gone' }, '', []], // deleted or unshared meanwhile
+    [null, '', []], // new tab: start page
+  ]
+  for (const [bootDoc, docId, want] of cases) {
     const opened = []
     const context = vm.createContext({
       api: async () => ({ user: 'alice' }), loadSpell() {}, paintMe() {},
       $: () => ({ style: {}, classList: { add() {} } }), cm: { measure() {} },
-      openN, docId: '', tplName: '', URLSearchParams, location: { search: '' },
+      bootDoc, docId, tplName: '', URLSearchParams, location: { search: '' },
       sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {}, checkJoin: async () => false,
-      lastOwn: [{ id: 'tutorial', title: 'Tutorial' }], lastShared: [], openDoc: id => opened.push(id),
+      lastOwn: [{ id: 'd0' }], lastShared: [{ id: 'd1' }], openDoc: id => opened.push(id),
       console,
     })
     await vm.runInContext(restore, context)
-    assert.deepEqual(opened, openN === 0 ? ['tutorial'] : [])
+    assert.deepEqual(opened, want)
   }
 })
 
@@ -34,7 +41,7 @@ test('boot exchanges a URL token and reports an invalid one after the session ch
     $: id => nodes[id] || { style: {}, classList: { add() {} } }, cm: { measure() {} },
     sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {},
     checkJoin: async () => false, lastOwn: [], lastShared: [], openDoc() {},
-    openN: 1, docId: '', tplName: '', URLSearchParams, location: { search: '', hash: '' }, console,
+    bootDoc: null, docId: '', tplName: '', URLSearchParams, location: { search: '', hash: '' }, console,
     hadOidcErr: false, hadInvite: false, t: k => k, loadAuthConfig: async () => {},
     ...extra,
   })
