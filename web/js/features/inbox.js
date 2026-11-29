@@ -15,9 +15,21 @@ function paintInboxBadge() {
   const label = t('inbox.title') + (inboxUnread ? ' (' + inboxUnread + ')' : '')
   b.title = label; b.setAttribute('aria-label', label)
 }
+const ICO_COMMENT = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3h11v7h-5.5L4.5 13v-3H2.5z"/></svg>'
+const ICO_SHARE_IN = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="5" r="2.3"/><path d="M1.8 13c.3-2.2 1.9-3.5 3.7-3.5s3.4 1.3 3.7 3.5"/><path d="M11.5 5.2v4M9.5 7.2h4"/></svg>'
 function inboxText(it) {
   const v = { actor: it.actor, project: it.project_title || '', title: it.text }
-  return it.type === 'mention' ? t('inbox.mention', v) : it.type === 'proposal' ? t('inbox.proposal', v) : it.type === 'changes' ? t('inbox.changes', v) : it.text
+  return it.type === 'mention' ? t('inbox.mention', v)
+    : it.type === 'comment' ? t('inbox.comment', v)
+    : it.type === 'share' ? t('inbox.share', v)
+    : it.type === 'proposal' ? t('inbox.proposal', v)
+    : it.type === 'changes' ? t('inbox.changes', v) : it.text
+}
+function inboxSub(it) {
+  if (it.type === 'mention' || it.type === 'comment') return it.text
+  if (it.type === 'changes') return t('inbox.changesSub')
+  if (it.type === 'share') return ({ editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[it.text] || ''
+  return ''
 }
 function renderInbox() {
   const p = $('inboxPop'); p.replaceChildren()
@@ -35,9 +47,12 @@ function renderInbox() {
     const row = el('div', 'inItem' + (it.is_read ? '' : ' unread'))
     const ty = el('span', 'ty')
     if (it.type === 'mention') ty.textContent = '@'
-    else ty.innerHTML = it.type === 'proposal' ? ICO_EDIT : '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5V8l1.8 1.2"/></svg>'
+    else ty.innerHTML = it.type === 'proposal' ? ICO_EDIT
+      : it.type === 'comment' ? ICO_COMMENT
+      : it.type === 'share' ? ICO_SHARE_IN
+      : '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5V8l1.8 1.2"/></svg>'
     const tx = el('span', 'tx'); tx.appendChild(el('span', 'ln', inboxText(it)))
-    const sub = it.type === 'mention' ? it.text : it.type === 'changes' ? t('inbox.changesSub') : ''
+    const sub = inboxSub(it)
     if (sub) tx.appendChild(el('span', 'sub', sub))
     const dismiss = icoBtn('inDismiss', ICO_X); dismiss.type = 'button'
     dismiss.title = t('inbox.dismiss'); dismiss.setAttribute('aria-label', dismiss.title)
@@ -57,7 +72,7 @@ async function goInbox(it) {
   hidePops()
   if (!it.is_read) { api('POST', `/api/notifications/${it.id}/read`).then(loadInbox).catch(() => {}) }
   if (it.type === 'proposal') return openTopPackage({ project: it.project_id, id: it.ref })
-  if (it.type === 'mention') {
+  if (it.type === 'mention' || it.type === 'comment') {
     const s = window.changeSession, pkg = it.package_id || ''
     if (s && s.package?.id !== pkg && !await inboxLeaveSession()) return
     if (it.doc_id !== docId) { await openDoc(it.doc_id); if (docId !== it.doc_id) return }
@@ -79,6 +94,14 @@ async function goInbox(it) {
     return
   }
   if (it.type === 'changes') return openProjectChanges(it.project_id, it.project_title)
+  if (it.type === 'share') {
+    if (it.doc_id) { if (await inboxLeaveSession()) await openDoc(it.doc_id); return }
+    let row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
+    if (!row) { await sidebar(); row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id) }
+    if (!row) { toast(t('projects.openLinkedDoc')); return }
+    if (await inboxLeaveSession()) await openDoc(row.id)
+    return
+  }
   if (it.type === 'reviewed' && docProject !== it.project_id) { // verdict on your proposal: the package is usually gone, the project is where it landed
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { toast(t('projects.openLinkedDoc')); return }

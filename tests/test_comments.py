@@ -499,7 +499,7 @@ def test_a_mention_in_a_comment_deleted_before_fan_out_reaches_nobody(c):
     did, _ = _proposal_with_member(c)
     notifications._notify_mentions(did, "alice", "@bob look", "c_gone")
     with db.tx() as con:
-        assert con.execute("SELECT COUNT(*) FROM notifications WHERE recipient='bob'").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM notifications WHERE recipient='bob' AND type='mention'").fetchone()[0] == 0
 
 
 def test_v39_moves_a_proposed_done_state_next_to_the_proposed_text(c):

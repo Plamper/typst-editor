@@ -374,32 +374,37 @@ function loadAuthConfig(hadOidcErr, hadInvite, hadLogout = consumeLoggedOut(), b
 }
 const hadOidcErr = checkOidcError()
 const hadInvite = new URLSearchParams(location.search).has('invite')
-checkInvite() // ?invite=CODE: registration view + prefilled code (join handled separately by checkJoin)
-let tokenInvalid = false
-function bootSession() { // #token= stays in the URL: exchange it for a cookie, then use the normal session path
-  let token = ''
-  try {
-    const h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
-    token = h.get('token') || new URLSearchParams(location.search).get('token') || ''
-  } catch (e) {}
-  if (!token) return api('GET', '/api/me')
-  return api('POST', '/api/login/token', { token })
-    .catch(e => { if (e.status === 401) tokenInvalid = true })
-    .then(() => api('GET', '/api/me'))
+const readTok = new URLSearchParams(location.search).get('read')
+if (readTok) {
+  openReadView(readTok)
+} else {
+  checkInvite() // ?invite=CODE: registration view + prefilled code (join handled separately by checkJoin)
+  let tokenInvalid = false
+  function bootSession() { // #token= stays in the URL: exchange it for a cookie, then use the normal session path
+    let token = ''
+    try {
+      const h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
+      token = h.get('token') || new URLSearchParams(location.search).get('token') || ''
+    } catch (e) {}
+    if (!token) return api('GET', '/api/me')
+    return api('POST', '/api/login/token', { token })
+      .catch(e => { if (e.status === 401) tokenInvalid = true })
+      .then(() => api('GET', '/api/me'))
+  }
+  bootSession().then(async d => { // session via cookie only (HttpOnly)
+    user = d.user; avatarV = d.hasAvatar ? 1 : 0; hasPassword = d.has_password !== false; loadSpell(d.spell_language) // persist avatar across reloads
+    $('login').style.display = 'none'; $('app').classList.add('on')
+    cm.measure() // see above: built hidden -> remeasure sync
+    paintMe()
+    const hadJoin = !!new URLSearchParams(location.search).get('join')
+    try { await sidebar(); } catch (e) {}
+    loadInbox().catch(() => {}) // bell + unread count do not wait for the SSE stream
+    loadServerFonts()
+    watchSidebar()
+    await loadTpl(); const joined = await checkJoin()
+    if (!docId && !tplName && !hadJoin && !joined && bootDoc?.user === user && [...lastOwn, ...lastShared].some(x => x.id === bootDoc.id)) openDoc(bootDoc.id)
+  }).catch(e => { console.warn('session restore failed', e); loadAuthConfig(hadOidcErr, hadInvite, undefined, tokenInvalid).then(() => { if (tokenInvalid) $('err').textContent = t('login.linkInvalid') }) })
+  try { (window.requestIdleCallback || (fn => setTimeout(fn, 1500)))(() => ensureTypst().catch(() => {})) } catch (e) {} // warm compiler when idle: UI paints first
 }
-bootSession().then(async d => { // session via cookie only (HttpOnly)
-  user = d.user; avatarV = d.hasAvatar ? 1 : 0; hasPassword = d.has_password !== false; loadSpell(d.spell_language) // persist avatar across reloads
-  $('login').style.display = 'none'; $('app').classList.add('on')
-  cm.measure() // see above: built hidden -> remeasure sync
-  paintMe()
-  const hadJoin = !!new URLSearchParams(location.search).get('join')
-  try { await sidebar(); } catch (e) {}
-  loadInbox().catch(() => {}) // bell + unread count do not wait for the SSE stream
-  loadServerFonts()
-  watchSidebar()
-  await loadTpl(); const joined = await checkJoin()
-  if (!docId && !tplName && !hadJoin && !joined && bootDoc?.user === user && [...lastOwn, ...lastShared].some(x => x.id === bootDoc.id)) openDoc(bootDoc.id)
-}).catch(e => { console.warn('session restore failed', e); loadAuthConfig(hadOidcErr, hadInvite, undefined, tokenInvalid).then(() => { if (tokenInvalid) $('err').textContent = t('login.linkInvalid') }) })
-try { (window.requestIdleCallback || (fn => setTimeout(fn, 1500)))(() => ensureTypst().catch(() => {})) } catch (e) {} // warm compiler when idle: UI paints first
 window.__booted = true // module alive: login guard in classic script stands down
 document.getElementById('booterr')?.remove() // module running: remove boot error box

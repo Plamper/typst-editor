@@ -425,7 +425,7 @@ function closePop(force) { if (!force && $('pop').classList.contains('errs') && 
   if ($('pop').contains(document.activeElement)) try { cm.focus() } catch (e) {}; popAnchor = null; popThreadId = popHomeId = popUp = null; popDrafts.clear(); window.suggestionPopup = null; cm.contentDOM.style.paddingTop = ''; $('pop').style.display = 'none'; const c = $('cNew'); if (c) c.setAttribute('aria-expanded', 'false'); const eb = $('eBadge'); if (eb) eb.setAttribute('aria-expanded', 'false'); paintCardView() }
 const popTriggers = id => document.querySelectorAll(`[aria-controls="${id}"]`)
 function closeHeaderPops(inside = null) { // inside: keep the popover holding this element (a row menu opened from it)
-  for (const p of ['sharePop', 'tplPop', 'histPop', 'symPop', 'setPop', 'inboxPop', 'exportPop']) { const b = $(p); if (b && b.style.display !== 'none' && !(inside && b.contains(inside))) { b.style.display = 'none'; popTriggers(p).forEach(t => t.setAttribute('aria-expanded', 'false')); const btn = $(POP_BTN[p]); if (btn && b.contains(document.activeElement)) try { btn.focus() } catch (e) {} } }
+  for (const p of ['sharePop', 'tplPop', 'histPop', 'symPop', 'setPop', 'inboxPop', 'exportPop', 'commentsPop']) { const b = $(p); if (b && b.style.display !== 'none' && !(inside && b.contains(inside))) { b.style.display = 'none'; popTriggers(p).forEach(t => t.setAttribute('aria-expanded', 'false')); const btn = $(POP_BTN[p]); if (btn && b.contains(document.activeElement)) try { btn.focus() } catch (e) {} } }
 }
 function hidePops() { // close all header popups (share/tpl/history/symbols/settings + export menu)
   if (window.closeMenu) window.closeMenu(false)
@@ -440,7 +440,7 @@ window.closeFloatPanels = function (keep, inside) { // one floating panel at a t
   closePickPop()
   closeHeaderPops(inside)
 }
-const POP_BTN = { sharePop: 'shareBtn', tplPop: 'insertMore', histPop: 'histBtn', symPop: 'insertMore', setPop: 'userMain', inboxPop: 'inboxBtn', exportPop: 'exportBtn' }
+const POP_BTN = { sharePop: 'shareBtn', tplPop: 'insertMore', histPop: 'histBtn', symPop: 'insertMore', setPop: 'userMain', inboxPop: 'inboxBtn', exportPop: 'exportBtn', commentsPop: 'cBadge' }
 function showPop(id) { // toggle one popup, close rest (one helper not 5 blocks)
   const p = $(id), open = p.style.display === 'none'
   hidePops(); closePop(true) // only one popover at a time (header or comment card)
@@ -450,8 +450,8 @@ function showPop(id) { // toggle one popup, close rest (one helper not 5 blocks)
   popTriggers(id).forEach(t => t.setAttribute('aria-expanded', String(open)))
   if (open) {
     p.setAttribute('role', 'dialog')
-    if (!p.getAttribute('aria-label')) p.setAttribute('aria-label', { sharePop: t('share.title'), tplPop: t('templates.title'), histPop: t('history.title'), symPop: t('symbols.title'), setPop: t('settings.title'), inboxPop: t('inbox.title'), exportPop: t('downloads.expTitle') }[id] || id)
-    anchorPop(p, id === 'setPop' ? $('who') : btn) // settings stays anchored to the name; userMain is the trigger
+    if (!p.getAttribute('aria-label')) p.setAttribute('aria-label', { sharePop: t('share.title'), tplPop: t('templates.title'), histPop: t('history.title'), symPop: t('symbols.title'), setPop: t('settings.title'), inboxPop: t('inbox.title'), exportPop: t('downloads.expTitle'), commentsPop: t('comments.listTitle') }[id] || id)
+    anchorPop(p, id === 'setPop' ? $('who') : btn, id === 'commentsPop' ? -50 : 'left') // settings stays anchored to the name; commentsPop shifts slightly left of the badge
     const f = p.querySelector('input,select,textarea') || p.querySelector('button') // input first, never ✕
     if (f) setTimeout(() => { try { f.focus() } catch (e) {} }, 30)
   }
@@ -462,7 +462,7 @@ function anchorPop(p, btn, align = 'left') { // popover under its trigger: getBo
     if (!btn || !p.offsetParent) return
     const r = btn.getBoundingClientRect(), pr = p.offsetParent.getBoundingClientRect()
     const w = p.offsetWidth || 300
-    const raw = align === 'right' ? r.right - pr.left - w : r.left - pr.left
+    const raw = align === 'right' ? r.right - pr.left - w : typeof align === 'number' ? r.left - pr.left + align : r.left - pr.left
     const left = Math.max(8, Math.min(raw, pr.width - w - 8))
     p.style.left = left + 'px'
     if (p.id !== 'setPop') p.style.maxHeight = '70vh' // settings never scrolls: card grows with content
@@ -887,16 +887,87 @@ async function loadComments(force) {
   paintBadge()
   paintPop()
 }
-function paintBadge() { // count open threads, click jumps to next
-  const b = $('cBadge'), open = threads.filter(t => !t.resolved)
-  if (!docId || !open.length) { b.style.display = 'none'; return }
+let cListFilter = 'open', cListAuthor = ''
+function paintBadge() { // show badge whenever the document has comments (open or resolved)
+  const b = $('cBadge'), visible = threads.filter(x => !x._deleted), open = visible.filter(x => !x.resolved)
+  if (!docId || !visible.length) {
+    b.style.display = 'none'; b.setAttribute('aria-expanded', 'false')
+    if ($('commentsPop')) $('commentsPop').style.display = 'none'
+    return
+  }
   b.style.display = ''
-  b.textContent = t('comments.openBadge', { n: open.length })
+  b.classList.toggle('done', !open.length)
+  b.textContent = open.length ? t('comments.openBadge', { n: open.length }) : t('comments.resolvedBadge', { n: visible.length })
+  const cp = $('commentsPop')
+  if (cp && cp.style.display !== 'none' && !cp.contains(document.activeElement)) renderCommentsList()
 }
-$('cBadge').onclick = () => {
-  const open = threads.filter(t => !t.resolved)
-  if (!open.length) return
-  jumpThread(open[(open.findIndex(th => String(th.id) === popThreadId || 't:' + th.id === popThreadId) + 1) % open.length])
+function renderCommentsList() {
+  const p = $('commentsPop')
+  if (!p) return
+  p.replaceChildren()
+  const visible = threads.filter(x => !x._deleted)
+  const top = el('div', 'sTop')
+  const authors = [...new Set(visible.map(x => x.author || x.username).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  if (cListAuthor && !authors.includes(cListAuthor)) cListAuthor = ''
+  top.append(el('b', null, t('comments.listTitle')))
+  if (authors.length > 1) {
+    const sel = el('select', 'cAuth'); sel.setAttribute('aria-label', t('comments.allAuthors'))
+    const allOpt = el('option', null, t('comments.allAuthors')); allOpt.value = ''; sel.appendChild(allOpt)
+    authors.forEach(a => { const o = el('option', null, a); o.value = a; if (a === cListAuthor) o.selected = true; sel.appendChild(o) })
+    sel.onclick = e => e.stopPropagation()
+    sel.onchange = () => { cListAuthor = sel.value; renderCommentsList() }
+    top.appendChild(sel)
+  }
+  const close = icoBtn(null, ICO_X); close.title = t('common.close'); close.setAttribute('aria-label', close.title)
+  close.onclick = e => { e.stopPropagation(); hidePops() }
+  top.appendChild(close); p.appendChild(top)
+  const openN = visible.filter(x => !x.resolved).length, resN = visible.length - openN
+  const tabs = el('div', 'cTabs')
+  ;[['open', t('comments.filterOpen'), openN], ['resolved', t('comments.filterResolved'), resN], ['all', t('comments.filterAll'), visible.length]].forEach(([k, lab, n]) => {
+    const b = el('button', 'cTab' + (cListFilter === k ? ' on' : ''))
+    b.type = 'button'; b.setAttribute('aria-pressed', String(cListFilter === k))
+    b.append(document.createTextNode(lab), el('span', 'cCnt', String(n)))
+    b.onclick = e => { e.stopPropagation(); cListFilter = k; renderCommentsList() }
+    tabs.appendChild(b)
+  })
+  p.appendChild(tabs)
+  const shown = visible
+    .filter(x => (cListFilter === 'all' || (cListFilter === 'open' ? !x.resolved : !!x.resolved)) && (!cListAuthor || (x.author || x.username) === cListAuthor))
+    .sort((a, b) => (a.anchor - b.anchor) || String(a.created_at || '').localeCompare(String(b.created_at || '')))
+  if (!shown.length) { p.appendChild(el('div', 'histEmpty', t('comments.emptyFilter'))); return }
+  const list = el('div', 'cList')
+  shown.forEach(th => {
+    const row = el('div', 'cRow' + (th.resolved ? ' is-done' : ''))
+    const ico = el('span', 'cRowIco')
+    ico.innerHTML = th.resolved
+      ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>'
+      : '<span class="cRowDot" aria-hidden="true"></span>'
+    const main = el('div', 'cRowMain')
+    const head = el('div', 'cRowMeta')
+    head.append(el('b', null, th.author || th.username), el('span', 'cRowSep', '·'), el('span', 'cRowLn', t('comments.lineHead', { n: th.anchor })), el('span', 'tm', ago(th.created_at)))
+    main.appendChild(head)
+    const sKey = { pending: 'comments.suggestionpending', accepted: 'comments.suggestionaccepted', rejected: 'comments.suggestionrejected' }[th.suggestion_status]
+    main.appendChild(el('div', 'cRowT', th.text || (sKey ? t(sKey) : '')))
+    const rc = (th.replies || []).length
+    if (th.quote || rc) {
+      const sub = el('div', 'cRowSub')
+      if (th.quote) sub.appendChild(el('span', 'cRowQ', th.quote))
+      if (rc) sub.appendChild(el('span', 'cRowRep', t(rc === 1 ? 'comments.repliesOne' : 'comments.repliesMany', { n: rc })))
+      main.appendChild(sub)
+    }
+    row.append(ico, main)
+    const open = () => { hidePops(); jumpThread(th) }
+    row.onclick = open; kb(row, open)
+    list.appendChild(row)
+  })
+  p.appendChild(list)
+}
+$('cBadge').onclick = e => {
+  e.stopPropagation()
+  if (showPop('commentsPop')) {
+    if (cListFilter === 'open' && !threads.some(x => !x.resolved)) cListFilter = 'all'
+    renderCommentsList()
+  }
 }
 $('eBadge').onclick = showErrList
 function reanchor() { // keep live ranges on edits; suggestions track exact unique match; deleted quotes never resurrect onto unrelated text

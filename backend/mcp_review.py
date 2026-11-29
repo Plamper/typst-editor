@@ -292,7 +292,8 @@ def comment(ctx: Ctx, path: str, text: str = "", quote: str = "", line: int = 0,
         ref = reply_to or cid
     finally:
         con.close()
-    notifications.notify_mentions(node["doc_id"], ctx.user, text, ref)
+    mentioned = notifications.notify_mentions(node["doc_id"], ctx.user, text, ref)
+    notifications.notify_comment(node["doc_id"], ctx.user, text, ref, parent_id=reply_to or None, skip=mentioned)
     return {"id": cid, "line": max(1, anchor)}
 
 

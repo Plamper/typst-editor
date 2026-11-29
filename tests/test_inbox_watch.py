@@ -6,7 +6,7 @@ from backend.services import project_history
 from backend.services.notifications import create_notification
 
 
-def _project(c):
+def _project(c, *, clear_share: bool = True):
     register_user(c, 'alice')
     register_user(c, 'bob')
     register_user(c, 'carol')
@@ -15,6 +15,9 @@ def _project(c):
     pid = c.get(f'/api/docs/{did}').json()['project_id']
     for name in ('bob', 'carol'):
         assert c.post(f'/api/projects/{pid}/members', json={'username': name, 'role': 'editor'}).status_code == 200
+    if clear_share:
+        with db.tx() as con:
+            con.execute('DELETE FROM notifications')
     return did, pid
 
 
@@ -181,7 +184,93 @@ def test_package_mentions_link_to_the_package_and_exclude_document_only_guests(c
     cid = c.post(url, json={'anchor': 1, 'package_id': package, 'text': '@bob @guest'}).json()['id']
     mention, = [n for n in _inbox(c, 'bob')['items'] if n['type'] == 'mention']
     assert (mention['ref'], mention['package_id']) == (cid, package)
-    assert _inbox(c, 'guest')['items'] == []
+    assert [n for n in _inbox(c, 'guest')['items'] if n['type'] == 'mention'] == []
     assert c.get(url).status_code == 200
     assert c.get(url, params={'package_id': package}).status_code == 404
     assert c.post(url, json={'anchor': 1, 'parent_id': cid, 'text': 'reply'}).status_code == 404
+
+
+def test_share_notifies_new_member_only(c):
+    _, pid = _project(c, clear_share=False)
+    bob = _inbox(c, 'bob')['items']
+    assert [(i['type'], i['actor'], i['project_id'], i['text']) for i in bob] == [('share', 'alice', pid, 'editor')]
+    login(c, 'alice')
+    # changing role of an existing member does not re-notify
+    assert c.post(f'/api/projects/{pid}/members', json={'username': 'bob', 'role': 'reviewer'}).status_code == 200
+    assert len(_inbox(c, 'bob')['items']) == 1
+
+
+def test_comment_and_reply_notifications_without_mention(c):
+    did, pid = _project(c)
+    login(c, 'bob')
+    root = c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'text': 'Needs a citation'}).json()['id']
+    # owner (alice) gets a comment notification; uninvolved carol does not
+    alice_items = _inbox(c, 'alice')['items']
+    assert [(i['type'], i['actor'], i['ref'], i['text']) for i in alice_items] == [('comment', 'bob', root, 'Needs a citation')]
+    assert _inbox(c, 'carol')['items'] == []
+    # carol replies without mentioning anyone -> notifies bob (thread author) and alice (owner), not carol
+    login(c, 'carol')
+    c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'parent_id': root, 'text': 'I can add one'})
+    assert [(i['type'], i['actor'], i['ref']) for i in _inbox(c, 'bob')['items']] == [('comment', 'carol', root)]
+    assert [i['actor'] for i in _inbox(c, 'alice')['items']] == ['carol', 'bob']
+    # bob replies mentioning @carol -> carol gets one mention (no duplicate comment), alice gets comment
+    login(c, 'bob')
+    c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'parent_id': root, 'text': 'Thanks @carol'})
+    carol_items = _inbox(c, 'carol')['items']
+    assert [(i['type'], i['actor'], i['ref']) for i in carol_items] == [('mention', 'bob', root)]
+
+
+def test_comment_notifications_respect_watch_levels(c):
+    did, pid = _project(c)
+    # owner silences to mentions-only; uninvolved carol opts into "all"
+    c.put(f'/api/projects/{pid}/watch', json={'level': 'mentions'})
+    login(c, 'carol')
+    c.put(f'/api/projects/{pid}/watch', json={'level': 'all'})
+    login(c, 'bob')
+    root = c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'text': 'General note'}).json()['id']
+    # alice (mentions only) gets nothing; carol (all) gets notified even though she's not owner/participant
+    assert _inbox(c, 'alice')['items'] == []
+    assert [(i['type'], i['actor'], i['ref']) for i in _inbox(c, 'carol')['items']] == [('comment', 'bob', root)]
+
+
+def test_owner_notified_when_editor_accepts_proposal_at_proposals_level(c):
+    from backend.services import notifications
+    _, pid = _project(c)
+    # editor (carol) accepts bob's proposal -> owner (alice, default proposals level) + author (bob) get reviewed
+    notifications._notify_reviewed(pid, 'carol', 'bob', 'pkg_1', 'Fix typo', 'accepted')
+    assert [(i['type'], i['actor'], i['text']) for i in _inbox(c, 'alice')['items']] == [('reviewed', 'carol', 'accepted: Fix typo')]
+    assert [(i['type'], i['actor'], i['text']) for i in _inbox(c, 'bob')['items']] == [('reviewed', 'carol', 'accepted: Fix typo')]
+    # discarded does not notify owner (only author)
+    with db.tx() as con:
+        con.execute('DELETE FROM notifications')
+    notifications._notify_reviewed(pid, 'carol', 'bob', 'pkg_2', 'Draft', 'discarded')
+    assert _inbox(c, 'alice')['items'] == []
+    assert len(_inbox(c, 'bob')['items']) == 1
+    # owner on mentions-only is not notified even on accepted
+    login(c, 'alice')
+    c.put(f'/api/projects/{pid}/watch', json={'level': 'mentions'})
+    notifications._notify_reviewed(pid, 'carol', 'bob', 'pkg_3', 'Another', 'accepted')
+    assert _inbox(c, 'alice')['items'] == []
+
+
+def test_proposal_thread_reply_notifies_participants_and_two_doc_shares_stay_separate(c):
+    did, pid = _project(c)
+    did2 = c.post('/api/docs/create', json={'title': 'Second', 'content': 'hello'}).json()['id']
+    # two separate doc shares to the same guest must both appear (not overwrite each other)
+    register_user(c, 'dave')
+    login(c, 'alice')
+    assert c.post(f'/api/docs/{did}/share', json={'username': 'dave', 'role': 'reviewer'}).status_code == 200
+    assert c.post(f'/api/docs/{did2}/share', json={'username': 'dave', 'role': 'editor'}).status_code == 200
+    dave_shares = [i for i in _inbox(c, 'dave')['items'] if i['type'] == 'share']
+    assert {i['doc_id'] for i in dave_shares} == {did, did2}
+    # reply inside a proposal thread notifies the thread starter (bob), not only the owner
+    login(c, 'bob')
+    pkg = c.post(f'/api/projects/{pid}/proposals', json={'title': 'Rev', 'files': [
+        {'kind': 'document', 'doc_id': did, 'action': 'modify', 'base': 'one\ntwo', 'content': 'ONE\ntwo',
+         'changes': [{'old_string': 'one', 'new_string': 'ONE'}]},
+    ]}).json()['id']
+    root = c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'package_id': pkg, 'text': 'Check this'}).json()['id']
+    login(c, 'carol')
+    c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'package_id': pkg, 'parent_id': root, 'text': 'Looks good'})
+    bob_comments = [i for i in _inbox(c, 'bob')['items'] if i['type'] == 'comment']
+    assert [(i['actor'], i['package_id']) for i in bob_comments] == [('carol', pkg)]

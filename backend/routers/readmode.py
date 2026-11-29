@@ -1,4 +1,4 @@
-"""Account-less reading via token (read_tokens table). API only: the web UI has no share-link view yet."""
+"""Account-less reading via token (read_tokens table, web UI at /?read=<token>)."""
 from __future__ import annotations
 
 import logging

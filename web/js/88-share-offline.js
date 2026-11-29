@@ -4,7 +4,7 @@ addEventListener('online', updOff); addEventListener('offline', updOff); updOff(
 addEventListener('online', () => { try { updConn() } catch (e) {} }) // repaint calmly, no toast
 addEventListener('offline', () => { try { updConn() } catch (e) {} }) // WS drops too: status flips to Offline at once
 // --- Share as popup next to comment button (not sidebar) ---
-let shares = [], shareProjectRole = '', shareN = 0, invN = 0
+let shares = [], shareProjectRole = '', shareN = 0, invN = 0, readTokN = 0
 async function loadShares() {
   const id = ++shareN, doc = docId, project = docProject
   let next
@@ -70,8 +70,9 @@ function renderShares() {
     div.append(rs, x); list.appendChild(div)
   })
   p.appendChild(list)
+  renderReadLinks(p, doc)
   if (project) return
-  p.appendChild(el('b', null, t('share.inviteTitle')))
+  p.appendChild(el('b', 'shareSec', t('share.inviteTitle')))
   const hint = el('div', 'hintline'); hint.textContent = t('share.inviteHint'); p.appendChild(hint)
   const irow = el('div', 'row')
   const isel = roleSel('reviewer'); isel.setAttribute('aria-label', t('common.roleAria'))
@@ -99,6 +100,61 @@ function renderShares() {
   const lrow = el('div', 'row'); lrow.appendChild(ilink); p.appendChild(lrow)
   const inv = el('div'); inv.id = 'invList'; p.appendChild(inv)
   loadInvites(); loadMembers()
+}
+function renderReadLinks(p, doc) { // account-less read-only links (/api/docs/{id}/read-token*)
+  p.appendChild(el('b', 'shareSec', t('share.readTitle')))
+  p.appendChild(el('div', 'hintline', t('share.readHint')))
+  const row = el('div', 'row readCreateRow')
+  const exp = el('select'); exp.setAttribute('aria-label', t('share.readExpiry'))
+  ;[['', t('share.readNever')], ['7', t('share.readDays', { n: 7 })], ['30', t('share.readDays', { n: 30 })], ['90', t('share.readDays', { n: 90 })]].forEach(([v, lab]) => {
+    const o = el('option', null, lab); o.value = v; exp.appendChild(o)
+  })
+  const btn = el('button', 'ghost', t('share.createLink'))
+  const linkBox = el('div', 'row readLinkBox'); linkBox.style.display = 'none'
+  const code = el('code', 'readLinkUrl')
+  const copy = el('button', 'ghost readCopyBtn', t('share.copyLink')); copy.type = 'button'
+  linkBox.append(code, copy)
+  code.onclick = () => { const s = getSelection(), r = document.createRange(); r.selectNodeContents(code); s.removeAllRanges(); s.addRange(r) }
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(code.textContent); toast(t('common.copied')) }
+    catch (e) { code.click(); try { document.execCommand('copy') } catch (_) {} toast(t('common.copied')) }
+  }
+  btn.onclick = async () => {
+    if (doc !== docId || btn.disabled) return
+    btn.disabled = true; const old = btn.textContent; btn.textContent = t('share.creating')
+    try {
+      const body = exp.value ? { expires_in_days: +exp.value } : {}
+      const r = await api('POST', `/api/docs/${doc}/read-token`, body)
+      if (doc !== docId || !code.isConnected) return
+      code.textContent = location.origin + '/?read=' + r.token
+      linkBox.style.display = ''
+      loadReadTokens()
+    } catch (e) { toast(e.message) } finally { btn.disabled = false; btn.textContent = old }
+  }
+  row.append(exp, btn); p.appendChild(row)
+  p.appendChild(linkBox)
+  const list = el('div'); list.id = 'readList'; p.appendChild(list)
+  loadReadTokens()
+}
+async function loadReadTokens() {
+  const box = $('readList')
+  if (!box || !docId) return
+  const id = ++readTokN, doc = docId
+  let list = []
+  try { list = (await api('GET', `/api/docs/${doc}/read-tokens`)).tokens } catch (e) { console.warn('read-tokens', e); return }
+  if (id !== readTokN || doc !== docId) return
+  box.replaceChildren()
+  list.forEach(tok => {
+    const div = el('div', 'readRow')
+    const ico = el('span', 'readRowIco')
+    ico.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.7.7"/><path d="M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.7-.7"/></svg>'
+    const date = (tok.created_at || '').slice(0, 10)
+    const label = tok.expires_at ? t('share.readRowExp', { date, exp: tok.expires_at.slice(0, 10) }) : t('share.readRow', { date })
+    const who = el('span', 'who', label); who.title = tok.hint
+    const x = icoBtn(null, ICO_X); x.title = t('share.revoke'); x.setAttribute('aria-label', x.title)
+    x.onclick = () => api('DELETE', `/api/docs/${doc}/read-tokens/${tok.hint}`).then(() => { if (doc === docId) loadReadTokens() }).catch(e => toast(e.message))
+    div.append(ico, who, x); box.appendChild(div)
+  })
 }
 async function loadInvites() { // open links: display + revoke only (link only at creation)
   const box = $('invList')

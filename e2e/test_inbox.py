@@ -16,6 +16,8 @@ def test_mention_and_change_notice_in_the_inbox(browser, base_url, tmp_path_fact
         doc = alice.request.get("/api/docs").json()["own"][0]
         did, pid = doc["id"], doc["project_id"]
         assert alice.request.post(f"/api/projects/{pid}/members", data={"username": "inbox_bob", "role": "editor"}).ok
+        # bob gets a share notice; clear it so the mention assertions below stay focused
+        assert bob.request.delete("/api/notifications").ok
         # bob follows everything in this project
         assert bob.request.put(f"/api/projects/{pid}/watch", data={"level": "all"}).ok
         bob.reload()
@@ -69,9 +71,9 @@ def test_watch_level_from_the_bell_on_the_project_row(page):
     page.wait_for_function("window.__booted === true")
     head = page.locator("aside .fhd.project", has_text="Doc")
     head.hover()
-    head.get_by_role("button", name="Notifications: Mentions and suggestions").click()
+    head.get_by_role("button", name="Notifications: Comments & suggestions").click()
     box = page.locator("#watchBox")
-    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Mentions and suggestions")
+    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Comments & suggestions")
     page.wait_for_timeout(800)
 
     box.locator(".wItem", has_text="Mentions only").click()  # the menu stays open for further changes
@@ -79,9 +81,9 @@ def test_watch_level_from_the_bell_on_the_project_row(page):
     expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Mentions only")
     assert page.request.get(f"/api/projects/{pid}/watch").json()["level"] == "mentions"
 
-    box.locator(".wItem", has_text="Mentions and suggestions").click()  # the middle option stays selectable
+    box.locator(".wItem", has_text="Comments & suggestions").click()  # the middle option stays selectable
     expect(box).to_be_visible()
-    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Mentions and suggestions")
+    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Comments & suggestions")
     assert page.request.get(f"/api/projects/{pid}/watch").json()["level"] == "proposals"
 
     box.locator(".wItem", has_text="Everything").click()

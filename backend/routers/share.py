@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from backend import auth, db, deps, sync
 from backend.constants import INVITE_SECONDS
 from backend.schemas import InviteNew, JoinBody, Share
+from backend.services import notifications
 from backend.services.sidebar import notify_sidebar
 
 log = logging.getLogger("typst.main")
@@ -49,6 +50,8 @@ async def share_doc(doc_id: str, b: Share, req: Request, user: str = Depends(dep
     if downgraded:
         await sync.kick_user(doc_id, b.username)
     notify_sidebar(b.username)  # sharee's list changed
+    if not prev:
+        notifications.notify_share(b.username, user, doc_id=doc_id, role=b.role)
     return {"ok": True}
 
 

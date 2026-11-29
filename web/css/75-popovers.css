@@ -1,7 +1,7 @@
 /* ==========================================================================
    Popovers
    ========================================================================== */
-#sharePop, #tplPop, #histPop, #symPop, #exportPop {
+#sharePop, #tplPop, #histPop, #symPop, #exportPop, #commentsPop {
   position: absolute; top: calc(100% + 6px); left: 8px; z-index: var(--z-pop);
   width: 340px; max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)); max-height: 80vh; overflow: auto;
   padding: 14px; font-size: 13px; line-height: 1.5;
@@ -50,12 +50,41 @@
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .row input, .row select { flex: 1; min-width: 0; width: auto; }
 #sharePop b { font-size: 11.5px; }
-#sharePop #shares { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
-#sharePop #shares > div { display: flex; align-items: center; gap: 6px; }
-#sharePop #shares .who { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+#sharePop b.shareSec { display: block; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); }
+#sharePop > .row > input { flex: 1 1 110px; }
+#sharePop > .row > select { flex: 0 0 auto; }
+#sharePop .readCreateRow, #sharePop .readLinkBox { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; gap: 6px; margin-top: 6px; }
+#sharePop .readCreateRow select, #sharePop .readCreateRow button, #sharePop .readLinkBox button { width: 100%; }
+#sharePop #shares, #sharePop #readList { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+#sharePop #shares > div, #sharePop #readList > div { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--r-sm); }
+#sharePop #readList > div:hover { background: var(--hover); }
+#sharePop #shares .who, #sharePop #readList .who { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sharePop #readList .who { color: var(--sub); }
+#sharePop .readRowIco { display: inline-flex; color: var(--faint); flex: none; }
 #sharePop #shares select { flex: none; width: auto; min-height: 28px; font-size: 12.5px; }
-#sharePop #shares button { background: none; border: 0; border-radius: var(--r-xs); padding: 0 6px; color: var(--sub); min-height: 28px; box-shadow: none; }
-#sharePop #shares button:hover { background: var(--hover); color: var(--text); }
+#sharePop #shares button, #sharePop #readList button { background: none; border: 0; border-radius: var(--r-xs); padding: 0 6px; color: var(--sub); min-height: 26px; box-shadow: none; }
+#sharePop #shares button:hover, #sharePop #readList button:hover { background: var(--hover); color: var(--text); }
+#sharePop .readLinkUrl { display: block; min-width: 0; min-height: 32px; padding: 5px 10px; background: var(--hover); border-radius: var(--r-sm); font: 11.5px/22px var(--mono); color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; cursor: pointer; }
+#readView { display: flex; flex-direction: column; min-height: 100vh; background: var(--bg); color: var(--text); }
+#readView[hidden] { display: none; }
+#readView .readHead { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+#readView .readLeft { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#readView .readBrand { display: inline-flex; flex: none; }
+#readView .readMeta { min-width: 0; }
+#readView .readMeta h1 { margin: 0; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#readView .readMeta span { font-size: 12px; color: var(--sub); }
+#readView .readActs { display: flex; align-items: center; gap: 6px; flex: none; }
+#readView .readActs button { min-height: 28px; padding: 3px 10px; font-size: 12.5px; }
+#readView .readZoom { min-width: 42px; text-align: center; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+#readView .readLink { font-size: 12.5px; color: var(--sub); text-decoration: none; padding: 4px 8px; border-radius: var(--r-xs); }
+#readView .readLink:hover { background: var(--hover); color: var(--text); }
+#readView .readBody { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 20px 16px 40px; }
+#readView .readPage { display: block; max-width: 100%; height: auto; background: #fff; box-shadow: 0 2px 12px rgb(0 0 0 / .12); border-radius: 2px; }
+#readView .readState { margin: 64px auto; text-align: center; color: var(--sub); font-size: 14px; }
+#readView .readState .btn { display: inline-block; margin-top: 12px; text-decoration: none; }
+#readView .readFallback { width: 100%; max-width: 780px; }
+#readView .readFallback p { color: var(--sub); font-size: 13px; margin: 0 0 10px; }
+#readView .readSrc { padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 #sharePop .hintline { font-size: 12px; color: var(--sub); line-height: 1.45; margin: 4px 0 8px; }
 #sharePop input[readonly] { background: transparent; border-style: dashed; color: var(--sub); }
 #setPop .val { color: var(--sub); font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -118,6 +147,34 @@
 #pop .popNav .ib { border-radius: 0; width: 24px; height: 24px; min-width: 24px; min-height: 24px; }
 #pop .popStep { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--sub); padding: 0 5px; user-select: none; }
 #pop .bar .ib { border-radius: var(--r-xs); width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; color: var(--faint); }
+#cBadge.done { opacity: .72; }
+#commentsPop { width: 356px; padding: 10px; font-size: 12.5px; }
+#commentsPop .sTop { padding: 2px 4px 8px; gap: 6px; }
+#commentsPop .cAuth { flex: 0 1 auto; width: auto; max-width: 128px; min-height: 26px; padding: 2px 22px 2px 8px; font-size: 11.5px; color: var(--sub); background-color: transparent; border-color: transparent; border-radius: var(--r-sm); }
+#commentsPop .cAuth:hover, #commentsPop .cAuth:focus { background-color: var(--hover); color: var(--text); }
+#commentsPop .cTabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; margin-bottom: 8px; background: var(--hover); border-radius: var(--r-sm); }
+#commentsPop .cTab { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: none; box-shadow: none; padding: 4px 6px; min-height: 26px; border-radius: var(--r-xs); font-size: 12px; font-weight: 500; color: var(--sub); cursor: pointer; }
+#commentsPop .cTab:hover { color: var(--text); background: none; }
+#commentsPop .cTab.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+#commentsPop .cCnt { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+#commentsPop .cTab.on .cCnt { color: var(--sub); }
+#commentsPop .cList { display: flex; flex-direction: column; gap: 2px; }
+#commentsPop .cRow { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 8px; align-items: start; padding: 8px; border-radius: var(--r-sm); cursor: pointer; }
+#commentsPop .cRow:hover, #commentsPop .cRow:focus-visible { background: var(--hover); outline: none; }
+#commentsPop .cRow.is-done { opacity: .66; }
+#commentsPop .cRowIco { display: grid; place-items: center; width: 16px; height: 18px; color: var(--sub); }
+#commentsPop .cRowDot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
+#commentsPop .cRowMain { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#commentsPop .cRowMeta { display: flex; align-items: baseline; gap: 5px; font-size: 11.5px; color: var(--sub); }
+#commentsPop .cRowMeta b { color: var(--text); font-weight: 600; font-size: 12.5px; }
+#commentsPop .cRowSep { color: var(--faint); }
+#commentsPop .cRowMeta .tm { margin-left: auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
+#commentsPop .cRowLn { font-size: 11px; color: var(--sub); }
+#commentsPop .cRowT { font-size: 13px; line-height: 1.4; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#commentsPop .cRowSub { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 11.5px; color: var(--sub); min-width: 0; }
+#commentsPop .cRowQ { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 7px; border-left: 2px solid var(--line-2); color: var(--sub); }
+#commentsPop .cRowRep { margin-left: auto; flex: none; font-size: 11px; color: var(--faint); }
+#commentsPop .histEmpty { padding: 12px 8px; font-size: 12.5px; color: var(--sub); text-align: center; }
 #pop .bar .ib:hover { background: var(--hover); color: var(--text); }
 #pop .th { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 #pop .th:last-child { border-bottom: 0; }

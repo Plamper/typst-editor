@@ -174,7 +174,8 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
             (cid, doc_id, user, "", anchor, q if q.strip() else "", text, b.parent_id, pkg,
              b.anchor_quote, None if pkg or b.parent_id else b.anchor_range, db.now_iso()),
         )
-    notifications.notify_mentions(doc_id, user, text, ref)
+    mentioned = notifications.notify_mentions(doc_id, user, text, ref)
+    notifications.notify_comment(doc_id, user, text, ref, parent_id=b.parent_id, skip=mentioned)
     emit_doc(doc_id, "comment", exclude=user, guests=not pkg)
     return {"id": cid}
 

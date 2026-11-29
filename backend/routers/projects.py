@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from backend import config, db, deps, sync
 from backend.constants import MAX_TXT
 from backend.schemas import Share
-from backend.services import project_files, projects, quota
+from backend.services import notifications, project_files, projects, quota
 from backend.services.docfiles import safe_name
 from backend.services.sidebar import notify_sidebar
 
@@ -53,12 +53,15 @@ async def set_member(project_id: str, b: Share, req: Request, user: str = Depend
         projects.require(con, project_id, user, owner=True)
         if b.username == user or not con.execute("SELECT 1 FROM users WHERE name=?", (b.username,)).fetchone():
             raise HTTPException(400, "Invalid member")
+        prev = con.execute("SELECT role FROM project_members WHERE project_id=? AND username=?", (project_id, b.username)).fetchone()
         con.execute("INSERT INTO project_members VALUES (?,?,?) ON CONFLICT(project_id,username) DO UPDATE SET role=excluded.role",
                     (project_id, b.username, b.role))
         ids = [r[0] for r in con.execute("SELECT id FROM docs WHERE project_id=?", (project_id,))]
     sync.drop_role_cache(b.username)
     for did in ids:
         await sync.kick_user(did, b.username)
+    if not prev:
+        notifications.notify_share(b.username, user, project_id=project_id, role=b.role)
     projects.notify(project_id)
     return {"ok": True}
 

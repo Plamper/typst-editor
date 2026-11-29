@@ -57,7 +57,7 @@ function welcomeInboxCard() { // up to three unread notifications, each opens it
   const all = el('button', 'wMore', t('docs.wInboxAll')); all.type = 'button'
   all.onclick = e => { e.stopPropagation(); $('inboxBtn').click() }
   const rows = items.map(it => welcomeRow(it.type === 'mention' ? '<b class="wAt">@</b>' : welcomeIcon(wIco('bell'), 14),
-    inboxText(it), it.type === 'mention' ? it.text : '', ago(it.created_at), () => goInbox(it)))
+    inboxText(it), inboxSub(it), ago(it.created_at), () => goInbox(it)))
   return welcomeCard('wInboxH', t('docs.wForYou'), rows, all)
 }
 function welcomeKeys(e) { // arrows walk the rows like a list
