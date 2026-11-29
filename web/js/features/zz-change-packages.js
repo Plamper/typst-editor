@@ -542,7 +542,7 @@ function openSessionChange(index, anchors = null, cell = null, bibField = null) 
   const s = window.changeSession, file = s?.files.get(sessionKey(sessionCurrent())), range = file && sessionChangeRanges(file)[index]
   if (!range || s.original) return
   const nodes = anchors || [...cm.dom.querySelectorAll('[data-package-change]')].filter(n => n.dataset.packageChange === String(index))
-  const label = cell ? csvColumn(cell.column) + (cell.row + 1) : anchors ? anchors[0].querySelector('span')?.textContent : ''
+  const label = cell ? csvColumn(cell.column) + (cell.row + 1) : anchors ? anchors[0].querySelector('label')?.textContent || anchors[0].querySelector('span')?.textContent : ''
   openPop(cm.state.doc.lineAt(range.a).number, false, { session: true, index, from: range.a, to: range.b, nodes, cell, label, bibField })
 }
 function openSessionLine(lineNumber, focus = null, nodes = []) {

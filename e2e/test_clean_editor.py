@@ -64,7 +64,7 @@ def test_structured_proposal_actions_without_source_mode(page, extension, action
     expect(page.locator('#pop')).not_to_be_visible()
     if extension == 'bib' and change == 'replace':
         page.wait_for_function('window.changeSession && !window.changeSession.busy')
-        expect(page.locator('.bibField').filter(has=page.locator('span', has_text=re.compile('^Title$')))).not_to_have_class(re.compile('bib-proposed'))
+        expect(page.locator('.bibField[data-field="title"]')).not_to_have_class(re.compile('bib-proposed'))
         expect(page.locator('.bib-proposed .proposalFieldAction').filter(has_text='Author(s)')).to_be_visible()
     elif action == 'accept':
         page.wait_for_function('!window.changeSession')
@@ -89,7 +89,7 @@ def test_bib_draft_marks_and_opens_changed_input_immediately(page):
     expect(page.locator('#wsTxt')).to_have_text('Live')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')
-    title = page.locator('.bibField').filter(has=page.locator('span', has_text=re.compile('^Title$')))
+    title = page.locator('.bibField[data-field="title"]')
     title.locator('textarea').fill('A longer new title')
     expect(title).to_have_class(re.compile('bib-proposed'))
     expect(title.locator('textarea')).to_be_focused()
@@ -117,7 +117,7 @@ def test_bib_form_adds_custom_field(page):
     page.get_by_role('button', name='Add field', exact=True).click()
     page.fill('.bibInlineAdd input', 'isbn')
     page.keyboard.press('Enter')
-    isbn = page.locator('.bibField').filter(has=page.locator('span', has_text=re.compile('^isbn$')))
+    isbn = page.locator('.bibField[data-field="isbn"]')
     expect(isbn.locator('input')).to_be_focused()
     expect(page.locator('#cm .cm-content')).not_to_contain_text('isbn')  # the empty row never reaches the document
     with page.expect_response(lambda r: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and 'isbn = {978-3-16-148410-0}' in (r.request.post_data or ''), timeout=15_000) as saved:
@@ -143,7 +143,6 @@ def test_bib_form_pending_field_survives_entry_rename(page):
     entries = page.locator('.bibList .bibEntry')
     entries.nth(1).click()
     entries.nth(0).click()
-    page.locator('.bibMoreFields summary').click()
     isbn = page.locator('.bibField[data-field="isbn"]')
     expect(isbn.locator('input')).to_have_value('')
     with page.expect_response(lambda r: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and 'isbn = {978-3-16-148410-0}' in (r.request.post_data or ''), timeout=15_000) as saved:
@@ -171,7 +170,7 @@ def test_bib_form_add_field_rejects_duplicate_invalid_and_cancel(page):
     inp.fill('title')
     inp.press('Enter')
     expect(page.locator('#toast')).to_contain_text('Field already exists')
-    title = page.locator('.bibField').filter(has=page.locator('span', has_text=re.compile('^Title$')))
+    title = page.locator('.bibField[data-field="title"]')
     expect(title.locator('textarea')).to_be_focused()
     add.click()
     inp = page.locator('.bibInlineAdd input')
@@ -180,9 +179,9 @@ def test_bib_form_add_field_rejects_duplicate_invalid_and_cancel(page):
     expect(page.locator('#toast')).to_contain_text('Use letters, digits, - and _ only')
     add.click()
     inp = page.locator('.bibInlineAdd input')
-    inp.fill('isbn')
+    inp.fill('customfield')
     inp.press('Escape')
-    expect(page.locator('.bibField').filter(has=page.locator('span', has_text=re.compile('^isbn$')))).to_have_count(0)
+    expect(page.locator('.bibField[data-field="customfield"]')).to_have_count(0)
     assert file_text(page.request, project, 'sources.bib') == base
 
 
@@ -202,8 +201,8 @@ def test_bib_form_add_field_accepts_ui_label_names(page):
         page.keyboard.press('Enter')
         row = page.locator(f'.bibField[data-field="{name}"]')
         expect(row.locator('input')).to_have_count(1)
-        expect(row.locator('span').first).to_have_text(name)
-        assert row.evaluate('r => !!r.closest(".bibMoreFields")')
+        expect(row.locator('label').first).to_have_text(name)
+        expect(row).to_be_visible()
         with page.expect_response(lambda r, name=name, value=value: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and f'{name} = {{{value}}}' in (r.request.post_data or ''), timeout=15_000) as saved:
             row.locator('input').fill(value)
         assert saved.value.ok

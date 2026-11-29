@@ -38,6 +38,19 @@ test('parenthesized bibliography records and incomplete input are handled safely
   assert.equal(entries[1].invalid, true)
 })
 
+test('bibliography type schemas cover Typst types, aliases and existing field aliases', () => {
+  const types = vm.runInContext('BIB_ENTRY_TYPES', context)
+  for (const type of ['article', 'book', 'inproceedings', 'online', 'thesis', 'report', 'patent', 'software', 'dataset', 'set', 'xdata', 'artwork', 'video']) {
+    assert.ok(types.includes(type), type)
+  }
+  assert.equal(context.bibCanonicalType('conference'), 'inproceedings')
+  assert.equal(context.bibCanonicalType('www'), 'online')
+  assert.equal(context.bibCanonicalType('customtype'), 'misc')
+  assert.deepEqual(plain(context.bibCoreFields(parse('@online{site, title={T}}')[0])), ['title', 'author', 'organization', 'year', 'url', 'urldate'])
+  assert.deepEqual(plain(context.bibCoreFields(parse('@article{paper, journal={J}, date={2024}}')[0])).slice(0, 4), ['title', 'author', 'journal', 'date'])
+  assert.ok(vm.runInContext('BIB_ALL_FIELDS', context).includes('eprinttype'))
+})
+
 test('CSV and TSV preserve quoted tabs, line breaks and empty fields', () => {
   const csv = fs.readFileSync(path.join(root, 'web/js/features/csv.js'), 'utf8')
   const ctx = vm.createContext({})
@@ -185,17 +198,4 @@ test('empty cursor between its own markers toggles formatting off instead of gro
   r = press(r.text, r.sel.from, r.sel.to, '*')
   assert.equal(r.text, 'hello')
   assert.deepEqual(r.sel, { from: 1, to: 4 })
-})
-
-test('empty years created by the bibliography form are removed without changing other fields', () => {
-  const original = '@book{a, title={Keep}, year={}, custom={Unchanged}}\n@book{b, year={2020}}'
-  const changes = plain(context.emptyBibYearChanges(original))
-  assert.equal(changes.length, 1)
-  let cleaned = original
-  for (const change of changes.reverse()) cleaned = cleaned.slice(0, change.from) + change.insert + cleaned.slice(change.to)
-  assert.ok(cleaned.includes('title={Keep}'))
-  assert.ok(cleaned.includes('custom={Unchanged}'))
-  assert.ok(cleaned.includes('year={2020}'))
-  assert.equal(parse(cleaned)[0].fields.some(f => f.name === 'year'), false)
-  assert.deepEqual(plain(context.emptyBibYearChanges(cleaned)), [])
 })

@@ -20,6 +20,16 @@ def _put(c, pid, path, data, **params):
     return c.put(f"/api/projects/{pid}/files/{path}", content=data, params=params)
 
 
+def test_bib_usage_counts_project_documents_and_typ_files(c):
+    register_user(c, "alice")
+    pid, _ = _project(c, content="Intro @paper and @paper again. @site. @fig")
+    _put(c, pid, "refs.bib", b"@article{paper, title={P}}\n@online{site, title={S}}\n")
+    _put(c, pid, "chapters/part.typ", b"#cite(<paper>) and @site")
+    r = c.get(f"/api/projects/{pid}/bib-usage")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"usage": {"paper": 3, "site": 2}}
+
+
 def test_file_routes_versions_and_trash(c):
     register_user(c, "alice")
     pid, _ = _project(c)

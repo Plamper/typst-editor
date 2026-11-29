@@ -131,55 +131,92 @@
 .csvEditor th.csvRowHead { min-width: 42px; width: 42px; }
 .csvEditor input[type=text] { display: block; width: 140px; height: 29px; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 4px 8px; }
 .csvEditor input:focus { outline: 2px solid var(--acc); outline-offset: -2px; }
-.bibInlineAdd { width: 100%; margin-top: 6px; }
+.bibInlineAdd { position: relative; width: 100%; margin-top: 6px; }
 .bibInlineAdd input { width: 100%; min-height: 30px; padding: 4px 10px; font-size: 12.5px; border-radius: var(--r-sm); }
+.bibSuggest { position: absolute; z-index: var(--z-menu); top: calc(100% + 4px); left: 0; right: 0; max-height: 232px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: var(--sh-pop); }
+.bibSuggest [role=option] { overflow: hidden; padding: 5px 8px; border-radius: var(--r-xs); color: var(--text); font: 12px var(--mono); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.bibSuggest [role=option]:hover, .bibSuggest [role=option].on { background: var(--hover); }
+.bibSuggest [role=option].on { color: var(--text); }
 #tools .bibInlineAdd { display: inline-flex; width: auto; margin: 0 0 0 6px; }
 #tools .bibInlineAdd input { width: 140px; min-height: 26px; }
 
-.bibEditor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--editor); }
-.bibEditor.sourceMode { position: absolute; top: 0; left: 0; right: 0; z-index: 20; height: 50px; }
-.bibBar { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.bibBody { display: flex; min-height: 0; flex: 1; }
-.bibList { flex: 0 0 180px; overflow: auto; border-right: 1px solid var(--line); padding: 8px; }
-.bibList button { display: block; width: 100%; text-align: left; margin-bottom: 4px; overflow-wrap: anywhere; }
-.bibList button.on { background: var(--sel); }
-.bibForm { flex: 1; min-width: 0; overflow: auto; padding: 16px; }
-.bibField { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; color: var(--sub); }
-.bibField input, .bibField textarea { width: 100%; color: var(--text); background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 6px 8px; }
-.bibField textarea { min-height: 54px; resize: vertical; }
-.fileStatus { flex: none; padding: 5px 12px; color: var(--sub); background: var(--editor); border-bottom: 1px solid var(--line); font-size: 12px; max-height: 72px; overflow: auto; }
-.fileStatus.invalid { color: var(--danger); }
-@media (max-width: 600px) { .bibList { flex-basis: 110px; } .bibForm { padding: 10px; } }
-
-.bibBar { display: none; }
-.bibList { flex-basis: 200px; padding: 12px 8px; background: var(--panel); }
-.bibList input[type=search] { width: 100%; min-width: 0; margin: 0 0 10px; padding: 7px 9px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--field); }
-.bibList button.bibEntry { display: flex; flex-direction: column; gap: 3px; width: 100%; margin: 0 0 3px; padding: 9px 10px; border: 0; border-radius: var(--r-sm); color: var(--sub); background: transparent; box-shadow: none; text-align: left; }
+.bibEditor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--editor); container-type: inline-size; }
+.bibBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+.bibList { min-width: 0; overflow: auto; padding: 10px 8px; border-right: 1px solid var(--line); background: var(--panel); }
+.bibListSearch { position: sticky; top: -10px; z-index: 1; padding: 0 0 8px; background: var(--panel); }
+.bibList input[type=search] { width: 100%; min-width: 0; min-height: 32px; margin: 0; padding: 6px 9px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--field); }
+.bibEntries { display: flex; flex-direction: column; gap: 2px; }
+.bibList button.bibEntry { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'key usage' 'title type'; column-gap: 8px; row-gap: 2px; width: 100%; margin: 0; padding: 8px 9px; border: 0; border-radius: var(--r-sm); color: var(--sub); background: transparent; box-shadow: none; text-align: left; }
 .bibList button.bibEntry:hover { background: var(--hover); }
 .bibList button.bibEntry.on { background: var(--sel); color: var(--text); box-shadow: none; }
-.bibEntryKey { font: 600 12px var(--mono); }
-.bibEntryTitle { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.bibForm { padding: 20px; max-width: 760px; }
-.bibMetadata, .bibMainFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
-.bibMetadata { padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
-.bibMainFields .bibField:nth-child(1), .bibMainFields .bibField:nth-child(2), .bibMainFields .bibField:last-child { grid-column: 1 / -1; }
-.bibField { font-size: 12px; gap: 5px; margin-bottom: 12px; }
-.bibField input, .bibField select, .bibField textarea { border-radius: var(--r-sm); background: var(--field); padding: 7px 9px; min-width: 0; }
-.bibField textarea { min-height: 52px; height: 52px; }
-.bibMoreBar { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 16px; }
-.bibMoreFields { flex: 1; min-width: 0; }
-.bibMoreFields summary { padding: 12px 0; cursor: pointer; color: var(--sub); font-size: 12px; }
-.bibAddField { flex: none; width: 30px; height: 30px; margin-top: 6px; padding: 0; }
-.bibFooter { border-top: 1px solid var(--line); padding-top: 12px; }
+.bibEntryKey { grid-area: key; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12px var(--mono); color: var(--text); }
+.bibEntryUsage { grid-area: usage; justify-self: end; color: var(--sub); font: 500 10.5px var(--mono); line-height: 1.35; }
+.bibEntryUsage.zero { color: var(--faint); opacity: .58; }
+.bibEntryTitle { grid-area: title; min-width: 0; overflow: hidden; font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bibEntryType { grid-area: type; justify-self: end; max-width: 70px; overflow: hidden; align-self: end; color: var(--faint); font-size: 10.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bibEntry.on .bibEntryType { color: var(--sub); }
+.bibEntry.invalid .bibEntryType { color: var(--danger); }
+.bibListEmpty { padding: 14px 8px; color: var(--faint); font-size: 12px; text-align: center; }
+.bibForm { flex: 1; min-width: 0; overflow: auto; padding: 20px 24px 26px; }
+.bibFormInner { max-width: 780px; }
+.bibEmpty { max-width: 420px; margin: 14vh auto 0; color: var(--sub); font-size: 13px; line-height: 1.5; text-align: center; }
+.bibEmpty p { margin: 0 0 12px; }
+.bibMetadata, .bibMainFields, .bibExtraFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.bibMetadata { grid-template-columns: minmax(0, 1.4fr) minmax(170px, .8fr); padding-bottom: 13px; margin-bottom: 15px; border-bottom: 1px solid var(--line); }
+.bibField { position: relative; display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; color: var(--sub); font-size: 12px; }
+.bibField.wide { grid-column: 1 / -1; }
+.bibMetadata .bibField.wide { grid-row: 2; }
+.bibField > span, .bibField > label { font-weight: 500; }
+.bibField input, .bibField textarea, .bibTypeButton { width: 100%; min-width: 0; padding: 7px 9px; color: var(--text); background-color: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-sm); }
+.bibField textarea { min-height: 38px; height: 38px; resize: none; }
+.bibField input:invalid, .bibField textarea:invalid { border-color: var(--danger); }
+.bibTypeButton { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; font: inherit; text-align: left; box-shadow: none; }
+.bibTypeButton:hover:not(:disabled) { background-color: var(--field); border-color: var(--line); filter: none; }
+.bibTypeButtonLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bibTypeChevron { display: inline-flex; flex: none; color: var(--faint); }
+.bibTypeChevron svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bibTypeCombo { position: relative; display: grid; gap: 6px; }
+.bibTypeCombo.custom { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; }
+.bibCustomTypeWrap { position: relative; min-width: 0; }
+.bibCustomType[hidden] { display: none; }
+.bibTypeMenu { left: auto; right: 0; width: max-content; min-width: 100%; max-width: min(260px, calc(100vw - 24px)); max-height: 320px; }
+.bibTypeSuggest { max-height: 232px; }
+.bibTypeOption { overflow: hidden; padding: 5px 8px; border-radius: var(--r-xs); color: var(--text); font: 12px var(--mono); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.bibTypeOption:hover, .bibTypeOption.on { background: var(--hover); }
+.bibTypeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bibTypeOption[data-type="$custom"] { margin-top: 3px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-xs) var(--r-xs); padding-top: 7px; }
+.bibField input[readonly], .bibField textarea[readonly] { color: var(--sub); }
+
+.bibRemoveField { position: absolute; top: -3px; right: 0; width: 20px; height: 20px; min-width: 20px; padding: 0; border: 0; color: var(--faint); background: transparent; opacity: .65; }
+.bibRemoveField svg { width: 12px; height: 12px; }
+.bibRemoveField:not(:disabled):hover, .bibRemoveField:focus-visible { color: var(--danger); background: var(--hover); opacity: 1; }
+.bibFieldNote { color: var(--faint); font-size: 11.5px; line-height: 1.35; }
+.bibFieldNote.error { color: var(--danger); }
+.bibFieldControls { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin: -2px 0 7px; padding-bottom: 0; border-bottom: 0; }
+.bibFieldsLabel { color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: .045em; text-transform: uppercase; }
+.bibFieldPrompt:empty { display: none; }
+.bibFieldPrompt .bibInlineAdd { margin: 0 0 12px; }
+.bibAddField { width: 30px; height: 30px; padding: 0; }
+.bibExtraFields { margin-top: 2px; }
+.bibFooter { display: flex; padding-top: 12px; border-top: 1px solid var(--line); }
 .bibFooter button { background: transparent; color: var(--danger); border-color: var(--line-2); box-shadow: none; }
 .bibFooter button:not(:disabled):hover { background: var(--danger-soft); color: var(--danger); }
 .bibFooter button:not(:disabled):active { background: var(--danger-soft); color: var(--danger); filter: brightness(.94); }
-@media (max-width: 600px) { .bibList { flex-basis: 130px; } .bibForm { padding: 12px; } .bibMetadata, .bibMainFields { grid-template-columns: 1fr; } }
-
-.bibMetadata { border-bottom: 0; padding-bottom: 0; margin-bottom: 8px; }
-.bibFooter { border-top: 0; }
-.bibField textarea { min-height: 38px; height: 38px; resize: none; }
-.bibField input:invalid { border-color: var(--danger); }
+.fileStatus { flex: none; padding: 5px 12px; color: var(--sub); background: var(--editor); border-bottom: 1px solid var(--line); font-size: 12px; max-height: 72px; overflow: auto; }
+.fileStatus.invalid { color: var(--danger); }
+@container (max-width: 700px) {
+  .bibBody { grid-template-columns: 150px minmax(0, 1fr); }
+  .bibForm { padding: 14px; }
+  .bibMetadata, .bibMainFields, .bibExtraFields { grid-template-columns: 1fr; }
+}
+@container (max-width: 480px) {
+  .bibBody { display: flex; flex-direction: column; }
+  .bibList { flex: none; max-height: 44%; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 720px) {
+  .bibAddField { width: 40px; height: 40px; }
+  .bibRemoveField { width: 32px; height: 32px; min-width: 32px; top: -8px; right: -6px; }
+}
 
 #cmWrap .cm-suggestion, #cmWrap .cm-draft-change { background: rgba(149, 90, 225, .18); box-shadow: inset 0 -1.5px 0 rgba(149, 96, 213, .5); }
 #cmWrap .cm-suggestion:hover, #cmWrap .cm-draft-change:hover { background: rgba(149, 90, 225, .28); }
@@ -199,7 +236,7 @@
 .csvEditor td.csv-selected { background: var(--acc-soft); }
 .csvEditor td.csv-target { box-shadow: inset 0 0 0 2px var(--acc); background: var(--acc-soft); }
 .csvEditor td.csv-selected input[readonly] { cursor: grab; }
-.csvEditor td.csv-proposed, .bibField.bib-proposed input, .bibField.bib-proposed textarea, .bibField.bib-proposed select { background: rgba(145,90,225,.18); }
+.csvEditor td.csv-proposed, .bibField.bib-proposed input, .bibField.bib-proposed textarea, .bibField.bib-proposed .bibTypeButton { background: rgba(145,90,225,.18); }
 .proposalFieldAction { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; align-self: flex-start; }
 .proposalFieldAction:hover, .proposalFieldAction:focus-visible { color: var(--acc); }
 .package-deleted .t { text-decoration: line-through; }

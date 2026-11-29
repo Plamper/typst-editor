@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import sqlite3
 from typing import Literal
@@ -43,6 +44,52 @@ def get_project(project_id: str, user: str = Depends(deps.me)) -> dict:
     finally:
         con.close()
 
+
+
+_BIB_AT_RE = re.compile(r"(?<![\w:.-])@([\w:.-]+)(?![\w:.-])")
+_BIB_CITE_RE = re.compile(r"#cite\w*\(\s*<([^<>\s]+)>", re.IGNORECASE)
+_BIB_ENTRY_RE = re.compile(r"@\w+\s*[{\(]\s*([^,\s}]+)")
+
+
+def _scan_bib_usage(text: str, usage: dict[str, int], keys: set[str]) -> None:
+    for match in _BIB_AT_RE.finditer(text):
+        key = match.group(1)
+        while key.endswith(".") and key not in keys:
+            key = key[:-1]
+        if key not in keys:
+            continue
+        usage[key] = usage.get(key, 0) + 1
+    for match in _BIB_CITE_RE.finditer(text):
+        key = match.group(1)
+        if key not in keys:
+            continue
+        usage[key] = usage.get(key, 0) + 1
+
+
+@router.get("/api/projects/{project_id}/bib-usage")
+def bib_usage(project_id: str, user: str = Depends(deps.me)) -> dict:
+    con = db.connect()
+    try:
+        try:
+            r = projects.role(con, project_id, user)
+        except HTTPException:
+            r = "guest"
+        docs = con.execute("SELECT id,content FROM docs WHERE project_id=? AND trashed=0", (project_id,)).fetchall()
+        if r == "guest":
+            docs = [d for d in docs if db.role_on(con, user, d["id"])]
+            if not docs:
+                raise HTTPException(404, "Project not found")
+        usage: dict[str, int] = {}
+        keys = {m.group(1) for text in project_files.texts(con, project_id, (".bib",)).values() for m in _BIB_ENTRY_RE.finditer(text)}
+        for d in docs:
+            _scan_bib_usage(project_files.doc_text(d["id"], d["content"] or ""), usage, keys)
+        allowed = project_files.visible(con, project_id, user)
+        for path, text in project_files.texts(con, project_id).items():
+            if allowed is None or path in allowed:
+                _scan_bib_usage(text, usage, keys)
+        return {"usage": usage}
+    finally:
+        con.close()
 
 @router.post("/api/projects/{project_id}/members")
 async def set_member(project_id: str, b: Share, req: Request, user: str = Depends(deps.me)) -> dict:
