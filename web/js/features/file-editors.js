@@ -698,10 +698,12 @@ function paintFileExtras() {
     } catch (e) { fileStatus.textContent = t('editor.invalidData', { msg: e.message }); fileStatus.classList.add('invalid') }
   }, 250)
 }
-const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button')
+const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button'), bibSync = el('button')
 bibSwitch.onclick = () => { bibRaw = !bibRaw; bibSource = null; paintBib(); syncFileToolbar('bib') }
 bibNew.onclick = () => bibAddEntry?.()
-bibTools.append(bibSwitch, bibNew); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
+bibSync.onclick = () => { if (docProject && activeFile) window.syncZoteroFile?.(docProject, activeFile) }
+bibSync.hidden = true
+bibTools.append(bibSwitch, bibNew, bibSync); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
 const gridTools = el('span', 'fmt fileTools gridTools'), gridSwitch = el('button'), gridClear = el('button')
 gridSwitch.onclick = () => { csvRaw = !csvRaw; csvSource = null; paintCsv(); if (!csvRaw) { csvWindow = ''; csvRender() } syncFileToolbar((tplName || tabName(activeFile)).split('.').pop()) }
 gridClear.onmousedown = e => e.preventDefault()
@@ -712,7 +714,8 @@ const TOOL_ICONS = {
   cells: '<rect x="2" y="2" width="12" height="12" rx="1"/><path d="M2 6h12M2 10h12M6 2v12M10 2v12"/>',
   entries: '<path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/>',
   new: '<path d="M8 3v10M3 8h10"/>',
-  clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>'
+  clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>',
+  sync: '<path d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>'
 }
 function toolIcon(button, key, icon) {
   if (button.dataset.icon !== icon) { button.innerHTML = svgI(TOOL_ICONS[icon]); button.dataset.icon = icon }
@@ -735,9 +738,23 @@ function syncFileToolbar(ext) {
   toolIcon(gridClear, 'editor.clearCell', 'clear'); gridClear.disabled = !editable; gridClear.hidden = csvRaw
   toolIcon(bibSwitch, bibRaw ? 'editor.entries' : 'editor.source', bibRaw ? 'entries' : 'source')
   toolIcon(bibNew, 'editor.newEntry', 'new'); bibNew.disabled = !editable
+  const zlink = bib && !tplName && docProject && activeFile ? window.projectZoteroLink?.(docProject, activeFile) : null
+  bibSync.hidden = !zlink
+  if (zlink) {
+    const busy = !!window.isZoteroSyncing?.(docProject, activeFile)
+    if (bibSync.dataset.icon !== 'sync') { bibSync.innerHTML = svgI(TOOL_ICONS.sync); bibSync.dataset.icon = 'sync' }
+    const label = busy ? t('zotero.syncing') : t('zotero.syncToolbar', { source: window.zoteroLinkLabel?.(zlink) || '' })
+    bibSync.title = label; bibSync.setAttribute('aria-label', label)
+    bibSync.disabled = !editable || busy
+    bibSync.classList.toggle('spinning', busy)
+  } else {
+    bibSync.classList.remove('spinning')
+  }
   const last = $('tools').querySelector('.fmt.last'); last.classList.toggle('type-hidden', ![...last.children].some(b => !b.hidden && !b.classList.contains('type-hidden') && b.style.display !== 'none'))
 }
 window.paintFileExtras = paintFileExtras
+window.syncZoteroToolbarState = () => syncFileToolbar((tplName || tabName(activeFile)).split('.').pop().toLowerCase())
+window.refreshBibAfterSync = () => { bibUsageAt = 0; bibSource = null; paintBib(); window.syncZoteroToolbarState?.() }
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('tabs'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('title'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe(cm.contentDOM, { attributes: true, attributeFilter: ['contenteditable'] })
