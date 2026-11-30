@@ -57,5 +57,8 @@
   "searching": "Durchsuche Zotero …",
   "noZoteroHits": "Keine passenden Zotero-Einträge gefunden.",
   "citedAdded": "@{key} zu {path} hinzugefügt",
-  "citedExisting": "Vorhandenes @{key} aus {path} eingefügt"
+  "citedExisting": "Vorhandenes @{key} aus {path} eingefügt",
+  "importCitation": "Zitat aus Zotero importieren",
+  "importCitationTitle": "Zitat in {path} importieren",
+  "bibEntryExists": "@{key} ist bereits in {path} vorhanden"
 }

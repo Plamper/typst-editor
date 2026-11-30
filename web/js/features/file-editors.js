@@ -698,12 +698,14 @@ function paintFileExtras() {
     } catch (e) { fileStatus.textContent = t('editor.invalidData', { msg: e.message }); fileStatus.classList.add('invalid') }
   }, 250)
 }
-const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button'), bibSync = el('button')
+const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button'), bibZoteroAdd = el('button'), bibSync = el('button')
 bibSwitch.onclick = () => { bibRaw = !bibRaw; bibSource = null; paintBib(); syncFileToolbar('bib') }
 bibNew.onclick = () => bibAddEntry?.()
+bibZoteroAdd.onclick = () => { if (docProject && activeFile) window.openZoteroBibImport?.(docProject, activeFile) }
+bibZoteroAdd.hidden = true
 bibSync.onclick = () => { if (docProject && activeFile) window.syncZoteroFile?.(docProject, activeFile) }
 bibSync.hidden = true
-bibTools.append(bibSwitch, bibNew, bibSync); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
+bibTools.append(bibSwitch, bibNew, bibZoteroAdd, bibSync); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
 const gridTools = el('span', 'fmt fileTools gridTools'), gridSwitch = el('button'), gridClear = el('button')
 gridSwitch.onclick = () => { csvRaw = !csvRaw; csvSource = null; paintCsv(); if (!csvRaw) { csvWindow = ''; csvRender() } syncFileToolbar((tplName || tabName(activeFile)).split('.').pop()) }
 gridClear.onmousedown = e => e.preventDefault()
@@ -715,6 +717,7 @@ const TOOL_ICONS = {
   entries: '<path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/>',
   new: '<path d="M8 3v10M3 8h10"/>',
   clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>',
+  zotero: '<path d="M3.5 3.5h9l-9 9h9"/>',
   sync: '<path d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>'
 }
 function toolIcon(button, key, icon) {
@@ -738,7 +741,13 @@ function syncFileToolbar(ext) {
   toolIcon(gridClear, 'editor.clearCell', 'clear'); gridClear.disabled = !editable; gridClear.hidden = csvRaw
   toolIcon(bibSwitch, bibRaw ? 'editor.entries' : 'editor.source', bibRaw ? 'entries' : 'source')
   toolIcon(bibNew, 'editor.newEntry', 'new'); bibNew.disabled = !editable
-  const zlink = bib && !tplName && docProject && activeFile ? window.projectZoteroLink?.(docProject, activeFile) : null
+  const projectBib = bib && !tplName && !!docProject && !!activeFile
+  bibZoteroAdd.hidden = !projectBib
+  if (projectBib) {
+    toolIcon(bibZoteroAdd, 'zotero.importCitation', 'zotero')
+    bibZoteroAdd.disabled = !editable
+  }
+  const zlink = projectBib ? window.projectZoteroLink?.(docProject, activeFile) : null
   bibSync.hidden = !zlink
   if (zlink) {
     const busy = !!window.isZoteroSyncing?.(docProject, activeFile)
@@ -754,7 +763,16 @@ function syncFileToolbar(ext) {
 }
 window.paintFileExtras = paintFileExtras
 window.syncZoteroToolbarState = () => syncFileToolbar((tplName || tabName(activeFile)).split('.').pop().toLowerCase())
-window.refreshBibAfterSync = () => { bibUsageAt = 0; bibSource = null; paintBib(); window.syncZoteroToolbarState?.() }
+window.refreshBibAfterSync = (selectKey = '') => {
+  bibUsageAt = 0
+  if (selectKey) {
+    const idx = parseBib(getT()).findIndex(e => e.key === selectKey)
+    if (idx >= 0) bibSelected = idx
+  }
+  bibSource = null
+  paintBib()
+  window.syncZoteroToolbarState?.()
+}
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('tabs'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('title'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe(cm.contentDOM, { attributes: true, attributeFilter: ['contenteditable'] })

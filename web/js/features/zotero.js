@@ -516,11 +516,7 @@ async function openCitePicker() {
     addTpl('@' + key)
   }
 
-  let searchTimer = 0
-  let searchSeq = 0
-  let zotLibVal = 'all:'
-  let zotTargetBib = defaultCiteBibPath()
-  let zotQuery = ''
+  const state = { libVal: 'all:', bibPath: defaultCiteBibPath(), query: '' }
 
   const renderProjectPane = () => {
     pane.replaceChildren()
@@ -566,146 +562,27 @@ async function openCitePicker() {
     setTimeout(() => inp.focus(), 20)
   }
 
-  const renderZoteroPane = async () => {
-    pane.replaceChildren()
-    const st = await loadZoteroStatus(false)
-    if (!st?.connected) {
-      const box = el('div', 'citeDisconnected')
-      box.appendChild(el('p', 'mText', t('zotero.notConnectedHint')))
-      const go = el('button', null, t('zotero.openSettings'))
-      go.type = 'button'
-      go.onclick = () => { dlg.close(); window.openSettingsCategory?.('integrations') }
-      box.appendChild(go)
-      pane.appendChild(box)
-      setTimeout(() => go.focus(), 20)
-      return
-    }
-
-    const controls = el('div', 'citeControls')
-    const libSel = el('select')
-    libSel.setAttribute('aria-label', t('zotero.library'))
-    const allOpt = el('option', null, t('zotero.allLibraries'))
-    allOpt.value = 'all:'
-    libSel.appendChild(allOpt)
-
-    const bibSel = el('select')
-    bibSel.setAttribute('aria-label', t('zotero.targetBib'))
-    const bibPaths = [...new Set([...lastFiles.filter(f => /\.bib$/i.test(f.path)).map(f => f.path), zotTargetBib])]
-    for (const bp of bibPaths) {
-      const opt = el('option', null, bp)
-      opt.value = bp
-      if (bp === zotTargetBib) opt.selected = true
-      bibSel.appendChild(opt)
-    }
-    bibSel.onchange = () => { zotTargetBib = bibSel.value }
-    controls.append(libSel, bibSel)
-
-    const inp = el('input', 'citeSearch')
-    inp.type = 'search'
-    inp.value = zotQuery
-    inp.placeholder = t('zotero.searchZoteroPh')
-    inp.setAttribute('aria-label', inp.placeholder)
-    const list = el('div', 'citeList')
-    pane.append(controls, inp, list)
-
-    const populateLibs = libs => {
-      libSel.replaceChildren()
-      const ao = el('option', null, t('zotero.allLibraries'))
-      ao.value = 'all:'
-      libSel.appendChild(ao)
-      for (const lib of libs || []) {
-        const opt = el('option', null, lib.type === 'user' ? t('zotero.myLibrary') : lib.name)
-        opt.value = `${lib.type}:${lib.id}`
-        if (opt.value === zotLibVal) opt.selected = true
-        libSel.appendChild(opt)
+  const renderZoteroPane = () => mountZoteroSearchPane(pane, {
+    dlg,
+    state,
+    showBibSelect: true,
+    onPick: async item => {
+      const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
+        library_type: item.library_type,
+        library_id: item.library_id,
+        item_key: item.item_key,
+        bib_path: state.bibPath,
+      })
+      dlg.close()
+      if (res.added) {
+        filesDirty = true
+        await loadProjectFiles(true)
+        sidebarFresh().catch(() => {})
       }
-    }
-    if (zoteroLibsCache) populateLibs(zoteroLibsCache)
-    else {
-      api('GET', '/api/zotero/libraries')
-        .then(r => { zoteroLibsCache = r.libraries || []; populateLibs(zoteroLibsCache) })
-        .catch(() => {})
-    }
-
-    const runSearch = async () => {
-      const q = inp.value.trim()
-      zotQuery = q
-      clearTimeout(searchTimer)
-      if (!q) {
-        list.replaceChildren(el('div', 'citeEmpty', t('zotero.typeToSearch')))
-        return
-      }
-      const seq = ++searchSeq
-      list.replaceChildren(el('div', 'citeEmpty', t('zotero.searching')))
-      const [lt, lid] = (libSel.value || 'all:').split(':')
-      const qs = new URLSearchParams({ q, library_type: lt || 'all', library_id: lid || '', limit: '25' })
-      try {
-        const r = await api('GET', '/api/zotero/search?' + qs.toString())
-        if (seq !== searchSeq) return
-        const hits = r.items || []
-        list.replaceChildren()
-        if (!hits.length) {
-          list.appendChild(el('div', 'citeEmpty', t('zotero.noZoteroHits')))
-          return
-        }
-        for (const item of hits) {
-          const b = el('button', 'citeHit')
-          b.type = 'button'
-          const top = el('div', 'citeHitTop')
-          top.appendChild(el('span', 'citeTitle', item.title))
-          if (item.citekey) top.appendChild(el('span', 'citeKey', '@' + item.citekey))
-          b.appendChild(top)
-          const metaParts = [item.authors, item.year, item.library_name].filter(Boolean)
-          if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
-          b.onclick = async () => {
-            if (b.disabled) return
-            b.disabled = true
-            try {
-              const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
-                library_type: item.library_type,
-                library_id: item.library_id,
-                item_key: item.item_key,
-                bib_path: zotTargetBib,
-              })
-              dlg.close()
-              if (res.added) {
-                filesDirty = true
-                await loadProjectFiles(true)
-                sidebarFresh().catch(() => {})
-              }
-              insertKey(res.key, res.bib_path)
-              toast(t(res.added ? 'zotero.citedAdded' : 'zotero.citedExisting', { key: res.key, path: res.bib_path }))
-            } catch (err) {
-              b.disabled = false
-              toast(err.message, null, null, 5000, 'error')
-            }
-          }
-          list.appendChild(b)
-        }
-      } catch (e) {
-        if (seq !== searchSeq) return
-        list.replaceChildren(el('div', 'citeEmpty zoteroErr', e.message))
-      }
-    }
-
-    libSel.onchange = () => { zotLibVal = libSel.value; if (inp.value.trim()) runSearch() }
-    inp.oninput = () => {
-      clearTimeout(searchTimer)
-      if (!inp.value.trim()) { zotQuery = ''; list.replaceChildren(el('div', 'citeEmpty', t('zotero.typeToSearch'))); return }
-      searchTimer = setTimeout(runSearch, 300)
-    }
-    inp.onkeydown = e => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        const first = list.querySelector('button.citeHit')
-        if (first) first.click()
-        else runSearch()
-      }
-    }
-    if (zotQuery) runSearch()
-    else list.appendChild(el('div', 'citeEmpty', t('zotero.typeToSearch')))
-    setTimeout(() => inp.focus(), 20)
-  }
+      insertKey(res.key, res.bib_path)
+      toast(t(res.added ? 'zotero.citedAdded' : 'zotero.citedExisting', { key: res.key, path: res.bib_path }))
+    },
+  })
 
   const switchMode = next => {
     mode = next
@@ -721,3 +598,180 @@ async function openCitePicker() {
   switchMode(mode)
 }
 window.openCitePicker = openCitePicker
+
+async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }) {
+  pane.replaceChildren()
+  const st = await loadZoteroStatus(false)
+  if (!st?.connected) {
+    const box = el('div', 'citeDisconnected')
+    box.appendChild(el('p', 'mText', t('zotero.notConnectedHint')))
+    const go = el('button', null, t('zotero.openSettings'))
+    go.type = 'button'
+    go.onclick = () => { dlg.close(); window.openSettingsCategory?.('integrations') }
+    box.appendChild(go)
+    pane.appendChild(box)
+    setTimeout(() => go.focus(), 20)
+    return
+  }
+
+  const controls = el('div', 'citeControls' + (showBibSelect ? '' : ' single'))
+  const libSel = el('select')
+  libSel.setAttribute('aria-label', t('zotero.library'))
+  const allOpt = el('option', null, t('zotero.allLibraries'))
+  allOpt.value = 'all:'
+  libSel.appendChild(allOpt)
+  controls.appendChild(libSel)
+
+  if (showBibSelect) {
+    const bibSel = el('select')
+    bibSel.setAttribute('aria-label', t('zotero.targetBib'))
+    const bibPaths = [...new Set([...lastFiles.filter(f => /\.bib$/i.test(f.path)).map(f => f.path), state.bibPath])]
+    for (const bp of bibPaths) {
+      const opt = el('option', null, bp)
+      opt.value = bp
+      if (bp === state.bibPath) opt.selected = true
+      bibSel.appendChild(opt)
+    }
+    bibSel.onchange = () => { state.bibPath = bibSel.value }
+    controls.appendChild(bibSel)
+  }
+
+  const inp = el('input', 'citeSearch')
+  inp.type = 'search'
+  inp.value = state.query
+  inp.placeholder = t('zotero.searchZoteroPh')
+  inp.setAttribute('aria-label', inp.placeholder)
+  const list = el('div', 'citeList')
+  pane.append(controls, inp, list)
+
+  const populateLibs = libs => {
+    libSel.replaceChildren()
+    const ao = el('option', null, t('zotero.allLibraries'))
+    ao.value = 'all:'
+    libSel.appendChild(ao)
+    for (const lib of libs || []) {
+      const opt = el('option', null, lib.type === 'user' ? t('zotero.myLibrary') : lib.name)
+      opt.value = `${lib.type}:${lib.id}`
+      if (opt.value === state.libVal) opt.selected = true
+      libSel.appendChild(opt)
+    }
+  }
+  if (zoteroLibsCache) populateLibs(zoteroLibsCache)
+  else {
+    api('GET', '/api/zotero/libraries')
+      .then(r => { zoteroLibsCache = r.libraries || []; populateLibs(zoteroLibsCache) })
+      .catch(() => {})
+  }
+
+  let searchTimer = 0
+  let searchSeq = 0
+  const runSearch = async () => {
+    const q = inp.value.trim()
+    state.query = q
+    clearTimeout(searchTimer)
+    if (!q) {
+      list.replaceChildren(el('div', 'citeEmpty', t('zotero.typeToSearch')))
+      return
+    }
+    const seq = ++searchSeq
+    list.replaceChildren(el('div', 'citeEmpty', t('zotero.searching')))
+    const [lt, lid] = (libSel.value || 'all:').split(':')
+    const qs = new URLSearchParams({ q, library_type: lt || 'all', library_id: lid || '', limit: '25' })
+    try {
+      const r = await api('GET', '/api/zotero/search?' + qs.toString())
+      if (seq !== searchSeq) return
+      const hits = r.items || []
+      list.replaceChildren()
+      if (!hits.length) {
+        list.appendChild(el('div', 'citeEmpty', t('zotero.noZoteroHits')))
+        return
+      }
+      for (const item of hits) {
+        const b = el('button', 'citeHit')
+        b.type = 'button'
+        const top = el('div', 'citeHitTop')
+        top.appendChild(el('span', 'citeTitle', item.title))
+        if (item.citekey) top.appendChild(el('span', 'citeKey', '@' + item.citekey))
+        b.appendChild(top)
+        const metaParts = [item.authors, item.year, item.library_name].filter(Boolean)
+        if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
+        b.onclick = async () => {
+          if (b.disabled) return
+          b.disabled = true
+          try {
+            await onPick(item)
+          } catch (err) {
+            b.disabled = false
+            toast(err.message, null, null, 5000, 'error')
+          }
+        }
+        list.appendChild(b)
+      }
+    } catch (e) {
+      if (seq !== searchSeq) return
+      list.replaceChildren(el('div', 'citeEmpty zoteroErr', e.message))
+    }
+  }
+
+  libSel.onchange = () => { state.libVal = libSel.value; if (inp.value.trim()) runSearch() }
+  inp.oninput = () => {
+    clearTimeout(searchTimer)
+    if (!inp.value.trim()) { state.query = ''; list.replaceChildren(el('div', 'citeEmpty', t('zotero.typeToSearch'))); return }
+    searchTimer = setTimeout(runSearch, 300)
+  }
+  inp.onkeydown = e => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const first = list.querySelector('button.citeHit')
+      if (first) first.click()
+      else runSearch()
+    }
+  }
+  if (state.query) runSearch()
+  else list.appendChild(el('div', 'citeEmpty', t('zotero.typeToSearch')))
+  setTimeout(() => inp.focus(), 20)
+}
+
+async function openZoteroBibImport(projectId, bibPath) {
+  if (!projectId || !bibPath || !cm.state.facet(EditorView.editable)) return
+  const snap = { doc: docId, project: projectId, file: bibPath, epoch: openN }
+  const body = el('div', 'mBody citePicker')
+  const pane = el('div', 'citePane')
+  body.appendChild(pane)
+  const dlg = openZoteroModal(t('zotero.importCitationTitle', { path: bibPath }), body, { wide: true })
+  const state = { libVal: 'all:', bibPath, query: '' }
+  await mountZoteroSearchPane(pane, {
+    dlg,
+    state,
+    showBibSelect: false,
+    onPick: async item => {
+      if (docProject === snap.project && activeFile === snap.file && tabDirty) {
+        if (!await flushTab()) return
+      }
+      const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
+        library_type: item.library_type,
+        library_id: item.library_id,
+        item_key: item.item_key,
+        bib_path: snap.file,
+      })
+      dlg.close()
+      if (res.added) {
+        filesDirty = true
+        await loadProjectFiles(true)
+        if (docId === snap.doc && docProject === snap.project && activeFile === snap.file && openN === snap.epoch) {
+          await loadTabTheirs(snap.doc, snap.file)
+          window.refreshBibAfterSync?.(res.key)
+        }
+        sidebarFresh().catch(() => {})
+        queueRender()
+        toast(t('zotero.citedAdded', { key: res.key, path: res.bib_path }))
+      } else {
+        if (docId === snap.doc && docProject === snap.project && activeFile === snap.file && openN === snap.epoch) {
+          window.refreshBibAfterSync?.(res.key)
+        }
+        toast(t('zotero.bibEntryExists', { key: res.key, path: res.bib_path }))
+      }
+    },
+  })
+}
+window.openZoteroBibImport = openZoteroBibImport
