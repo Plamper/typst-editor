@@ -30,6 +30,7 @@ test('@ offers bibliography keys alongside the vendor document labels', () => {
   const result = c.typstComplete(editor('@'))
   assert.equal(result.from, 1)
   assert.deepEqual(result.options.map(o => o.label), ['smith2020', 'doe2021'])
+  assert.deepEqual(result.options.map(o => [o.type, o.detail]), [['citation', 'editor.citation'], ['citation', 'editor.citation']])
   assert.equal(c.typstComplete(editor('@doe')).options[0].label, 'doe2021')
 })
 
@@ -44,6 +45,8 @@ test('#cite(< completes a label and consumes an existing closing angle bracket',
   const result = c.typstComplete(editor('#cite(<smi'))
   assert.equal(result.from, 7)
   assert.equal(result.options[0].label, 'smith2020')
+  assert.equal(result.options[0].type, 'citation')
+  assert.equal(result.options[0].detail, 'editor.citation')
 
   const changes = []
   const view = { state: { sliceDoc: (from, to) => '#cite(<smi>'.slice(from, to) }, dispatch: tr => changes.push(tr) }
