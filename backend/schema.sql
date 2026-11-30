@@ -258,3 +258,29 @@ CREATE TABLE IF NOT EXISTS project_watch (
  seen_at TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(project_id, username)
 );
+
+-- zotero_accounts: per-user Zotero API key (Fernet-encrypted with DATA_DIR/.secret_key).
+CREATE TABLE IF NOT EXISTS zotero_accounts (
+ username TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE,
+ zotero_user_id TEXT NOT NULL,
+ zotero_username TEXT NOT NULL DEFAULT '',
+ api_key_enc TEXT NOT NULL,
+ connected_at TEXT NOT NULL
+);
+
+-- zotero_links: project .bib files linked to a Zotero personal/group library or collection.
+CREATE TABLE IF NOT EXISTS zotero_links (
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ path TEXT NOT NULL,
+ linked_by TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE,
+ library_type TEXT NOT NULL CHECK(library_type IN ('user', 'group')),
+ library_id TEXT NOT NULL,
+ library_name TEXT NOT NULL DEFAULT '',
+ collection_key TEXT NOT NULL DEFAULT '',
+ collection_name TEXT NOT NULL DEFAULT '',
+ last_version INTEGER NOT NULL DEFAULT 0,
+ last_synced_at TEXT NOT NULL DEFAULT '',
+ last_file_version TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(project_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_zotero_links_project ON zotero_links(project_id);
