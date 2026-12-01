@@ -721,12 +721,14 @@ function paintSessionSelection() {
 function paintSessionSidebar() {
   const s = window.changeSession
   document.querySelectorAll('.package-files').forEach(node => node.remove())
+  document.querySelectorAll('.package-caption').forEach(node => node.remove())
+  document.querySelectorAll('.project-group.has-proposal').forEach(node => node.classList.remove('has-proposal'))
   document.querySelectorAll('.package-accept-action, .package-discard-action').forEach(node => node.remove())
   document.querySelectorAll('.project-group .package-modified, .project-group .package-deleted').forEach(node => node.classList.remove('package-modified', 'package-deleted'))
   if (!s) return
   const canDiscard = !s.package || s.package.author === user || ['owner', 'editor'].includes(docRole)
   const group = el('div', 'package-files')
-  group.append(el('b', 'package-caption', s.package?.title || t('packages.draft')))
+  const caption = el('b', 'package-caption', s.package?.title || t('packages.draft'))
   sessionFiles(s).forEach(file => {
     const existing = [...document.querySelectorAll('[data-package-key]')].find(row => row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === sessionKey(file))
     if (existing) {
@@ -758,7 +760,9 @@ function paintSessionSidebar() {
   // kept drafts belong to the project they were made in (never the top root): attach under that project's group, own or shared
   const home = [...document.querySelectorAll('#own .project-group, #shared .project-group')].find(g => g.dataset.projectId === s.project)
   if (home) {
-    const head = home.querySelector('.fhd')
+    const head = home.querySelector('.fhd.project')
+    home.classList.add('has-proposal')
+    home.parentNode.insertBefore(caption, home)
     home.insertBefore(group, head?.nextSibling || null) // visible even while the group is collapsed
     paintSessionSelection()
     return

@@ -9,20 +9,41 @@ const files = fs.readFileSync('web/js/80-files-images.js', 'utf8')
 const plain = value => JSON.parse(JSON.stringify(value))
 
 function node(cls, text) {
+  const classSet = n => new Set(String(n.className || '').split(/\s+/).filter(Boolean))
   const n = {
-    className: cls || '', textContent: text == null ? '' : String(text), children: [], dataset: {}, title: '', onclick: null,
-    append(c) { this.children.push(c); return c },
+    className: cls || '', textContent: text == null ? '' : String(text), children: [], dataset: {}, title: '', onclick: null, parentNode: null,
+    classList: {
+      add(...names) { const set = classSet(n); names.forEach(name => set.add(name)); n.className = [...set].join(' ') },
+      remove(...names) { const set = classSet(n); names.forEach(name => set.delete(name)); n.className = [...set].join(' ') },
+      toggle(name, force) { const has = classSet(n).has(name); const on = force === undefined ? !has : !!force; n.classList[on ? 'add' : 'remove'](name); return on },
+      contains(name) { return classSet(n).has(name) },
+    },
+    append(c) { c.parentNode = this; this.children.push(c); return c },
     appendChild(c) { return this.append(c) },
-    prepend(c) { this.children.unshift(c); return c },
+    prepend(c) { c.parentNode = this; this.children.unshift(c); return c },
     insertBefore(c, ref) {
       let i = ref == null ? this.children.length : this.children.indexOf(ref)
       if (i < 0) i = this.children.length
+      c.parentNode = this
       this.children.splice(i, 0, c)
       return c
     },
+    get nextSibling() {
+      if (!this.parentNode) return null
+      const i = this.parentNode.children.indexOf(this)
+      return this.parentNode.children[i + 1] || null
+    },
     setAttribute() {},
-    remove() { this.children = [] },
-    querySelector(sel) { return this.children.find(c => '.' + c.className === sel) },
+    remove() {
+      if (!this.parentNode) return
+      const i = this.parentNode.children.indexOf(this)
+      if (i >= 0) this.parentNode.children.splice(i, 1)
+      this.parentNode = null
+    },
+    querySelector(sel) {
+      const wanted = sel.split('.').filter(Boolean)
+      return this.children.find(c => wanted.every(name => classSet(c).has(name)))
+    },
   }
   return n
 }
@@ -52,12 +73,13 @@ test('proposal marks wait for their text buffer during document transitions', ()
 })
 
 // #2: kept package drafts attach inside the owning project group (own or shared), never the sidebar root
-test('paintSessionSidebar places the draft group inside its project group after the header', () => {
+test('paintSessionSidebar labels the proposal above its framed project group', () => {
   let removes = 0, stale = [{ remove: () => removes++ }, { remove: () => removes++ }]
-  const head = node('fhd'), home = node('project-group')
+  const head = node('fhd project'), home = node('project-group')
   home.dataset.projectId = 'p1'
   home.appendChild(head)
   const own = node('own')
+  own.appendChild(home)
   const doc = {
     querySelectorAll(sel) {
       if (sel === '.package-files') return stale
@@ -75,12 +97,15 @@ test('paintSessionSidebar places the draft group inside its project group after 
   vm.runInContext(zz.slice(zz.indexOf('function paintSessionSidebar() {'), zz.indexOf('async function sessionOpenFile')), c)
   c.paintSessionSidebar()
   assert.equal(removes, 2) // previous groups were cleaned up first
+  const caption = own.children[0]
+  assert.equal(caption.className, 'package-caption')
+  assert.equal(caption.textContent, 'P1')
+  assert.equal(own.children[1], home) // the label is a sibling directly above the framed project
+  assert.equal(home.classList.contains('has-proposal'), true)
   const group = home.children[1]
   assert.equal(group.className, 'package-files') // inside the project group, after its header
-  assert.deepEqual(group.textContent !== 'P1' && home.children[0].className, 'fhd')
-  assert.equal(group.children[0].className, 'package-caption')
-  assert.equal(group.children[0].textContent, 'P1')
-  assert.equal(own.children.length, 0) // nothing was prepended to the sidebar root
+  assert.equal(home.children[0], head)
+  assert.equal(group.children.length, 0) // the project name is not repeated inside the frame
 })
 
 test('paintSessionSidebar keeps drafts reachable at the root when the origin project is gone', () => {
