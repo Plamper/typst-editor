@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from pycrdt import Doc, Text
 
 from backend import config, db, deps, sync
-from backend.constants import ENTRY, MAX_BIB_TXT, MAX_TXT, TITLE_MAX, UPLOAD_MAX
+from backend.constants import ENTRY, MAX_TXT, TITLE_MAX, UPLOAD_MAX
 from backend.services import fonts as fonts_svc
 from backend.services import projects, quota, resources, trash
 from backend.services.docfiles import check_depth, file_type, safe_name, safe_rename_target, store
@@ -110,16 +110,10 @@ def _old(project_id: str, path: str) -> bytes | None:
         return None
 
 
-def max_size(path: str) -> int:
-    if path.lower().endswith(".bib"):
-        return MAX_BIB_TXT
-    return MAX_TXT if is_text(path) else UPLOAD_MAX
-
-
 def put(con: sqlite3.Connection, project_id: str, path: str, data: bytes, backups: Backups) -> str:
     """Write one file inside the caller's transaction (no permission or quota check); backups keeps the old bytes for undo()."""
-    if len(data) > max_size(path):
-        raise HTTPException(413, "File too large (text 200 KB, .bib 2 MB, other files 10 MB)")
+    if len(data) > (MAX_TXT if is_text(path) else UPLOAD_MAX):
+        raise HTTPException(413, "File too large (text 200 KB, other files 10 MB)")
     row = con.execute("SELECT path FROM project_files WHERE project_id=? AND path=? COLLATE NOCASE", (project_id, path)).fetchone()
     if row and row[0] != path:
         raise HTTPException(409, f"Name already exists in this project: {row[0]}")
@@ -143,7 +137,6 @@ def remove(con: sqlite3.Connection, project_id: str, path: str, backups: Backups
     """Delete one file inside the caller's transaction; returns its bytes."""
     data = read(project_id, path)
     con.execute("DELETE FROM project_files WHERE project_id=? AND path=?", (project_id, path))
-    con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, path))
     backups.setdefault((project_id, path), data)
     store.delete(project_id, path)
     return data
@@ -245,26 +238,11 @@ def relocate_files(con: sqlite3.Connection, project_id: str, moves: dict[str, st
     reaching what it reached. Returns the project paths before the move (the documents' rewrite needs them)."""
     paths = {r[0] for r in con.execute("SELECT path FROM project_files WHERE project_id=?", (project_id,))}
     typ = texts(con, project_id) if fix_refs else {}
-    saved_links = {
-        r["path"]: dict(r)
-        for r in con.execute("SELECT * FROM zotero_links WHERE project_id=?", (project_id,))
-        if r["path"] in moves
-    }
     data = {old: remove(con, project_id, old, backups) for old in moves}
     for old, new in moves.items():
         if old in typ:
             data[old] = relocate_refs(typ.pop(old), posixpath.dirname(old), posixpath.dirname(new), moves, paths).encode()
         put(con, project_id, new, data[old], backups)
-        if old in saved_links and new.lower().endswith(".bib"):
-            lnk = saved_links[old]
-            con.execute(
-                "INSERT INTO zotero_links(project_id,path,linked_by,library_type,library_id,library_name,"
-                "collection_key,collection_name,last_version,last_synced_at,last_file_version) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (project_id, new, lnk["linked_by"], lnk["library_type"], lnk["library_id"], lnk["library_name"],
-                 lnk["collection_key"], lnk["collection_name"], lnk["last_version"], lnk["last_synced_at"],
-                 lnk["last_file_version"]),
-            )
     for p, text in typ.items():
         if (fixed := relocate_refs(text, posixpath.dirname(p), posixpath.dirname(p), moves, paths)) != text:
             put(con, project_id, p, fixed.encode(), backups)

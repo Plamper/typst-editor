@@ -2,14 +2,14 @@
 document.body.appendChild($('setPop'))
 $('userMain').onclick = e => {
   e.stopPropagation()
-  if (showPop('setPop')) { apiKeys = null; sessList = null; window.zoteroResetSettings?.(); renderSettings() }
+  if (showPop('setPop')) { apiKeys = null; sessList = null; renderSettings() }
 }
 kb($('userMain'), () => $('userMain').click())
 let apiKeys = null, apiKeysLoading = false, lastKeySecret = ''
 let settingsCategory = 'account'
 const SETTINGS_CATS = [
   ['account', 'settings.navAccount'], ['editor', 'settings.navEditor'], ['shortcuts', 'settings.navShortcuts'],
-  ['sessions', 'settings.navSessions'], ['api', 'settings.navApi'], ['integrations', 'settings.navIntegrations'], ['storage', 'settings.navStorage']
+  ['sessions', 'settings.navSessions'], ['api', 'settings.navApi'], ['storage', 'settings.navStorage']
 ]
 const settingsError = message => toast(message || t('common.requestFailed'), null, null, 5000, 'error')
 const AGENT_PROMPT = [ // no server address: the browser only knows its own, the agent may run elsewhere
@@ -216,7 +216,6 @@ function renderSettings() {
   })
   rail.appendChild(nav); layout.append(rail, content); p.appendChild(layout)
   put('shortcuts', typeof shortcutSettingsView === 'function' ? shortcutSettingsView() : el('div')) // feature file: never break settings if it is not loaded
-  put('integrations', typeof zoteroSettingsView === 'function' ? zoteroSettingsView() : el('div'))
   const activateSettingsCategory = id => {
     if (settingsCategory !== id) {
       content.scrollTop = 0 // a new category starts at its own top, not the previous scroll position

@@ -1,7 +1,6 @@
 """Central limits: single source for main + sync (no import cycle)."""
 ENTRY = "__doc__.typ"  # compile entry file name in temp dirs; a document is its title, never a file
 MAX_TXT = 200_000
-MAX_BIB_TXT = 2_000_000  # BibLaTeX files can be much larger than source/module text files
 MAX_FOLDER_DEPTH = 2  # folder levels inside a project (a/b/file.typ); projects themselves do not count
 SNAP_MAX = 50
 SNAP_EVERY = 900
@@ -38,7 +37,7 @@ RATE_DEFAULTS = {"login": (10, 60), "register": (20, 3600), "auth": (180, 60), "
                  "snapshots": (120, 60), "create": (60, 60), "duplicate": (30, 60),
                  "avatar": (20, 60), "folders": (60, 60), "keys": (60, 60), "mcp": (240, 60),
                  "rename": (60, 60), "delete": (60, 60), "restore": (60, 60),
-                 "move": (60, 60), "templates": (90, 60), "tplfolders": (60, 60), "zotero": (30, 60)}
+                 "move": (60, 60), "templates": (90, 60), "tplfolders": (60, 60)}
 
 # Account validation (used by schemas and auth routes)
 NAME_RE = r"[A-Za-z0-9_-]{2,20}"

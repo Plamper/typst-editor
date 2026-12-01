@@ -80,7 +80,7 @@ function typstComplete(ctx) {
   if (ct) {
     if (!bibKeys.length) return null
     const q = ct[1].toLowerCase()
-    const out = bibKeys.filter(k => fuzzy(q, k)).map(k => ({ label: k, type: 'citation', detail: t('editor.citation'), apply: (view, completion, from, to) => { // close the label, consume an existing `>`
+    const out = bibKeys.filter(k => fuzzy(q, k)).map(k => ({ label: k, type: 'variable', apply: (view, completion, from, to) => { // close the label, consume an existing `>`
       const end = view.state.sliceDoc(to, to + 1) === '>' ? to + 1 : to
       view.dispatch({ changes: { from, to: end, insert: k + '>' }, selection: { anchor: from + k.length + 1 }, userEvent: 'input.complete' })
     } }))
@@ -148,7 +148,7 @@ function typstComplete(ctx) {
   }
   if (at && (!blocked || blocked === 'Ref') && bibKeys.length) { // refs and citations share .bib keys; vendor adds the document's <labels>
     const q = at[1].toLowerCase()
-    const out = bibKeys.filter(k => fuzzy(q, k)).map(k => ({ label: k, type: 'citation', detail: t('editor.citation') }))
+    const out = bibKeys.filter(k => fuzzy(q, k)).map(k => ({ label: k, type: 'variable' }))
     if (out.length) return { from: pos - at[1].length, filter: false, options: out.slice(0, 50) }
   }
   if (sr && typeof typstBuiltinSignatures !== 'undefined') { // set-rule gaps: vendor hides non-settable flags (paper, gutter, radius...) although valid

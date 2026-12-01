@@ -55,14 +55,7 @@
 #cmWrap .cm-completionIcon-variable { color: var(--text); }
 #cmWrap .cm-completionIcon-constant, #cmWrap .cm-completionIcon-enum { color: var(--tok-number); }
 #cmWrap .cm-completionIcon-type, #cmWrap .cm-completionIcon-namespace { color: var(--tok-math); }
-#cmWrap .cm-completionIcon-label, #cmWrap .cm-completionIcon-text, #cmWrap .cm-completionIcon-citation { color: var(--tok-label); }
-#cmWrap .cm-completionIcon-citation::after {
-  content: '';
-  display: inline-block; width: 12px; height: 12px; vertical-align: -1.5px;
-  background-color: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3h5a2 2 0 0 1 1 1 2 2 0 0 1 1-1h5v10H9a2 2 0 0 0-1 1 2 2 0 0 0-1-1H2zM8 4v10'/%3E%3C/svg%3E") no-repeat center / contain;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3h5a2 2 0 0 1 1 1 2 2 0 0 1 1-1h5v10H9a2 2 0 0 0-1 1 2 2 0 0 0-1-1H2zM8 4v10'/%3E%3C/svg%3E") no-repeat center / contain;
-}
+#cmWrap .cm-completionIcon-label, #cmWrap .cm-completionIcon-text { color: var(--tok-label); }
 #cmWrap .cm-completionIcon-file { color: var(--faint); }
 .typ-hover { max-width: 280px; padding: 9px 12px; font: 12.5px/1.55 var(--ui); color: var(--text); white-space: pre-line; }
 .typ-hover.full { max-width: 320px; }

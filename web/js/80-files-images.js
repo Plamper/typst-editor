@@ -479,9 +479,8 @@ async function upFile(f) { // upload into the document's folder, returns the pro
   catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f), t('common.retry')); return '' }
 }
 const TEXT_UP = /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i // text file: save + open as tab (no #image)
-async function upText(f) { // text file (max 200 KB, .bib up to 2 MB) next to the document
-  const cap = /\.bib$/i.test(f.name) ? 2000 * 1000 : 200 * 1024
-  if (f.size > cap) { toast(t('files.maxText')); return '' }
+async function upText(f) { // text file (max 200 KB) next to the document
+  if (f.size > 200 * 1024) { toast(t('files.maxText')); return '' }
   return upFile(f)
 }
 $('imgBtn').onclick = () => { imgIns = true; $('imgPick').click() }
