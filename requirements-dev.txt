@@ -1,5 +1,5 @@
 pytest==9.2.0
-httpx==0.28.1
-anyio==4.15.1
-ruff==0.17.3
+httpx==0.29.0
+anyio==4.16.0
+ruff==0.17.6
 mypy==2.4.1
