@@ -102,6 +102,7 @@ $('tplBtn').onclick = e => {
   syncCite()
   button.onclick = async () => {
     if (!canCite()) return
+    if (typeof window.openCitePicker === 'function') return window.openCitePicker(button)
     const doc = docId, resource = tplName, file = activeFile, epoch = openN
     const options = lastFiles.flatMap(f => {
       const lib = { name: f.path, content: cachedText(f.path) }

@@ -129,8 +129,29 @@ def payload(con, project_id: str, user: str) -> dict:
     for d in docs:
         d["role"] = db.role_on(con, user, d["id"])
     allowed = project_files.visible(con, project_id, user)
-    files = [{k: f[k] for k in ("path", "size", "version")} for f in project_files.listing(con, project_id)
-             if allowed is None or f["path"] in allowed]
+    links = {
+        r["path"]: {
+            "library_type": r["library_type"],
+            "library_id": r["library_id"],
+            "library_name": r["library_name"],
+            "collection_key": r["collection_key"],
+            "collection_name": r["collection_name"],
+            "linked_by": r["linked_by"],
+            "last_synced_at": r["last_synced_at"],
+        }
+        for r in con.execute(
+            "SELECT path,library_type,library_id,library_name,collection_key,collection_name,linked_by,last_synced_at "
+            "FROM zotero_links WHERE project_id=?",
+            (project_id,),
+        )
+    }
+    files = []
+    for f in project_files.listing(con, project_id):
+        if allowed is None or f["path"] in allowed:
+            entry = {k: f[k] for k in ("path", "size", "version")}
+            if f["path"] in links:
+                entry["zotero"] = links[f["path"]]
+            files.append(entry)
     folders = [x[0] for x in con.execute("SELECT path FROM project_folders WHERE project_id=? ORDER BY path", (project_id,))] if r != "guest" else []
     return {**dict(p), "role": r, "can_edit_library": r in ("owner", "editor"),
             "folders": folders, "documents": docs, "files": files}

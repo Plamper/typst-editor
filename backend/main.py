@@ -40,6 +40,7 @@ from backend.routers import (
     templates,
     transfer,
     ws,
+    zotero,
 )
 from backend.routers.auth import _cookie_secure  # noqa: F401
 from backend.routers.export import prune_old_exports  # noqa: F401
@@ -255,5 +256,6 @@ app.include_router(fonts.router)
 app.include_router(transfer.router)
 app.include_router(events.router)
 app.include_router(readmode.router)
+app.include_router(zotero.router)
 app.include_router(system.router)
 app.include_router(frontend.router)

@@ -484,6 +484,8 @@ async def rename_me(b: NameChange, req: Request, user: str = Depends(deps.me)) -
             con.execute("UPDATE project_snapshots SET editors=TRIM(REPLACE(','||editors||',', ','||?||',', ','||?||','), ',') "
                         "WHERE instr(','||editors||',', ','||?||',')>0", (user, new, user))
             con.execute("UPDATE trash_entries SET owner=? WHERE owner=?", (new, user))
+            con.execute("UPDATE zotero_accounts SET username=? WHERE username=?", (new, user))
+            con.execute("UPDATE zotero_links SET linked_by=? WHERE linked_by=?", (new, user))
             con.execute("DELETE FROM users WHERE name=?", (user,))
     except sqlite3.OperationalError as e:
         log.warning("rename_me %s -> %s busy: %s", user, new, e)
