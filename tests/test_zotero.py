@@ -841,7 +841,9 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
     assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
     sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
-    for slip in (lambda t: t.replace("title = {LaTeX},", "title = #,"), lambda t: t.replace("{Lamport, Leslie},", "{Lamport, Leslie}")):
+    for slip in (lambda t: t.replace("title = {LaTeX},", "title = #,"), lambda t: t.replace("{Lamport, Leslie},", "{Lamport, Leslie}"),
+                 lambda t: t.replace("date = {1994}", "date = 1994").replace("title = {LaTeX},", "title = {LaTeX}"),
+                 lambda t: t.replace("date = {1994}", "date = {1994} #"), lambda t: t.replace("title = {LaTeX}", "title = paper")):
         _set_file(c, pid, "live.bib", slip)
         assert sync().status_code == 409
         assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX" and mock_zotero.live["LIVE0002"]["data"]["date"] == "1994"
@@ -858,6 +860,10 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     assert sync().status_code == 504
     monkeypatch.setattr(zotero_client, "create_items", create)
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Doe, Jane}", "{Roe, Rick}"))
-    assert sync().status_code == 200
+    r = sync()  # which side changed the author is unknown: neither wins silently
+    assert r.status_code == 409 and "differs from the Zotero entry" in r.json()["detail"]["message"]
     made = [v["data"] for v in mock_zotero.live.values() if v["data"]["citationKey"] == "new2024"]
-    assert len(made) == 1 and made[0]["creators"][0]["lastName"] == "Roe"  # adopted, not created twice, the later edit kept
+    assert len(made) == 1 and made[0]["creators"][0]["lastName"] == "Doe"  # not created twice
+    assert "Roe, Rick" in c.get(f"/api/projects/{pid}/files/live.bib").text
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Roe, Rick}", "{Doe, Jane}"))
+    assert sync().status_code == 200  # matching again: adopted without a write

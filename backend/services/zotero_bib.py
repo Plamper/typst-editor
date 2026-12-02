@@ -20,6 +20,7 @@ FIELDS = {"title": ("title",), "shorttitle": ("shortTitle",), "abstract": ("abst
           "institution": ("institution", "university"), "school": ("university",), "language": ("language",), "langid": ("language",)}
 CREATORS = ("author", "editor", "translator")
 _SKIP = ("comment", "string", "preamble")
+_BARE = re.compile(r"\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", re.IGNORECASE)
 _ACCENT = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307",
            "c": "\u0327", "v": "\u030c", "u": "\u0306", "H": "\u030b", "r": "\u030a"}
 _ACCENT_RE = re.compile(r"\\([\"'`^~=.]|[cvuHr](?=[\s{]))\s*\{?\s*([A-Za-z])\s*\}?")
@@ -98,14 +99,16 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                     k = j
                     while k < len(rest) and rest[k] not in ",#}":
                         k += 1
-                    if strict and not rest[j:k].strip():  # "title = #," or a dangling '#': no value is meant here
-                        raise ValueError(f"{name} = {rest[j:k + 1].strip()}")
+                    if strict and not _BARE.fullmatch(rest[j:k].strip()):  # only numbers and months: macros and slips are refused
+                        raise ValueError(f"{name} = {rest[j:k + 1].strip()[:30]}")
                     parts.append(rest[j:k].strip())
                 j = k
                 while j < len(rest) and rest[j].isspace():
                     j += 1
                 if j < len(rest) and rest[j] == "#":
                     j += 1
+                    if strict and not rest[j:].strip():  # "title = {x} #" at the end: a value is missing
+                        raise ValueError(f"{name} = … #")
                     continue
                 break
             if name:

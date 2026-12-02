@@ -264,13 +264,14 @@ def _save_link(project_id: str, path: str, user: str, link: dict[str, Any] | Non
         con.execute("UPDATE zotero_accounts SET key_error='' WHERE username=?", (user,))
 
 
-def _set_error(project_id: str, path: str, user: str, error: str, key_error: bool) -> bool:
-    """Record a failed sync; True when the visible state changed (members should repaint)."""
+def _set_error(project_id: str, path: str, user: str, error: str, key_error: bool, link: dict[str, Any] | None) -> bool:
+    """Record a failed sync on the link it ran for (not on one recreated meanwhile); True when members should repaint."""
     with db.tx() as con:
         if key_error:
             con.execute("UPDATE zotero_accounts SET key_error=? WHERE username=?", (error, user))
-        row = con.execute("SELECT last_error FROM zotero_links WHERE project_id=? AND path=?", (project_id, path)).fetchone()
-        if not row or row[0] == error:
+        row = con.execute("SELECT last_error, last_synced_at, library_id, collection_key FROM zotero_links WHERE project_id=? AND path=?",
+                          (project_id, path)).fetchone()
+        if not row or row[0] == error or (link and tuple(row)[1:] != (link["last_synced_at"], link["library_id"], link["collection_key"])):
             return False
         con.execute("UPDATE zotero_links SET last_error=? WHERE project_id=? AND path=?", (error, project_id, path))
     return True
@@ -327,6 +328,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
     problems: list[str] = []
     edits: list[tuple[str, dict[str, Any], dict[str, Any], set[str], dict[str, Any]]] = []  # citekey, mapping, entry, changed, base
     creates: list[dict[str, Any]] = []
+    adopt: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for ck, e in local.items():
         m = mapping.get(ck)
         if m and zotero_bib.digest(e) == m["h"]:
@@ -337,13 +339,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
                 if not _same_work(e, z["biblatex"]):  # title and year: Zotero rewrites year as date
                     problems.append(f"@{ck} exists in Zotero as a different work")
                     continue
-                m = mapping[ck] = {"k": z["key"], "v": z["version"], "h": ""}  # adopt it; fields that differ go there as edits
-                base = zotero_bib.parse(z["biblatex"])[0]
-                a, b = zotero_bib.plain(base), zotero_bib.plain(e)
-                if base["type"] != e["type"]:
-                    problems.append(f"@{ck}: Zotero cannot change the entry type")
-                elif changed := {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}:
-                    edits.append((ck, m, e, changed, base))
+                adopt.append((ck, z, e))  # adopted only if it matches field by field: which side changed is unknown
                 continue
             old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same(e, by_item[gm["k"]]["biblatex"])), None)
             if old:
@@ -372,6 +368,14 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
             problems.append(f"@{ck} was deleted here: delete it in Zotero")
         else:
             removes.append((ck, m))
+    for ck, z, e in adopt:
+        base = zotero_bib.parse(z["biblatex"])[0]
+        template = await zotero_client.item_template(zotero_bib.TYPES.get(base["type"], "document"), api_key)
+        people = lambda x: _creators(x, [], set(zotero_bib.CREATORS))  # noqa: E731
+        if base["type"] != e["type"] or zotero_bib.to_zotero(base, template) != zotero_bib.to_zotero(e, template) or people(base) != people(e):
+            problems.append(f"@{ck} differs from the Zotero entry with that key: edit it there or replace this file with Zotero")
+        else:
+            mapping[ck] = {"k": z["key"], "v": z["version"], "h": zotero_bib.digest(e)}
     if not (edits or creates or removes or problems):
         return 0
 
@@ -478,7 +482,7 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
             return {"skipped": True}
         raise HTTPException(409, "A Zotero sync of this file is already running")
     _busy.add((project_id, path))
-    owner = user if background else ""  # the background sync runs as the member who linked the file
+    owner, link = (user if background else ""), None  # the background sync runs as the member who linked the file
     try:
         link, cur_ver, text = await asyncio.to_thread(_link_state, project_id, path, user)
         owner = link["linked_by"]
@@ -489,7 +493,7 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
         detail = exc.detail
         error = detail.get("code") if isinstance(detail, dict) and detail.get("code") == LOCAL_CHANGES else (
             str(detail.get("message")) if isinstance(detail, dict) else str(detail))
-        if await asyncio.to_thread(_set_error, project_id, path, owner, error, isinstance(exc, zotero_client.KeyRejected)):
+        if await asyncio.to_thread(_set_error, project_id, path, owner, error, isinstance(exc, zotero_client.KeyRejected), link):
             await asyncio.to_thread(projects.notify, project_id)
         raise
     finally:
