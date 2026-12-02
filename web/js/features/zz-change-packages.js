@@ -244,6 +244,7 @@ async function sessionActivate(preserveView = false) {
   paintFileExtras(); paintCsv(); fmtSync(); sessionPaint(); paintSuggestionControls(); paintSessionSidebar(); queueRender()
 }
 const zoteroMirror = identity => identity?.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)?.direction === 'pull' // the change belongs into Zotero
+window.zoteroMirror = zoteroMirror
 async function startChangeSession(proposal = null) {
   if (!docProject || openedTrashed || window.changeSession || sessionStarting) return
   if (!synced) { // a document opened a moment ago (topbar chip, inbox) syncs first

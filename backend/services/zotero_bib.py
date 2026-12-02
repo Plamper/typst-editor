@@ -21,6 +21,9 @@ FIELDS = {"title": ("title",), "shorttitle": ("shortTitle",), "abstract": ("abst
 CREATORS = ("author", "editor", "translator")
 _SKIP = ("comment", "string", "preamble")
 _BARE = re.compile(r"\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", re.IGNORECASE)
+_FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+_BAD_KEY = re.compile(r"[\s={}\",#]")
+_YEAR4 = re.compile(r"\d{4}")
 _ACCENT = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307",
            "c": "\u0327", "v": "\u030c", "u": "\u0306", "H": "\u030b", "r": "\u030a"}
 _ACCENT_RE = re.compile(r"\\([\"'`^~=.]|[cvuHr](?=[\s{]))\s*\{?\s*([A-Za-z])\s*\}?")
@@ -30,7 +33,7 @@ _SPECIAL_RE = re.compile("|".join(re.escape(k) + (r"(?![A-Za-z])" if k[-1].isalp
 
 
 def _close(text: str, i: int, opener: str) -> int:
-    """Index just past the delimiter matching text[i] (braces nest, quotes end at an unbraced quote)."""
+    """Index just past the delimiter matching text[i] (braces nest, quotes/parens end at brace depth 0)."""
     depth, j = 0, i + 1
     if opener == '"':
         while j < len(text):
@@ -38,29 +41,43 @@ def _close(text: str, i: int, opener: str) -> int:
             if c == "\\":
                 j += 2
                 continue
-            depth += c == "{"
-            depth -= c == "}"
-            if c == '"' and depth == 0:
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth < 0:
+                    return -1
+            elif c == '"' and depth == 0:
                 return j + 1
             j += 1
         return -1
-    closer = "}" if opener == "{" else ")"
-    depth = 1
+    depth, bdepth = 1, 0
     while j < len(text) and depth:
         c = text[j]
         if c == "\\":
             j += 2
             continue
-        depth += c == opener
-        depth -= c == closer
+        if opener == "(":
+            if c == "{":
+                bdepth += 1
+            elif c == "}":
+                bdepth -= 1
+                if bdepth < 0:
+                    return -1
+            elif bdepth == 0:
+                depth += c == "("
+                depth -= c == ")"
+        else:
+            depth += c == "{"
+            depth -= c == "}"
         j += 1
-    return -1 if depth else j
+    return -1 if depth or bdepth else j
 
 
 def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
     """Entries as {type, key, fields} with raw field values (outer delimiters removed, '#' parts joined).
 
-    strict: an unclosed entry or value raises ValueError instead of being read up to the end of the text."""
+    strict: an unclosed entry, stray text or malformed field raises ValueError instead of being skipped."""
     def close(t: str, at: int, opener: str) -> int:
         end = _close(t, at, opener)
         if end < 0 and strict:
@@ -68,11 +85,25 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         return len(t) if end < 0 else end
 
     out: list[dict[str, Any]] = []
-    i = 0
-    while (i := text.find("@", i)) >= 0:
-        m = re.compile(r"@([A-Za-z]+)\s*([{(])").match(text, i)
-        if not m:
+    entry_re = re.compile(r"@([A-Za-z]+)\s*([{(])")
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i].isspace():
             i += 1
+        if i >= n:
+            break
+        if text[i] == "%":  # full-line comment (like the Zotero sync header): ignore even if it contains '@'
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl + 1
+            continue
+        m = entry_re.match(text, i)
+        if not m:
+            if strict:
+                raise ValueError(text[i:i + 40].strip())
+            nxt = text.find("@", i + 1)
+            nl = text.find("\n", i + 1)
+            candidates = [p for p in (nxt, nl + 1 if nl >= 0 else -1) if p > i]
+            i = min(candidates) if candidates else n
             continue
         kind, end = m.group(1).lower(), close(text, m.end() - 1, m.group(2))
         body = text[m.end():end - 1]
@@ -82,10 +113,15 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         if kind in _SKIP:
             continue
         key, _, rest = body.partition(",")
+        key = key.strip()
+        if strict and (not key or _BAD_KEY.search(key)):
+            raise ValueError((key or f"@{kind}{{")[:30])
         fields: dict[str, str] = {}
         j = 0
         while (eq := rest.find("=", j)) >= 0:
             name = rest[j:eq].strip().strip(",").strip().lower()
+            if strict and not _FIELD_NAME.fullmatch(name):
+                raise ValueError((name or "=")[:30])
             j, parts = eq + 1, []
             if strict and not rest[j:].lstrip()[:1].strip(",}"):  # "title =" with no value: a slip, not a deliberate clear
                 raise ValueError(f"{name} =")
@@ -125,7 +161,7 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
             j = nxt + 1
         if strict and rest[j:].strip(" \t\r\n,") and "=" not in rest[j:]:  # "date" without "= value" at the end
             raise ValueError(rest[j:].strip()[:30])
-        out.append({"type": kind, "key": key.strip(), "fields": fields})
+        out.append({"type": kind, "key": key, "fields": fields})
     return out
 
 
@@ -136,13 +172,17 @@ def decode(value: str) -> str:
     s = re.sub(r"\\[A-Za-z]+\s*(?=\{)", "", s)  # formatting commands (\emph{x}) keep only their text
     s = re.sub(r"\\([A-Za-z]+)\s?", r"\1", s)  # logos and the like (\TeX) keep their name
     s = s.replace("{", "").replace("}", "").replace("\x00", "{").replace("\x01", "}").replace("~", "\u00a0")
-    return unicodedata.normalize("NFC", re.sub(r"\s+", " ", s).strip())
+    return unicodedata.normalize("NFC", re.sub(r"[ \t\r\n]+", " ", s).strip())
 
 
 def _split_top(value: str, sep: str) -> list[str]:
     parts, depth, cur, i = [], 0, "", 0
     while i < len(value):
         c = value[i]
+        if c == "\\" and i + 1 < len(value):
+            cur += value[i:i + 2]
+            i += 2
+            continue
         depth += c == "{"
         depth -= c == "}"
         if depth == 0 and value[i:i + len(sep)].lower() == sep:
@@ -162,7 +202,8 @@ def names(value: str, creator_type: str) -> list[dict[str, str]]:
             continue
         parts = _split_top(raw, ",")
         if len(parts) > 1:
-            out.append({"creatorType": creator_type, "lastName": decode(parts[0]), "firstName": decode(parts[-1])})
+            last = decode(parts[0]) if len(parts) == 2 else ", ".join(decode(p) for p in parts[:-1])
+            out.append({"creatorType": creator_type, "lastName": last, "firstName": decode(parts[-1])})
         else:
             words = decode(raw).rsplit(" ", 1)
             out.append({"creatorType": creator_type, "lastName": words[-1], "firstName": words[0] if len(words) > 1 else ""})
@@ -195,8 +236,11 @@ def to_zotero(entry: dict[str, Any], template: dict[str, Any], changed: set[str]
         if target is None:
             unknown.append(name)
         elif name == "year" and "date" in values:
-            if not values["date"].startswith(values[name]):  # year and date disagree: no single Zotero date says both
+            val = values[name]
+            if not (_YEAR4.fullmatch(val) and re.match(rf"^{val}(?:\D|$)", values["date"])):  # year and date disagree: no single Zotero date says both
                 unknown.append(name)
+        elif target in data and data[target] != values.get(name, ""):  # two aliases (e.g. journal + journaltitle) disagree
+            unknown.append(name)
         else:
             data[target] = values.get(name, "")
     return data, unknown

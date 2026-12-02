@@ -4996,7 +4996,7 @@ function refreshDocRole(d) {
   if (!role || role === docRole) return
   docRole = role
   const ro = openedTrashed || role === 'reviewer'
-  cm.dispatch({ effects: editableComp.reconfigure(editMode(window.changeSession ? !window.changeSession.original && !window.changeSession.busy && !window.changeSession.files.get(sessionKey(sessionCurrent()))?.binary && window.changeSession.files.get(sessionKey(sessionCurrent()))?.action !== 'delete' && (!window.changeSession.package || window.changeSession.package.author === user || ['owner', 'editor'].includes(role)) && !openedTrashed : window.suggestionDraft ? !window.suggestionDraft.busy && !openedTrashed : tabCanEdit(activeFile))) })
+  cm.dispatch({ effects: editableComp.reconfigure(editMode(window.changeSession ? !window.changeSession.original && !window.changeSession.busy && !window.changeSession.files.get(sessionKey(sessionCurrent()))?.binary && window.changeSession.files.get(sessionKey(sessionCurrent()))?.action !== 'delete' && !window.zoteroMirror?.(sessionCurrent()) && (!window.changeSession.package || window.changeSession.package.author === user || ['owner', 'editor'].includes(role)) && !openedTrashed : window.suggestionDraft ? !window.suggestionDraft.busy && !openedTrashed : tabCanEdit(activeFile))) })
   $('role').textContent = openedTrashed ? t('docs.trashBadge') : t(({ owner: 'common.roleOwner', editor: 'common.roleEditor', reviewer: 'common.roleReviewer' })[role])
   $('roBanner').style.display = ro ? '' : 'none'
   for (const id of ['renBtn', 'shareBtn', 'del']) $(id).style.display = role === 'owner' && !openedTrashed ? '' : 'none'
@@ -14107,10 +14107,11 @@ function paintProjects(box, shared) {
       const zlink = fileMeta?.zotero || null
       const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${window.zoteroLinkTitle?.(zlink) || ''}` : name
       if (zlink) {
-        const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '')), canSync = projectEditable(p) && !window.changeSession
+        const spinning = !!window.isZoteroSyncing?.(p.id, name)
+        const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '') + (spinning ? ' spinning' : '')), canSync = projectEditable(p) && !window.changeSession
         badge.type = 'button'; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
         badge.title = (canSync ? t('zotero.syncNow') + ' · ' : '') + (window.zoteroLinkTitle?.(zlink) || ''); badge.setAttribute('aria-label', badge.title)
-        badge.onclick = e => { e.stopPropagation(); badge.classList.add('spinning'); window.syncZoteroFile?.(p.id, name) } // the repaint after the sync stops the spin
+        badge.onclick = async e => { e.stopPropagation(); badge.classList.add('spinning'); try { await window.syncZoteroFile?.(p.id, name) } finally { badge.classList.remove('spinning') } }
         row.appendChild(badge)
       }
       row.style.setProperty('--lv', level)
@@ -17492,7 +17493,8 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
   const body = el('div', 'mBody citePicker')
   const pane = el('div', 'citePane')
   body.appendChild(pane)
-  const dlg = openZoteroModal(t('zotero.importCitationTitle', { path: bibPath }), body, { wide: true })
+  let dismissed = false
+  const dlg = openZoteroModal(t('zotero.importCitationTitle', { path: bibPath }), body, { wide: true, onClose: () => { dismissed = true } })
   const state = { libVal: 'all:', bibPath, query: '' }
   const ref = item => [item.library_type, item.library_id, item.item_key].map(encodeURIComponent).join('/')
   await mountZoteroSearchPane(pane, {
@@ -17502,6 +17504,7 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
     onPick: async item => {
       if (!projectId) {
         const res = await api('GET', '/api/zotero/items/' + ref(item))
+        if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
         const before = getT(), exists = parseBib(before).some(e => e.key === res.key)
@@ -17788,6 +17791,7 @@ async function sessionActivate(preserveView = false) {
   paintFileExtras(); paintCsv(); fmtSync(); sessionPaint(); paintSuggestionControls(); paintSessionSidebar(); queueRender()
 }
 const zoteroMirror = identity => identity?.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)?.direction === 'pull' // the change belongs into Zotero
+window.zoteroMirror = zoteroMirror
 async function startChangeSession(proposal = null) {
   if (!docProject || openedTrashed || window.changeSession || sessionStarting) return
   if (!synced) { // a document opened a moment ago (topbar chip, inbox) syncs first

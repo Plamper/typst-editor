@@ -87,7 +87,8 @@ def apply_changes(text: str, changes: list[dict]) -> str:
 
 
 def _text_max(file: dict) -> int:
-    return MAX_BIB_TXT if file["kind"] == "file" and str(file.get("path") or "").lower().endswith(".bib") else MAX_TXT
+    name = file.get("target") if file.get("action") == "rename" else file.get("path")
+    return MAX_BIB_TXT if file["kind"] == "file" and str(name or "").lower().endswith(".bib") else MAX_TXT
 
 
 def check_mirror(con, project: str, file: dict) -> None:

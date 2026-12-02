@@ -289,10 +289,11 @@ function paintProjects(box, shared) {
       const zlink = fileMeta?.zotero || null
       const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${window.zoteroLinkTitle?.(zlink) || ''}` : name
       if (zlink) {
-        const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '')), canSync = projectEditable(p) && !window.changeSession
+        const spinning = !!window.isZoteroSyncing?.(p.id, name)
+        const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '') + (spinning ? ' spinning' : '')), canSync = projectEditable(p) && !window.changeSession
         badge.type = 'button'; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
         badge.title = (canSync ? t('zotero.syncNow') + ' · ' : '') + (window.zoteroLinkTitle?.(zlink) || ''); badge.setAttribute('aria-label', badge.title)
-        badge.onclick = e => { e.stopPropagation(); badge.classList.add('spinning'); window.syncZoteroFile?.(p.id, name) } // the repaint after the sync stops the spin
+        badge.onclick = async e => { e.stopPropagation(); badge.classList.add('spinning'); try { await window.syncZoteroFile?.(p.id, name) } finally { badge.classList.remove('spinning') } }
         row.appendChild(badge)
       }
       row.style.setProperty('--lv', level)

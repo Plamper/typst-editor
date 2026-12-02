@@ -19,7 +19,7 @@ MAX_GROUPS = 500
 MAX_COLLECTIONS = 1000
 _KEY_RE = re.compile(r"^[A-Za-z0-9]{4,32}$")
 _YEAR_RE = re.compile(r"\b(\d{4})\b")
-BIB_KEY_RE = re.compile(r"@(?!comment\b|string\b|preamble\b)[A-Za-z]+\s*[{(]\s*([^,\s}]+)", re.IGNORECASE)
+BIB_KEY_RE = re.compile(r"@(?!comment\b|string\b|preamble\b)[A-Za-z]+\s*[{(]\s*([^,\s})]+)", re.IGNORECASE)
 
 
 def _http_client(api_key: str) -> httpx.AsyncClient:
@@ -101,6 +101,13 @@ def _as_dict(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def _json(resp: httpx.Response, context: str) -> Any:
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise HTTPException(502, f"Invalid {context} response from Zotero") from exc
+
+
 def _has_read_access(access: Any) -> bool:
     if not isinstance(access, dict):
         return False
@@ -118,14 +125,11 @@ def _has_read_access(access: Any) -> bool:
 async def verify_key(api_key: str) -> dict[str, Any]:
     """Validate an API key via GET /keys/current and return user metadata."""
     key = api_key.strip()
-    if not key or len(key) > 200 or any(c.isspace() for c in key):
+    if not key or len(key) > 200 or any(ord(c) < 33 or ord(c) > 126 for c in key):
         raise HTTPException(400, "Invalid Zotero API key format")
     async with _http_client(key) as client:
         resp = await _get(client, "/keys/current", context="API key")
-    try:
-        data = resp.json()
-    except ValueError as exc:
-        raise HTTPException(502, "Invalid response from Zotero") from exc
+    data = _json(resp, "key")
     if not isinstance(data, dict) or not data.get("userID"):
         raise HTTPException(502, "Unexpected Zotero key response")
     access = data.get("access", {})
@@ -376,8 +380,8 @@ def can_write(access: Any, library_type: str, library_id: str) -> bool:
     return bool(_as_dict(groups.get(library_id)).get("write") or _as_dict(groups.get("all")).get("write"))
 
 
-async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int = 0, context: str) -> httpx.Response:
-    headers = {"If-Unmodified-Since-Version": str(version)} if version else {}
+async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int | None = None, context: str) -> httpx.Response:
+    headers = {"If-Unmodified-Since-Version": str(version)} if version is not None else {}
     try:
         resp = await client.request(method, path, json=body, headers=headers)
     except httpx.TimeoutException as exc:
@@ -401,7 +405,7 @@ async def get_items(library_type: str, library_id: str, api_key: str, item_keys:
         for i in range(0, len(item_keys), 50):
             keys = ",".join(_clean_key(k, "item") for k in item_keys[i:i + 50])
             resp = await _get(client, f"{prefix}/items", params={"itemKey": keys, "format": "json", "limit": 50}, context="items")
-            rows = resp.json()
+            rows = _json(resp, "items")
             for row in rows if isinstance(rows, list) else []:
                 if isinstance(row, dict) and row.get("key"):
                     out[str(row["key"])] = {"version": int(row.get("version") or 0), "data": _as_dict(row.get("data"))}
@@ -416,7 +420,10 @@ async def item_template(item_type: str, api_key: str) -> dict[str, Any]:
     if item_type not in _templates:
         async with _http_client(api_key) as client:
             resp = await _get(client, "/items/new", params={"itemType": item_type}, context=f"item type {item_type}")
-        _templates[item_type] = _as_dict(resp.json())
+        tpl = _as_dict(_json(resp, f"item type {item_type}"))
+        if not tpl:
+            raise HTTPException(502, f"Unexpected Zotero template for {item_type}")
+        _templates[item_type] = tpl
     return _templates[item_type]
 
 
@@ -432,9 +439,13 @@ async def create_items(library_type: str, library_id: str, api_key: str, items: 
     """Create up to 50 items; returns key and version per item (None where Zotero refused it) and the first refusal."""
     async with _http_client(api_key) as client:
         resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items")
-    body = _as_dict(resp.json())
+    body = _as_dict(_json(resp, "create"))
     done, failed = _as_dict(body.get("successful")), _as_dict(body.get("failed"))
-    made = [{"key": str(_as_dict(done[str(i)]).get("key") or ""), "version": int(_as_dict(done[str(i)]).get("version") or 0)}
-            if str(i) in done else None for i in range(len(items))]
+    made = []
+    for i in range(len(items)):
+        got = _as_dict(done.get(str(i)))
+        made.append({"key": str(got["key"]), "version": int(got.get("version") or 0)} if got.get("key") else None)
     refusal = str(_as_dict(next(iter(failed.values()))).get("message") or "invalid item") if failed else ""
+    if not refusal and any(m is None for m in made):
+        refusal = "item was not created"
     return made, refusal

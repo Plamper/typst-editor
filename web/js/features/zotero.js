@@ -772,7 +772,8 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
   const body = el('div', 'mBody citePicker')
   const pane = el('div', 'citePane')
   body.appendChild(pane)
-  const dlg = openZoteroModal(t('zotero.importCitationTitle', { path: bibPath }), body, { wide: true })
+  let dismissed = false
+  const dlg = openZoteroModal(t('zotero.importCitationTitle', { path: bibPath }), body, { wide: true, onClose: () => { dismissed = true } })
   const state = { libVal: 'all:', bibPath, query: '' }
   const ref = item => [item.library_type, item.library_id, item.item_key].map(encodeURIComponent).join('/')
   await mountZoteroSearchPane(pane, {
@@ -782,6 +783,7 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
     onPick: async item => {
       if (!projectId) {
         const res = await api('GET', '/api/zotero/items/' + ref(item))
+        if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
         const before = getT(), exists = parseBib(before).some(e => e.key === res.key)

@@ -676,7 +676,7 @@ def test_two_way_sync_writes_local_edits_to_zotero(c, mock_zotero):
     assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
     assert "LaTeX (Zotero)" in text()
     version = mock_zotero.live_version
-    for edit, why in ((lambda t: t[:t.index("@book{lamport1994")] + t[t.index("}\n", t.index("@book{lamport1994")) + 2:], "delete it in Zotero"),
+    for edit, why in ((lambda t: t[:t.index("@book{lamport1994")] + t[t.index("\n}\n", t.index("@book{lamport1994")) + 3:], "delete it in Zotero"),
                       (lambda t: t.replace("title = {LaTeX (Zotero)}", "title = {LaTeX (Zotero)"), "unclosed entry"),
                       (lambda t: t + "\n@misc{lamport1994, title = {Another}}\n", "used twice")):
         _set_file(c, pid, "live.bib", edit)
@@ -892,3 +892,55 @@ def test_creator_edits_reach_zotero_as_people_or_literal_names(c, mock_zotero):
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Knuth, Donald}", "{{Knuth, Donald}}"))
     assert sync().status_code == 200
     assert mock_zotero.live["LIVE0001"]["data"]["creators"] == [{"creatorType": "author", "name": "Knuth, Donald"}]
+
+
+def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
+    register_user(c, "alice")
+    # Non-ASCII API key returns 400 instead of 500.
+    assert c.post("/api/zotero/connect", json={"api_key": "bad\u200bkey"}).status_code == 400
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Guards", "= Intro"))
+    # Sync header with '@' in library name is ignored as a comment, not parsed as a fake entry.
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "live.bib", "library_type": "group", "library_id": "777", "library_name": "lab@uni (2026)",
+    }).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
+
+    # No-op brace tweak does not send an empty PATCH to Zotero.
+    ver = mock_zotero.live_version
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{LaTeX}", "{{LaTeX}}"))
+    r = sync()
+    assert r.status_code == 200 and r.json()["pushed"] == 0 and mock_zotero.live_version == ver
+
+    # Stray '}', missing comma after citekey, empty key, conflicting alias, and truncated year all block.
+    mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] = "J1"
+    mock_zotero.live_version += 1
+    mock_zotero.live["LIVE0001"]["version"] = mock_zotero.live_version
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    ver = mock_zotero.live_version
+    for slip in (
+        lambda t: t.replace("title = {LaTeX},", "title = {LaTeX}},"),
+        lambda t: t.replace("@book{lamport1994,", "@book{lamport1994"),
+        lambda t: t.replace("@book{lamport1994,", "@book{,"),
+        lambda t: t.replace("journaltitle = {J1}", "journaltitle = {J1}, journal = {J2}"),
+        lambda t: t.replace("date = {1994}", "date = {1994}, year = {19}"),
+    ):
+        _set_file(c, pid, "live.bib", slip)
+        assert sync().status_code == 409
+        assert mock_zotero.live_version == ver
+        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+
+    # Parenthesized entry with ')' inside a braced value parses cleanly, and 3-part names keep their suffix.
+    entries = zotero_bib.parse("@book(k, title = {1) First}, author = {Smith, Jr., John})", strict=True)
+    assert entries == [{"type": "book", "key": "k", "fields": {"title": "1) First", "author": "Smith, Jr., John"}}]
+    assert zotero_bib.names(entries[0]["fields"]["author"], "author") == [
+        {"creatorType": "author", "lastName": "Smith, Jr.", "firstName": "John"}
+    ]
+
+    # Group-only key omits personal library from /api/zotero/libraries.
+    mock_zotero.keys["grp-only"] = {"userID": 4004, "username": "grp_user", "access": {"user": {"library": False}, "groups": {"500": {"library": True}}}}
+    mock_zotero.groups["4004"] = [{"id": 500, "data": {"name": "Lab Group", "type": "Private"}, "meta": {"numItems": 2}}]
+    register_user(c, "grace")
+    assert c.post("/api/zotero/connect", json={"api_key": "grp-only"}).status_code == 200
+    assert [x["type"] for x in c.get("/api/zotero/libraries").json()["libraries"]] == ["group"]

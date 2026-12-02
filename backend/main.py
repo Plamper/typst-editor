@@ -4,7 +4,7 @@ import asyncio
 import logging
 import shutil
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import urlparse
 
@@ -137,6 +137,8 @@ async def _app_lifespan(app: FastAPI):
         yield
     finally:
         zotero_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await zotero_task
         try:
             sync.flush_all()
         except Exception:
