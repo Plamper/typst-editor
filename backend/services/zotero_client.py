@@ -222,7 +222,6 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
     total_results = 0
     version = since_version
     start = 0
-    truncated = False
 
     async with _http_client(api_key) as client:
         while True:
@@ -236,7 +235,7 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
                 allow_304=(start == 0 and since_version > 0),
             )
             if resp.status_code == 304:
-                return {"unchanged": True, "biblatex": "", "version": since_version, "item_count": 0, "items": {}, "truncated": False}
+                return {"unchanged": True, "biblatex": "", "version": since_version, "item_count": 0, "items": {}}
             if start == 0:
                 version = _parse_int_header(resp, "Last-Modified-Version", since_version)
                 total_results = _parse_int_header(resp, "Total-Results", 0)
@@ -258,9 +257,8 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
             start += PAGE_LIMIT
             if total_results <= start:
                 break
-            if start >= MAX_EXPORT_ITEMS:
-                truncated = True
-                break
+            if start >= MAX_EXPORT_ITEMS:  # a partial mirror would look complete and hide the rest for good
+                raise HTTPException(413, f"This Zotero library has more than {MAX_EXPORT_ITEMS} items - link a collection instead")
 
     return {
         "unchanged": False,
@@ -268,7 +266,6 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
         "version": version,
         "item_count": len(chunks),
         "items": items,
-        "truncated": truncated,
     }
 
 

@@ -344,7 +344,7 @@ async function openZoteroImport(project, folder = '', draft = null) {
     await zoteroReloadTab(project.id, res.path)
     queueRender()
   }
-  toast(t(res.truncated ? 'zotero.importedTruncated' : 'zotero.imported', { n: res.item_count, path: res.path }))
+  toast(t('zotero.imported', { n: res.item_count, path: res.path }))
 }
 window.openZoteroImport = openZoteroImport
 

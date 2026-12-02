@@ -200,7 +200,6 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
         "item_count": exported["item_count"],
         "last_version": exported["version"],
         "last_synced_at": now,
-        "truncated": exported["truncated"],
     }
 
 
@@ -263,8 +262,6 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
     local = {e["key"]: e for e in zotero_bib.parse(text) if e["key"]}
     mapping: dict[str, dict[str, Any]] = json.loads(link["items"] or "{}")
     now = await zotero_client.export_biblatex(lt, lid, api_key, collection_key=col)
-    if now["truncated"]:
-        raise HTTPException(409, {"code": "push_blocked", "message": "Not synced: the Zotero library is too large to compare"})
     by_item = {v["key"]: v for v in now["items"].values()}
     gone = {ck: m for ck, m in mapping.items() if ck not in local}
     problems: list[str] = []
@@ -358,8 +355,8 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
     return done
 
 
-async def _sync_once(project_id: str, path: str, user: str, *, force: bool, background: bool) -> dict[str, Any]:
-    link, cur_ver, text = await asyncio.to_thread(_link_state, project_id, path, user)
+async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, text: str, *,
+                     force: bool, background: bool) -> dict[str, Any]:
     uid, _, api_key = await asyncio.to_thread(_load_creds, user)
     if link["library_type"] == "user" and link["library_id"] != uid:
         raise HTTPException(403, f"Only {link['linked_by']} can sync their personal Zotero library")
@@ -379,7 +376,7 @@ async def _sync_once(project_id: str, path: str, user: str, *, force: bool, back
         await asyncio.to_thread(_save_link, project_id, path, user, last_synced_at=now)
         if not background or link["last_error"]:
             await asyncio.to_thread(projects.notify, project_id)
-        return {"unchanged": True, "path": path, "version": cur_ver, "item_count": 0, "pushed": 0, "last_synced_at": now, "truncated": False}
+        return {"unchanged": True, "path": path, "version": cur_ver, "item_count": 0, "pushed": 0, "last_synced_at": now}
 
     payload = (_bib_header(link["library_name"], link["collection_name"], now) + exported["biblatex"]).encode("utf-8")
     if len(payload) > MAX_BIB_TXT:
@@ -390,7 +387,7 @@ async def _sync_once(project_id: str, path: str, user: str, *, force: bool, back
                             last_file_version=written["version"], items=_mapping(exported))
     await asyncio.to_thread(projects.notify, project_id)
     return {"unchanged": False, "path": path, "version": written["version"], "item_count": exported["item_count"],
-            "pushed": pushed, "last_synced_at": now, "truncated": exported["truncated"]}
+            "pushed": pushed, "last_synced_at": now}
 
 
 async def _sync(project_id: str, path: str, user: str, *, force: bool = False, background: bool = False) -> dict[str, Any]:
@@ -399,9 +396,14 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
             return {"skipped": True}
         raise HTTPException(409, "A Zotero sync of this file is already running")
     _busy.add((project_id, path))
+    linker = background  # the background sync runs as the member who linked the file
     try:
-        return await _sync_once(project_id, path, user, force=force, background=background)
+        link, cur_ver, text = await asyncio.to_thread(_link_state, project_id, path, user)
+        linker = link["linked_by"] == user
+        return await _sync_once(project_id, path, user, link, cur_ver, text, force=force, background=background)
     except HTTPException as exc:
+        if not linker and exc.status_code not in (409, 413, 422):
+            raise  # another member's missing key or rights are theirs to see, not the file's state
         detail = exc.detail
         error = detail.get("code") if isinstance(detail, dict) and detail.get("code") == LOCAL_CHANGES else (
             str(detail.get("message")) if isinstance(detail, dict) else str(detail))

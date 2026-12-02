@@ -440,6 +440,7 @@ def test_collaborator_permissions_and_group_sync(c, mock_zotero):
     login(c, "bob")
     assert c.post("/api/zotero/connect", json={"api_key": "bob-key"}).status_code == 200
     assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "personal.bib"}).status_code == 403
+    assert {x["last_error"] for x in _links(c, pid)} == {""}  # someone else's missing rights are not the file's state
 
     mock_zotero.versions["group:500:GRPCOL01"] = 43
     gs = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "group.bib"})
@@ -686,3 +687,39 @@ def test_cite_never_appends_to_a_linked_bib(c, mock_zotero):
     cite = {"library_type": "group", "library_id": "500", "item_key": "ITEM0002", "bib_path": "refs.bib"}
     assert c.post(f"/api/projects/{pid}/zotero/cite", json=cite).status_code == 409
     assert c.post(f"/api/projects/{pid}/zotero/cite", json={**cite, "bib_path": "extra.bib"}).json()["added"] is True
+
+
+def test_two_way_save_during_a_push_reaches_zotero_with_the_next_sync(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Race push", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{LaTeX}", "{LaTeX one}"))
+    patch = zotero_client.patch_item
+
+    async def save_meanwhile(*args, **kwargs):
+        version = await patch(*args, **kwargs)
+        text = project_files.read(pid, "live.bib").decode().replace("LaTeX one", "LaTeX two")
+        project_files.write(pid, "live.bib", text.encode(), "alice", force=True)
+        return version
+
+    monkeypatch.setattr(zotero_client, "patch_item", save_meanwhile)
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"}).status_code == 409  # the newer save is kept
+    assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX one"
+    monkeypatch.setattr(zotero_client, "patch_item", patch)
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"}).status_code == 200
+    assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX two"
+    assert "LaTeX two" in c.get(f"/api/projects/{pid}/files/live.bib").text
+
+
+def test_a_library_too_large_for_one_file_is_refused_not_cut(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Big", "= Intro"))
+    monkeypatch.setattr(zotero_client, "MAX_EXPORT_ITEMS", 100)  # the mock collection spans two pages of 100
+    r = c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "big.bib", "library_type": "user", "library_id": "1001", "collection_key": "COLROOT1",
+    })
+    assert r.status_code == 413 and "collection" in r.json()["detail"]
+    assert c.get(f"/api/projects/{pid}/files/big.bib").status_code == 404

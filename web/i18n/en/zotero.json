@@ -35,7 +35,6 @@
   "importing": "Importing…",
   "loadingCollections": "Loading collections…",
   "imported": "Imported {n} entries into {path}",
-  "importedTruncated": "Imported {n} entries into {path} (capped at 2000 items)",
   "overwriteConfirm": "{path} already exists in this project. Overwrite it with the Zotero export?",
   "overwrite": "Overwrite",
   "syncAction": "Sync from Zotero",
