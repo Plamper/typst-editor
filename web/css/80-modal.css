@@ -127,3 +127,7 @@
 .zoteroMark { stroke: var(--zotero); stroke-width: 1.7; }
 @keyframes zoteroSpin { to { transform: rotate(360deg); } }
 .fileTools button.spinning .zoteroSpin { transform-origin: 8px 8px; animation: zoteroSpin 1s linear infinite; }
+.zoteroBadge.warn, .fileTools button.warn { color: var(--danger); }
+.zoteroSyncStatus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 14px; font-size: 13px; color: var(--sub); }
+#mExtra .zoteroSyncStatus + .vsSwitch { margin-bottom: 14px; }
+#setPop .zoteroStatusMeta .zoteroErr { margin-top: 4px; }

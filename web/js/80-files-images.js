@@ -449,6 +449,22 @@ function mainAppend(line) { // add a line at the end of the document text throug
   const s = ytext.toString()
   ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
 }
+const BIB_CALL = /#bibliography\(\s*(\((?:\s*"[^"]*"\s*,?)*\s*\)|"[^"]*")/ // the sources argument: one path or a list
+const mainText = () => window.suggestionDraft ? getT() : (ytext?.toString() ?? shadow ?? '')
+function docBibPaths(text = mainText()) { // project paths of the .bib files the document's #bibliography reads
+  const m = BIB_CALL.exec(text || '')
+  return m ? [...m[1].matchAll(/"([^"]*)"/g)].map(x => x[1].startsWith('/') ? x[1].slice(1) : (docFolder ? docFolder + '/' : '') + x[1]) : []
+}
+function mainBibliography(path) { // Typst allows one #bibliography per document: a further .bib joins its list
+  const draft = !!window.suggestionDraft
+  if (!draft && (!ytext || docRole === 'reviewer')) return
+  const s = mainText(), m = BIB_CALL.exec(s), ref = refTo(path, docFolder)
+  if (!m) return mainAppend(`#bibliography("${ref}")`)
+  if (docBibPaths(s).includes(path)) return
+  const arg = '(' + [...m[1].matchAll(/"[^"]*"/g)].map(x => x[0]).concat(`"${ref}"`).join(', ') + ')', at = m.index + m[0].length - m[1].length
+  if (draft) cm.dispatch({ changes: { from: at, to: at + m[1].length, insert: arg } })
+  else ydoc.transact(() => { ytext.delete(at, m[1].length); ytext.insert(at, arg) }, 'tabs')
+}
 const FILE_TYPES = ['typ', 'bib', 'csv', 'tsv', 'json', 'yaml', 'toml', 'xml', 'txt', 'csl']
 function fileTypeMenuItems(run) {
   const labels = [t('files.type_typ'), t('files.type_bib'), t('files.type_csv'), t('files.type_tsv'), t('files.type_json'), t('files.type_yaml'), t('files.type_toml'), t('files.type_xml'), t('files.type_txt'), t('files.type_csl')]
@@ -479,9 +495,9 @@ async function upFile(f) { // upload into the document's folder, returns the pro
   catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f), t('common.retry')); return '' }
 }
 const TEXT_UP = /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i // text file: save + open as tab (no #image)
-async function upText(f) { // text file (max 200 KB, .bib up to 2 MB) next to the document
-  const cap = /\.bib$/i.test(f.name) ? 2000 * 1000 : 200 * 1024
-  if (f.size > cap) { toast(t('files.maxText')); return '' }
+const textCap = name => /\.bib$/i.test(name) ? 2000 * 1000 : 200 * 1024 // project text files: 200 KB, .bib up to 2 MB
+async function upText(f) { // text file next to the document
+  if (f.size > textCap(f.name)) { toast(t('files.maxText')); return '' }
   return upFile(f)
 }
 $('imgBtn').onclick = () => { imgIns = true; $('imgPick').click() }

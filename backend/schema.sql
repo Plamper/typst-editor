@@ -265,7 +265,9 @@ CREATE TABLE IF NOT EXISTS zotero_accounts (
  zotero_user_id TEXT NOT NULL,
  zotero_username TEXT NOT NULL DEFAULT '',
  api_key_enc TEXT NOT NULL,
- connected_at TEXT NOT NULL
+ connected_at TEXT NOT NULL,
+ access TEXT NOT NULL DEFAULT '{}',   -- permission block of the key (/keys/current)
+ key_error TEXT NOT NULL DEFAULT ''   -- set when Zotero rejected the key, cleared by a working sync
 );
 
 -- zotero_links: project .bib files linked to a Zotero personal/group library or collection.
@@ -281,6 +283,10 @@ CREATE TABLE IF NOT EXISTS zotero_links (
  last_version INTEGER NOT NULL DEFAULT 0,
  last_synced_at TEXT NOT NULL DEFAULT '',
  last_file_version TEXT NOT NULL DEFAULT '',
+ auto_sync INTEGER NOT NULL DEFAULT 1,      -- background sync every few minutes
+ direction TEXT NOT NULL DEFAULT 'pull',    -- 'pull' (Zotero -> file) or 'both' (local edits go to Zotero too)
+ last_error TEXT NOT NULL DEFAULT '',
+ items TEXT NOT NULL DEFAULT '{}',          -- JSON citekey -> {k: item key, v: item version, h: digest} of the last sync
  PRIMARY KEY(project_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_zotero_links_project ON zotero_links(project_id);

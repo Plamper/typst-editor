@@ -747,22 +747,23 @@ function syncFileToolbar(ext) {
   toolIcon(bibSwitch, bibRaw ? 'editor.entries' : 'editor.source', bibRaw ? 'entries' : 'source')
   toolIcon(bibNew, 'editor.newEntry', 'new'); bibNew.disabled = !editable
   const projectBib = bib && !tplName && !!docProject && !!activeFile && !window.changeSession // Zotero writes go live, past a change package
-  bibZoteroAdd.hidden = !projectBib && !(bib && tplName)
+  const zlink = projectBib ? window.projectZoteroLink?.(docProject, activeFile) : null
+  bibZoteroAdd.hidden = !(projectBib && !zlink) && !(bib && tplName) // a linked .bib mirrors Zotero: items are added there
   if (!bibZoteroAdd.hidden) {
     toolIcon(bibZoteroAdd, 'zotero.importCitation', 'zotero')
     bibZoteroAdd.disabled = !editable
   }
-  const zlink = projectBib ? window.projectZoteroLink?.(docProject, activeFile) : null
   bibSync.hidden = !zlink
   if (zlink) {
     const busy = !!window.isZoteroSyncing?.(docProject, activeFile), own = !!window.zoteroCanSync?.(zlink)
     if (bibSync.dataset.icon !== 'sync') { bibSync.innerHTML = svgI(TOOL_ICONS.sync); bibSync.dataset.icon = 'sync' }
-    const label = busy ? t('zotero.syncing') : own ? t('zotero.syncToolbar', { source: window.zoteroLinkLabel?.(zlink) || '' }) : t('zotero.syncOwnerOnly', { name: zlink.linked_by })
+    const label = busy ? t('zotero.syncing') : own ? t('zotero.syncToolbar', { source: window.zoteroLinkTitle?.(zlink) || '' }) : t('zotero.syncOwnerOnly', { name: zlink.linked_by })
     bibSync.title = label; bibSync.setAttribute('aria-label', label)
     bibSync.disabled = !editable || busy || !own
     bibSync.classList.toggle('spinning', busy)
+    bibSync.classList.toggle('warn', !busy && !!zlink.last_error)
   } else {
-    bibSync.classList.remove('spinning')
+    bibSync.classList.remove('spinning', 'warn')
   }
   const last = $('tools').querySelector('.fmt.last'); last.classList.toggle('type-hidden', ![...last.children].some(b => !b.hidden && !b.classList.contains('type-hidden') && b.style.display !== 'none'))
 }

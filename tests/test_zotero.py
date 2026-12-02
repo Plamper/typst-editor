@@ -1,15 +1,19 @@
 """Tests for Zotero Web API v3 integration: auth, libraries, project .bib sync, lifecycle, and cite import."""
 from __future__ import annotations
 
+import asyncio
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 import pytest
 from conftest import login, make_doc, project_of, put_file, register_user
+from fastapi import HTTPException
 
 from backend import db
-from backend.services import project_files, zotero_client
+from backend.services import project_files, zotero_bib, zotero_client
+from backend.services import zotero as zotero_svc
 
 
 @dataclass
@@ -20,7 +24,7 @@ class _MockZotero:
         "alice-key": {
             "userID": 1001,
             "username": "alice_zot",
-            "access": {"user": {"library": True}, "groups": {"all": {"library": True}}},
+            "access": {"user": {"library": True}, "groups": {"all": {"library": True}, "777": {"library": True, "write": True}}},
         },
         "bob-key": {
             "userID": 2002,
@@ -91,6 +95,53 @@ class _MockZotero:
         "group:500:ITEM0002": "@inproceedings{vaswani2017,\n  title = {Attention Is All You Need},\n  author = {Vaswani, Ashish},\n  year = {2017}\n}",
     })
     seen_since_headers: list[str] = field(default_factory=list)
+    # group 777: a writable library whose BibLaTeX is rendered from its item data (two-way sync)
+    live: dict[str, dict[str, Any]] = field(default_factory=lambda: {
+        "LIVE0001": {"version": 3, "data": {"itemType": "journalArticle", "citationKey": "knuth1984", "title": "Literate Programming",
+                                            "creators": [{"creatorType": "author", "lastName": "Knuth", "firstName": "Donald"}],
+                                            "date": "1984", "collections": [], "deleted": 0}},
+        "LIVE0002": {"version": 3, "data": {"itemType": "book", "citationKey": "lamport1994", "title": "LaTeX",
+                                            "creators": [{"creatorType": "author", "lastName": "Lamport", "firstName": "Leslie"}],
+                                            "date": "1994", "collections": [], "deleted": 0}},
+    })
+    live_version: int = 3
+
+    def render(self, data: dict[str, Any]) -> str:
+        kind = {"journalArticle": "article", "book": "book"}.get(data["itemType"], "misc")
+        lines = [f"  title = {{{data['title']}}}"]
+        if data.get("creators"):
+            lines.append("  author = {" + " and ".join(f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
+        if data.get("date"):
+            lines.append(f"  date = {{{data['date']}}}")
+        return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
+
+    def live_handler(self, req: httpx.Request, parts: list[str], params: dict[str, str]) -> httpx.Response:
+        if req.method == "GET" and parts[2:] == ["items", "top"]:
+            since = req.headers.get("If-Modified-Since-Version", "")
+            if since and int(since) >= self.live_version:
+                return httpx.Response(304)
+            rows = [{"key": k, "version": v["version"], "biblatex": self.render(v["data"])} for k, v in self.live.items() if not v["data"]["deleted"]]
+            return httpx.Response(200, json=rows, headers={"Last-Modified-Version": str(self.live_version), "Total-Results": str(len(rows))})
+        if req.method == "GET" and parts[2:] == ["items"]:
+            rows = [{"key": k, "version": self.live[k]["version"], "data": self.live[k]["data"]} for k in params["itemKey"].split(",")]
+            return httpx.Response(200, json=rows)
+        if req.method == "PATCH" and parts[2] == "items":
+            item = self.live[parts[3]]
+            if int(req.headers["If-Unmodified-Since-Version"]) != item["version"]:
+                return httpx.Response(412)
+            self.live_version += 1
+            item["data"].update(json.loads(req.content))
+            item["version"] = self.live_version
+            return httpx.Response(204, headers={"Last-Modified-Version": str(self.live_version)})
+        if req.method == "POST" and parts[2:] == ["items"]:
+            self.live_version += 1
+            done = {}
+            for i, data in enumerate(json.loads(req.content)):
+                key = f"LIVE{len(self.live) + 1:04d}"
+                self.live[key] = {"version": self.live_version, "data": {"deleted": 0, **data}}
+                done[str(i)] = {"key": key, "version": self.live_version}
+            return httpx.Response(200, json={"successful": done, "failed": {}})
+        return httpx.Response(404)
 
     def build_transport(self) -> httpx.MockTransport:
         def handler(req: httpx.Request) -> httpx.Response:
@@ -106,6 +157,12 @@ class _MockZotero:
                 return httpx.Response(200, json=key_info)
 
             parts = [p for p in path.split("/") if p]
+            if parts[:2] == ["groups", "777"]:
+                return self.live_handler(req, parts, params)
+            if path == "/items/new":
+                common = {"title": "", "creators": [], "date": "", "citationKey": "", "collections": [], "tags": [], "relations": {}}
+                return httpx.Response(200, json={"itemType": params["itemType"], **common,
+                                                 **({"publicationTitle": ""} if params["itemType"] == "journalArticle" else {})})
             if len(parts) == 3 and parts[0] == "users" and parts[2] == "groups":
                 rows = self.groups.get(parts[1], [])
                 return httpx.Response(200, json=rows, headers={"Total-Results": str(len(rows))})
@@ -128,7 +185,7 @@ class _MockZotero:
                 lt = "user" if parts[0] == "users" else "group"
                 lid = parts[1]
                 col = parts[3] if len(parts) == 6 and parts[2] == "collections" else ""
-                if params.get("format") == "json":
+                if params.get("format") == "json" and "q" in params:
                     q = params.get("q", "").lower()
                     rows = [
                         r for r in self.search_rows.get(f"{lt}:{lid}", [])
@@ -152,15 +209,20 @@ class _MockZotero:
                 page_idx = start // max(limit, 1)
                 chunk = pages[page_idx] if page_idx < len(pages) else ""
                 total = len(pages) * limit if len(pages) > 1 else 1
+                rows = [{"key": f"I{abs(hash(chunk)) % 10**7:07d}", "version": ver, "biblatex": chunk}] if chunk else []
                 return httpx.Response(
                     200,
-                    text=chunk,
+                    json=rows,
                     headers={"Last-Modified-Version": str(ver), "Total-Results": str(total)},
                 )
 
             return httpx.Response(404, text=f"Unhandled path {path}")
 
         return httpx.MockTransport(handler)
+
+
+def _links(c, pid) -> list[dict[str, Any]]:
+    return [{"path": f["path"], **f["zotero"]} for f in c.get(f"/api/projects/{pid}").json()["files"] if "zotero" in f]
 
 
 @pytest.fixture()
@@ -280,8 +342,10 @@ def test_link_sync_304_conflict_and_pagination(c, mock_zotero):
     # Project payload includes zotero metadata on the file entry.
     proj = c.get(f"/api/projects/{pid}").json()
     bib_meta = next(f for f in proj["files"] if f["path"] == "bib/thesis.bib")
-    assert bib_meta["zotero"]["collection_key"] == "COLROOT1"
+    assert bib_meta["zotero"]["collection_name"] == "Thesis"
     assert bib_meta["zotero"]["linked_by"] == "alice"
+    assert "library_id" not in bib_meta["zotero"]  # members only see labels, not Zotero ids
+    assert bib_meta["zotero"]["auto_sync"] == 1 and bib_meta["zotero"]["direction"] == "pull"
 
     # Re-linking without overwrite returns 409.
     dup = c.post(f"/api/projects/{pid}/zotero/link", json={
@@ -311,14 +375,16 @@ def test_link_sync_304_conflict_and_pagination(c, mock_zotero):
     s3 = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "bib/thesis.bib", "force": False})
     assert s3.status_code == 409
     assert s3.json()["detail"]["code"] == "local_changes"
+    assert _links(c, pid)[0]["last_error"] == "local_changes"  # the sidebar shows the paused sync
 
     s4 = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "bib/thesis.bib", "force": True})
     assert s4.status_code == 200, s4.text
     assert "LaTeX 2e" in c.get(f"/api/projects/{pid}/files/bib/thesis.bib").text
+    assert _links(c, pid)[0]["last_error"] == ""
 
     # Unlink removes metadata but leaves the .bib file.
     assert c.delete(f"/api/projects/{pid}/zotero/link", params={"path": "bib/thesis.bib"}).status_code == 200
-    assert c.get(f"/api/projects/{pid}/zotero/links").json()["links"] == []
+    assert _links(c, pid) == []
     assert c.get(f"/api/projects/{pid}/files/bib/thesis.bib").status_code == 200
 
 
@@ -398,26 +464,26 @@ def test_file_folder_and_user_rename_lifecycle(c, mock_zotero):
         "path": "lit/refs.bib", "target": "lit/main.bib", "version": ver, "fix_refs": True,
     })
     assert mv.status_code == 200, mv.text
-    links = c.get(f"/api/projects/{pid}/zotero/links").json()["links"]
+    links = _links(c, pid)
     assert [x["path"] for x in links] == ["lit/main.bib"]
 
     # Folder rename carries zotero_links along.
     fmv = c.post(f"/api/projects/{pid}/folders/rename", json={"path": "lit", "target": "sources", "fix_refs": True})
     assert fmv.status_code == 200, fmv.text
-    links = c.get(f"/api/projects/{pid}/zotero/links").json()["links"]
+    links = _links(c, pid)
     assert [x["path"] for x in links] == ["sources/main.bib"]
 
     # User rename preserves zotero_accounts and zotero_links.
     rn = c.post("/api/me/name", json={"name": "alice2", "password": "pass1234"})
     assert rn.status_code == 200, rn.text
     assert c.get("/api/zotero/status").json()["connected"] is True
-    links = c.get(f"/api/projects/{pid}/zotero/links").json()["links"]
+    links = _links(c, pid)
     assert links[0]["linked_by"] == "alice2"
 
     # Deleting the .bib file removes its zotero_links row.
     cur_ver = c.get(f"/api/projects/{pid}/files/sources/main.bib").headers["X-File-Version"]
     assert c.delete(f"/api/projects/{pid}/files/sources/main.bib", params={"version": cur_ver}).status_code == 200
-    assert c.get(f"/api/projects/{pid}/zotero/links").json()["links"] == []
+    assert _links(c, pid) == []
 
 
 def test_search_and_cite_deduplication(c, mock_zotero):
@@ -484,3 +550,139 @@ def test_large_bib_file_limit_exceeds_default_text_cap(c):
     payload_300kb = b"@misc{k, title={" + (b"a" * 300_000) + b"}}\n"
     assert put_file(c, pid, "large.bib", payload_300kb).status_code == 200
     assert put_file(c, pid, "large.typ", b"a" * 300_000).status_code == 413
+
+
+def test_bib_parser_reads_what_zotero_and_people_write():
+    text = """% comment
+@string{jan = {January}}
+@article{knuth1984,
+  title = {{The} Art of {\\TeX} \\& M{\\"u}ller},
+  author = {Knuth, Donald E. and {Lab Group} and Ada Lovelace},
+  journaltitle = "Comp. J." # { 2},
+  year = 1984,
+}
+@book(lamport1994, title={LaTeX})"""
+    entries = zotero_bib.parse(text)
+    assert [(e["type"], e["key"]) for e in entries] == [("article", "knuth1984"), ("book", "lamport1994")]
+    plain = zotero_bib.plain(entries[0])
+    assert plain["title"] == "The Art of TeX & Müller"
+    assert plain["journaltitle"] == "Comp. J. 2" and plain["year"] == "1984"
+    assert zotero_bib.names(entries[0]["fields"]["author"], "author") == [
+        {"creatorType": "author", "lastName": "Knuth", "firstName": "Donald E."},
+        {"creatorType": "author", "name": "Lab Group"},
+        {"creatorType": "author", "lastName": "Lovelace", "firstName": "Ada"},
+    ]
+    reformatted = zotero_bib.parse("@article{knuth1984, year={1984}, journaltitle={Comp. J. 2}, author={Knuth, Donald E. and {Lab Group} and Ada Lovelace},"
+                                   " title={The Art of {\\TeX} \\& Müller}}")
+    assert zotero_bib.digest(reformatted[0]) == zotero_bib.digest(entries[0])  # formatting is not a change
+    fields, unknown = zotero_bib.to_zotero(entries[0], {"title": "", "date": "", "publicationTitle": ""})
+    assert fields == {"title": "The Art of TeX & Müller", "date": "1984", "publicationTitle": "Comp. J. 2"} and unknown == []
+
+
+def _set_file(c, pid, path, fn):
+    r = c.get(f"/api/projects/{pid}/files/{path}")
+    assert put_file(c, pid, path, fn(r.text).encode(), version=r.headers["X-File-Version"]).status_code == 200
+
+
+def test_background_sync_pulls_pauses_on_local_edits_and_shows_key_errors(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Auto", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "refs.bib", "library_type": "user", "library_id": "1001", "collection_key": "COLROOT1",
+    }).status_code == 200
+    run = lambda: asyncio.run(zotero_svc._sync(pid, "refs.bib", "alice", background=True))  # noqa: E731
+
+    mock_zotero.versions["user:1001:COLROOT1"] = 20
+    mock_zotero.bib_pages["user:1001:COLROOT1"] = ["@book{lamport1994,\n  title = {LaTeX 3},\n  year = {1994}\n}\n"]
+    assert run()["unchanged"] is False
+    assert "LaTeX 3" in c.get(f"/api/projects/{pid}/files/refs.bib").text
+
+    _set_file(c, pid, "refs.bib", lambda t: t.replace("LaTeX 3", "Mine"))
+    mock_zotero.versions["user:1001:COLROOT1"] = 21
+    with pytest.raises(HTTPException):
+        run()
+    assert "Mine" in c.get(f"/api/projects/{pid}/files/refs.bib").text  # a pull-only link never overwrites edits on its own
+    assert _links(c, pid)[0]["last_error"] == zotero_svc.LOCAL_CHANGES
+
+    del mock_zotero.keys["alice-key"]  # key revoked on zotero.org
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "refs.bib", "force": True}).status_code == 401
+    assert "invalid" in c.get("/api/zotero/status").json()["key_error"]
+    assert "invalid" in _links(c, pid)[0]["last_error"]
+
+
+def test_link_settings_belong_to_the_linker_and_two_way_needs_write_access(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Settings", "= Intro"))
+    for path, lt, lid in (("mine.bib", "user", "1001"), ("live.bib", "group", "777")):
+        assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": path, "library_type": lt, "library_id": lid}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "mine.bib", "direction": "both"}).status_code == 403
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both", "auto_sync": False}).status_code == 200
+    assert {x["path"]: (x["direction"], x["auto_sync"]) for x in _links(c, pid)} == {"mine.bib": ("pull", 1), "live.bib": ("both", 0)}
+
+    register_user(c, "bob")
+    login(c, "alice")
+    assert c.post(f"/api/projects/{pid}/members", json={"username": "bob", "role": "editor"}).status_code == 200
+    login(c, "bob")
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "auto_sync": True}).status_code == 403
+
+
+def test_two_way_sync_writes_local_edits_to_zotero(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Two way", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
+    text = lambda: c.get(f"/api/projects/{pid}/files/live.bib").text  # noqa: E731
+
+    # A changed title and a new entry go to Zotero; the file then shows Zotero's version.
+    _set_file(c, pid, "live.bib", lambda t: t.replace("Literate Programming", "Literate Programming 2") + "\n@book{new2024,\n  title = {Fresh},\n  author = {Doe, Jane},\n  year = {2024}\n}\n")
+    r = sync()
+    assert r.status_code == 200, r.text
+    assert r.json()["pushed"] == 2
+    assert mock_zotero.live["LIVE0001"]["data"]["title"] == "Literate Programming 2"
+    new = mock_zotero.live["LIVE0003"]["data"]
+    assert (new["itemType"], new["citationKey"], new["date"], new["creators"]) == (
+        "book", "new2024", "2024", [{"creatorType": "author", "lastName": "Doe", "firstName": "Jane"}])
+    assert "@book{new2024" in text() and "Literate Programming 2" in text()
+    assert sync().json()["unchanged"] is True  # nothing left to push or pull
+
+    # A field Zotero has no place for stops the push before anything is written.
+    version = mock_zotero.live_version
+    _set_file(c, pid, "live.bib", lambda t: t.replace("title = {Fresh}", "title = {Fresh}, note = {only here}"))
+    blocked = sync()
+    assert blocked.status_code == 409 and "note" in blocked.json()["detail"]["message"]
+    assert mock_zotero.live_version == version
+    _set_file(c, pid, "live.bib", lambda t: t.replace(", note = {only here}", ""))
+
+    # Edited on both sides: no side is overwritten.
+    mock_zotero.live["LIVE0002"]["data"]["title"] = "LaTeX (Zotero)"
+    mock_zotero.live_version += 1
+    mock_zotero.live["LIVE0002"]["version"] = mock_zotero.live_version
+    _set_file(c, pid, "live.bib", lambda t: t.replace("title = {LaTeX}", "title = {LaTeX (local)}"))
+    conflict = sync()
+    assert conflict.status_code == 409 and "@lamport1994 was changed in Zotero too" in conflict.json()["detail"]["message"]
+    assert "LaTeX (local)" in text()
+
+    # Zotero's state wins on request; deleting an entry locally then moves the item to the Zotero trash.
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    assert "LaTeX (Zotero)" in text()
+    _set_file(c, pid, "live.bib", lambda t: t[:t.index("@book{lamport1994")] + t[t.index("}\n", t.index("@book{lamport1994")) + 2:])
+    r = sync()
+    assert r.status_code == 200, r.text
+    assert mock_zotero.live["LIVE0002"]["data"]["deleted"] == 1
+    assert "lamport1994" not in text()
+
+
+def test_cite_never_appends_to_a_linked_bib(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Cite", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "refs.bib", "library_type": "user", "library_id": "1001", "collection_key": "COLROOT1",
+    }).status_code == 200
+    cite = {"library_type": "group", "library_id": "500", "item_key": "ITEM0002", "bib_path": "refs.bib"}
+    assert c.post(f"/api/projects/{pid}/zotero/cite", json=cite).status_code == 409
+    assert c.post(f"/api/projects/{pid}/zotero/cite", json={**cite, "bib_path": "extra.bib"}).json()["added"] is True

@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from pycrdt import Doc, Text
 
 from backend import config, db, deps, sync
-from backend.constants import MAX_TXT, TITLE_MAX
+from backend.constants import MAX_BIB_TXT, MAX_TXT, TITLE_MAX
 from backend.services import project_files, projects, quota, resources, trash
 from backend.services.locks import _named_lock
 from backend.services.sidebar import emit_doc
@@ -86,6 +86,10 @@ def apply_changes(text: str, changes: list[dict]) -> str:
     return text
 
 
+def _text_max(file: dict) -> int:
+    return MAX_BIB_TXT if file["kind"] == "file" and str(file.get("path") or "").lower().endswith(".bib") else MAX_TXT
+
+
 def validate_file(file: dict) -> None:
     if file["kind"] == "document":
         deps.check_doc_id(file.get("doc_id", ""))
@@ -120,7 +124,7 @@ def validate_file(file: dict) -> None:
                 size = len(base64.b64decode(value, validate=True)) if file.get("binary") else len(value.encode())
             except ValueError as error:
                 raise HTTPException(400, "Invalid binary file") from error
-            if size > (10 * 1024 * 1024 if file.get("binary") else MAX_TXT):
+            if size > (10 * 1024 * 1024 if file.get("binary") else _text_max(file)):
                 raise HTTPException(413, "Proposal file too large")
     if (file["action"] == "modify" or file["action"] == "rename" and file.get("changes")) and not file.get("binary"):
         if not file.get("changes") or apply_changes(file["base"], file["changes"]) != file.get("content"):
@@ -645,7 +649,7 @@ def accept(
                 for file, content in writes:
                     original = snapshot(con, project, file)
                     binary = file.get("binary")
-                    if data_size(content, bool(binary)) > (10 * 1024 * 1024 if binary else MAX_TXT):
+                    if data_size(content, bool(binary)) > (10 * 1024 * 1024 if binary else _text_max(file)):
                         raise HTTPException(413, "Accepted file too large")
                     if file["action"] == "delete" and file["kind"] != "document":
                         payload = base64.b64decode(original or "") if binary else (original or "").encode()

@@ -202,7 +202,7 @@ async def list_collections(library_type: str, library_id: str, api_key: str) -> 
 
 async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
                           collection_key: str = "", since_version: int = 0) -> dict[str, Any]:
-    """Export top-level items of a library or collection as BibLaTeX.
+    """Export top-level items of a library or collection as BibLaTeX, plus citekey -> item key/version.
 
     Uses If-Modified-Since-Version when since_version > 0 so unchanged libraries
     return quickly with 304 Not Modified.
@@ -217,6 +217,7 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
         ctx = "library"
 
     chunks: list[str] = []
+    items: dict[str, dict[str, Any]] = {}
     total_bytes = 0
     total_results = 0
     version = since_version
@@ -229,23 +230,31 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
             resp = await _get(
                 client,
                 endpoint,
-                params={"format": "biblatex", "limit": PAGE_LIMIT, "start": start},
+                params={"format": "json", "include": "biblatex", "limit": PAGE_LIMIT, "start": start},
                 headers=req_headers,
                 context=ctx,
                 allow_304=(start == 0 and since_version > 0),
             )
             if resp.status_code == 304:
-                return {"unchanged": True, "biblatex": "", "version": since_version, "item_count": 0, "truncated": False}
+                return {"unchanged": True, "biblatex": "", "version": since_version, "item_count": 0, "items": {}, "truncated": False}
             if start == 0:
                 version = _parse_int_header(resp, "Last-Modified-Version", since_version)
                 total_results = _parse_int_header(resp, "Total-Results", 0)
-            chunk = resp.text.strip()
-            if chunk:
+            try:
+                rows = resp.json()
+            except ValueError as exc:
+                raise HTTPException(502, "Invalid export response from Zotero") from exc
+            for row in rows if isinstance(rows, list) else []:
+                chunk = str(row.get("biblatex") or "").strip() if isinstance(row, dict) else ""
+                m = BIB_KEY_RE.search(chunk)
+                if not m:  # notes and attachments have no BibLaTeX form
+                    continue
                 chunk_bytes = len(chunk.encode("utf-8"))
                 if total_bytes + chunk_bytes > MAX_BIB_TXT - 512:
                     raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit - sync a smaller collection instead")
                 chunks.append(chunk)
                 total_bytes += chunk_bytes + 2
+                items[m.group(1)] = {"key": str(row.get("key") or ""), "version": int(row.get("version") or 0), "biblatex": chunk}
             start += PAGE_LIMIT
             if total_results <= start:
                 break
@@ -253,13 +262,12 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
                 truncated = True
                 break
 
-    biblatex = ("\n\n".join(chunks) + "\n") if chunks else ""
-    item_count = len(BIB_KEY_RE.findall(biblatex))
     return {
         "unchanged": False,
-        "biblatex": biblatex,
+        "biblatex": ("\n\n".join(chunks) + "\n") if chunks else "",
         "version": version,
-        "item_count": item_count,
+        "item_count": len(chunks),
+        "items": items,
         "truncated": truncated,
     }
 
@@ -352,3 +360,76 @@ async def get_item_biblatex(library_type: str, library_id: str, item_key: str, a
     if not m:
         raise HTTPException(422, "Zotero item could not be exported as BibLaTeX")
     return {"citekey": m.group(1), "biblatex": text}
+
+
+def can_write(access: Any, library_type: str, library_id: str) -> bool:
+    """Write permission of a key (the access block of /keys/current) for one library."""
+    access = _as_dict(access)
+    if library_type == "user":
+        return bool(_as_dict(access.get("user")).get("write"))
+    groups = _as_dict(access.get("groups"))
+    return bool(_as_dict(groups.get(library_id)).get("write") or _as_dict(groups.get("all")).get("write"))
+
+
+async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int = 0, context: str) -> httpx.Response:
+    headers = {"If-Unmodified-Since-Version": str(version)} if version else {}
+    try:
+        resp = await client.request(method, path, json=body, headers=headers)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(504, "Zotero timed out - try again") from exc
+    except httpx.HTTPError as exc:
+        log.warning("zotero write failed (%s): %s", context, exc)
+        raise HTTPException(502, "Could not reach Zotero") from exc
+    if resp.status_code == 412:
+        raise HTTPException(409, f"{context} changed in Zotero meanwhile - sync again")
+    if resp.status_code == 403:
+        raise HTTPException(403, "Zotero API key has no write access to this library")
+    if resp.status_code >= 400:
+        _raise_upstream(resp, context)
+    return resp
+
+
+async def get_items(library_type: str, library_id: str, api_key: str, item_keys: list[str]) -> dict[str, dict[str, Any]]:
+    """Current Zotero data of items by key (50 per request)."""
+    prefix, out = _prefix(library_type, library_id), {}
+    async with _http_client(api_key) as client:
+        for i in range(0, len(item_keys), 50):
+            keys = ",".join(_clean_key(k, "item") for k in item_keys[i:i + 50])
+            resp = await _get(client, f"{prefix}/items", params={"itemKey": keys, "format": "json", "limit": 50}, context="items")
+            rows = resp.json()
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and row.get("key"):
+                    out[str(row["key"])] = {"version": int(row.get("version") or 0), "data": _as_dict(row.get("data"))}
+    return out
+
+
+_templates: dict[str, dict[str, Any]] = {}
+
+
+async def item_template(item_type: str, api_key: str) -> dict[str, Any]:
+    """Empty Zotero item of a type: its keys are the fields that type allows (cached, the schema rarely changes)."""
+    if item_type not in _templates:
+        async with _http_client(api_key) as client:
+            resp = await _get(client, "/items/new", params={"itemType": item_type}, context=f"item type {item_type}")
+        _templates[item_type] = _as_dict(resp.json())
+    return _templates[item_type]
+
+
+async def patch_item(library_type: str, library_id: str, api_key: str, item_key: str, version: int, fields: dict[str, Any]) -> int:
+    """Change some fields of an item unless it changed since `version`; returns the new item version."""
+    path = f"{_prefix(library_type, library_id)}/items/{_clean_key(item_key, 'item')}"
+    async with _http_client(api_key) as client:
+        resp = await _send(client, "PATCH", path, fields, version=version, context=f"Item {item_key}")
+    return _parse_int_header(resp, "Last-Modified-Version", version)
+
+
+async def create_items(library_type: str, library_id: str, api_key: str, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any] | None], str]:
+    """Create up to 50 items; returns key and version per item (None where Zotero refused it) and the first refusal."""
+    async with _http_client(api_key) as client:
+        resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items")
+    body = _as_dict(resp.json())
+    done, failed = _as_dict(body.get("successful")), _as_dict(body.get("failed"))
+    made = [{"key": str(_as_dict(done[str(i)]).get("key") or ""), "version": int(_as_dict(done[str(i)]).get("version") or 0)}
+            if str(i) in done else None for i in range(len(items))]
+    refusal = str(_as_dict(next(iter(failed.values()))).get("message") or "invalid item") if failed else ""
+    return made, refusal

@@ -100,24 +100,5 @@ $('tplBtn').onclick = e => {
   new MutationObserver(syncCite).observe($('title'), { childList: true })
   new MutationObserver(syncCite).observe(cm.contentDOM, { attributes: true, attributeFilter: ['contenteditable'] })
   syncCite()
-  button.onclick = async () => {
-    if (!canCite()) return
-    if (typeof window.openCitePicker === 'function') return window.openCitePicker(button)
-    const doc = docId, resource = tplName, file = activeFile, epoch = openN
-    const options = lastFiles.flatMap(f => {
-      const lib = { name: f.path, content: cachedText(f.path) }
-      if (/\.bib$/i.test(lib.name)) return parseBib(lib.content).filter(e => e.key).map(e => ({ key: e.key, lib }))
-      if (/\.ya?ml$/i.test(lib.name)) {
-        try { const entries = CMV.parseYaml(lib.content); return Object.entries(entries || {}).filter(([, v]) => v && typeof v === 'object' && typeof v.type === 'string').map(([key]) => ({ key, lib })) } catch (e) {}
-      }
-      return []
-    })
-    if (!options.length) { $('tplBtn').click(); return }
-    const choice = await pickPop(t('editor.citeLibrary'), options.map(x => [x.key, x.lib.name]), button)
-    if (choice == null || !options[choice] || doc !== docId || resource !== tplName || file !== activeFile || epoch !== openN || !cm.state.facet(EditorView.editable)) return
-    const { key, lib } = options[choice]
-    const ref = refTo(lib.name, docFolder)
-    if (!(ytext?.toString() || shadow).includes('"' + ref + '"')) mainAppend(`#bibliography("${ref}")`)
-    addTpl('@' + key)
-  }
+  button.onclick = () => { if (canCite()) window.openCitePicker() }
 }

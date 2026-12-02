@@ -32,6 +32,12 @@ class ZoteroSyncReq(BaseModel):
     force: bool = False
 
 
+class ZoteroLinkSettings(BaseModel):
+    path: str = Field(min_length=1, max_length=240)
+    auto_sync: bool | None = None
+    direction: Literal["pull", "both"] | None = None
+
+
 class ZoteroCiteReq(BaseModel):
     library_type: Literal["user", "group"]
     library_id: str = Field(min_length=1, max_length=20)
@@ -98,12 +104,6 @@ async def zotero_item(library_type: Literal["user", "group"], library_id: str, i
     return await zotero_svc.item_biblatex(user, library_type, library_id, item_key)
 
 
-@router.get("/api/projects/{project_id}/zotero/links")
-def project_zotero_links(project_id: str, req: Request, user: str = Depends(deps.me)) -> dict:
-    deps.limited(req, "files_list", user)
-    return {"links": zotero_svc.list_project_links(project_id, user)}
-
-
 @router.post("/api/projects/{project_id}/zotero/link")
 async def project_zotero_link(project_id: str, b: ZoteroLinkCreate,
                               req: Request, user: str = Depends(deps.me)) -> dict:
@@ -126,6 +126,12 @@ async def project_zotero_sync(project_id: str, b: ZoteroSyncReq,
                               req: Request, user: str = Depends(deps.me)) -> dict:
     deps.limited(req, "zotero", user)
     return await zotero_svc.sync_link(project_id, user, path=b.path, force=b.force)
+
+
+@router.patch("/api/projects/{project_id}/zotero/link")
+def project_zotero_link_settings(project_id: str, b: ZoteroLinkSettings, req: Request, user: str = Depends(deps.me)) -> dict:
+    deps.limited(req, "zotero", user)
+    return zotero_svc.update_link(project_id, user, path=b.path, auto_sync=b.auto_sync, direction=b.direction)
 
 
 @router.delete("/api/projects/{project_id}/zotero/link")

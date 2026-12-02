@@ -256,15 +256,8 @@ def relocate_files(con: sqlite3.Connection, project_id: str, moves: dict[str, st
             data[old] = relocate_refs(typ.pop(old), posixpath.dirname(old), posixpath.dirname(new), moves, paths).encode()
         put(con, project_id, new, data[old], backups)
         if old in saved_links and new.lower().endswith(".bib"):
-            lnk = saved_links[old]
-            con.execute(
-                "INSERT INTO zotero_links(project_id,path,linked_by,library_type,library_id,library_name,"
-                "collection_key,collection_name,last_version,last_synced_at,last_file_version) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (project_id, new, lnk["linked_by"], lnk["library_type"], lnk["library_id"], lnk["library_name"],
-                 lnk["collection_key"], lnk["collection_name"], lnk["last_version"], lnk["last_synced_at"],
-                 lnk["last_file_version"]),
-            )
+            lnk = {**saved_links[old], "path": new}
+            con.execute(f"INSERT INTO zotero_links({','.join(lnk)}) VALUES ({','.join('?' * len(lnk))})", tuple(lnk.values()))
     for p, text in typ.items():
         if (fixed := relocate_refs(text, posixpath.dirname(p), posixpath.dirname(p), moves, paths)) != text:
             put(con, project_id, p, fixed.encode(), backups)

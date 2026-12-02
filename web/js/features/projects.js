@@ -287,11 +287,11 @@ function paintProjects(box, shared) {
       const { name } = item, hitKey = 'f:' + p.id + '/' + name
       const fileMeta = entries.files.find(f => f.path === name)
       const zlink = fileMeta?.zotero || null
-      const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${t('zotero.linkedBadge', { source: window.zoteroLinkLabel?.(zlink) || '' })}` : name
+      const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${window.zoteroLinkTitle?.(zlink) || ''}` : name
       if (zlink) {
-        const badge = el('span', 'zoteroBadge')
+        const badge = el('span', 'zoteroBadge' + (zlink.last_error ? ' warn' : ''))
         badge.innerHTML = svgI(TOOL_ICONS.sync)
-        badge.title = t('zotero.linkedBadge', { source: window.zoteroLinkLabel?.(zlink) || '' })
+        badge.title = window.zoteroLinkTitle?.(zlink) || ''
         badge.setAttribute('aria-hidden', 'true')
         row.appendChild(badge)
       }
@@ -882,6 +882,7 @@ function entryMenuItems(p, entry, actions) {
   const zlink = entry.kind === 'file' ? (p.files || []).find(f => f.path === entry.name)?.zotero : null
   return [
     writable && zlink && window.zoteroCanSync?.(zlink) && { label: t('zotero.syncAction'), title: t('zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
+    writable && zlink && { label: t('zotero.syncSettings'), title: t('zotero.syncSettingsHint'), run: () => window.openZoteroSyncSettings?.(p.id, entry.name) },
     writable && zlink && { label: t('zotero.unlinkAction'), title: t('zotero.unlinkHint'), run: () => window.unlinkZoteroFile?.(p.id, entry.name) },
     rename && menuButtonItem(rename, what),
     writable && convertMenuItem(p, entry),

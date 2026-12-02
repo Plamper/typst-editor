@@ -811,7 +811,7 @@ function sessionFileName(raw) { // backend-safe path: sanitize each segment, kee
 async function sessionAddFile(file) {
   const s = window.changeSession
   if (!s || s.original || s.busy || s.package && !s.package.open) return ''
-  if (file.size > (TEXT_EXT.test(file.name) ? 200 * 1024 : 10 * 1024 * 1024)) throw Error(t('docs.maxKb'))
+  if (file.size > (TEXT_EXT.test(file.name) ? textCap(file.name) : 10 * 1024 * 1024)) throw Error(t('docs.maxKb'))
   const name = sessionFileName(file.name)
   const identity = { kind: 'file', doc_id: '', path: name }
   if (s.files.has(sessionKey(identity)) || lastFiles.some(f => f.path === name)) throw Error(t('common.nameExists'))
