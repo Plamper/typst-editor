@@ -726,3 +726,22 @@ def test_a_library_too_large_for_one_file_is_refused_not_cut(c, mock_zotero, mon
     })
     assert r.status_code == 413 and "collection" in r.json()["detail"]
     assert c.get(f"/api/projects/{pid}/files/big.bib").status_code == 404
+
+
+def test_proposals_never_edit_a_pull_only_mirror(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Proposals", "= Intro"))
+    for path, lt, lid in (("mirror.bib", "user", "1001"), ("live.bib", "group", "777")):
+        assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": path, "library_type": lt, "library_id": lid}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+
+    def propose(path, old, new):
+        base = c.get(f"/api/projects/{pid}/files/{path}").text
+        return c.post(f"/api/projects/{pid}/proposals", json={"title": "Fix", "files": [{
+            "kind": "file", "path": path, "action": "modify", "base": base, "content": base.replace(old, new),
+            "changes": [{"old_string": old, "new_string": new}]}]})
+
+    blocked = propose("mirror.bib", "Literate Programming", "Literate Programming!")
+    assert blocked.status_code == 409 and "mirrors a Zotero library" in blocked.json()["detail"]
+    assert propose("live.bib", "{LaTeX}", "{LaTeX 2}").status_code == 200  # two-way: an accepted change reaches Zotero

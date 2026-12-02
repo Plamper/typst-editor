@@ -90,6 +90,13 @@ def _text_max(file: dict) -> int:
     return MAX_BIB_TXT if file["kind"] == "file" and str(file.get("path") or "").lower().endswith(".bib") else MAX_TXT
 
 
+def check_mirror(con, project: str, file: dict) -> None:
+    """A pull-only Zotero mirror takes its text from Zotero: a proposed edit would only pause its sync."""
+    if file["kind"] == "file" and (file["action"] == "modify" or file.get("changes")) and con.execute(
+            "SELECT 1 FROM zotero_links WHERE project_id=? AND path=? AND direction='pull'", (project, file["path"])).fetchone():
+        raise HTTPException(409, f"{file['path']} mirrors a Zotero library and cannot be changed by a proposal")
+
+
 def validate_file(file: dict) -> None:
     if file["kind"] == "document":
         deps.check_doc_id(file.get("doc_id", ""))
@@ -255,6 +262,7 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
                     raise HTTPException(400, "Duplicate proposal file")
                 identities.add(key(file))
                 validate_file(file)
+                check_mirror(con, project, file)
                 original = snapshot(con, project, file)
                 if file["kind"] == "document" and file["action"] == "rename":
                     title_row = con.execute("SELECT title FROM docs WHERE id=?", (file["doc_id"],)).fetchone()
@@ -647,6 +655,7 @@ def accept(
                         raise HTTPException(409, "Dependent proposal changed; refresh the package")
                 writes.sort(key=lambda item: item[0]['kind'] == 'document' and item[0]['action'] == 'delete')
                 for file, content in writes:
+                    check_mirror(con, project, file)
                     original = snapshot(con, project, file)
                     binary = file.get("binary")
                     if data_size(content, bool(binary)) > (10 * 1024 * 1024 if binary else _text_max(file)):

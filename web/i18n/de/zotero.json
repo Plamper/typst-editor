@@ -91,6 +91,6 @@
   "directionNoWrite": "Beide Richtungen brauchen einen Zotero-Schlüssel mit Schreibrecht für diese Bibliothek.",
   "groupLibrary": "{name} (Gruppe)",
   "personalLibrary": "Bibliothek von {name}",
-  "mirrorReadonly": "Diese Datei spiegelt Zotero: Ändere den Eintrag in Zotero, er kommt mit der nächsten Synchronisierung.",
+  "mirrorReadonly": "Diese Datei wird aus Zotero befüllt und lässt sich nicht per Vorschlag ändern. Wer Zugriff auf diese Zotero-Bibliothek hat, ändert den Eintrag dort.",
   "proposalPushes": "Diese Datei synchronisiert in beide Richtungen: Angenommene Änderungen gehen mit dem Schlüssel von {name} nach Zotero."
 }

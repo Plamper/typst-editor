@@ -91,6 +91,6 @@
   "directionNoWrite": "Both ways needs a Zotero key with write access to this library.",
   "groupLibrary": "{name} (group)",
   "personalLibrary": "Library of {name}",
-  "mirrorReadonly": "This file mirrors Zotero: change the entry in Zotero, it arrives with the next sync.",
+  "mirrorReadonly": "This file is filled from Zotero and cannot be changed by a proposal. Whoever has access to that Zotero library changes the entry there.",
   "proposalPushes": "This file syncs both ways: accepted changes go to Zotero with the key of {name}."
 }
