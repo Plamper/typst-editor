@@ -277,9 +277,10 @@ def _set_error(project_id: str, path: str, user: str, error: str, key_error: boo
     return True
 
 
-def _same(entry: dict[str, Any], biblatex: str) -> bool:
+def _same_text(entry: dict[str, Any], biblatex: str) -> bool:
+    """Same type and the same field values as written: only then is a vanished key plus a new one a pure rename."""
     other = zotero_bib.parse(biblatex)
-    return bool(other) and other[0]["type"] == entry["type"] and zotero_bib.plain(other[0]) == zotero_bib.plain(entry)
+    return bool(other) and other[0]["type"] == entry["type"] and zotero_bib.raw(other[0]) == zotero_bib.raw(entry)
 
 
 def _title_year(entry: dict[str, Any]) -> tuple[str, str]:
@@ -341,7 +342,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
                     continue
                 adopt.append((ck, z, e))  # adopted only if it matches field by field: which side changed is unknown
                 continue
-            old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same(e, by_item[gm["k"]]["biblatex"])), None)
+            old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same_text(e, by_item[gm["k"]]["biblatex"])), None)
             if old:
                 edits.append((ck, gone.pop(old), e, {"citationKey"}, e))
             else:
@@ -403,7 +404,10 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
         patches.append((ck, m, {"collections": [c for c in cols if c != col]}, None))
     new_items = []
     for e in creates:
-        template = await zotero_client.item_template(zotero_bib.TYPES.get(e["type"], "document"), api_key)
+        if e["type"] not in zotero_bib.TYPES:
+            problems.append(f"@{e['key']}: Zotero has no type for @{e['type']}")
+            continue
+        template = await zotero_client.item_template(zotero_bib.TYPES[e["type"]], api_key)
         fields, unknown = zotero_bib.to_zotero(e, template)
         if unknown:
             problems.append(f"@{e['key']}: Zotero has no field for {', '.join(unknown)}")

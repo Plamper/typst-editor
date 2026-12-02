@@ -844,7 +844,10 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     for slip in (lambda t: t.replace("title = {LaTeX},", "title = #,"), lambda t: t.replace("{Lamport, Leslie},", "{Lamport, Leslie}"),
                  lambda t: t.replace("date = {1994}", "date = 1994").replace("title = {LaTeX},", "title = {LaTeX}"),
                  lambda t: t.replace("date = {1994}", "date = {1994} #"), lambda t: t.replace("title = {LaTeX}", "title = paper"),
-                 lambda t: t.replace("date = {1994}", "date"), lambda t: "@string{jan = {January}}\n" + t.replace("title = {LaTeX}", "title = jan")):
+                 lambda t: t.replace("date = {1994}", "date"), lambda t: "@string{jan = {January}}\n" + t.replace("title = {LaTeX}", "title = jan"),
+                 lambda t: t.replace("title = {LaTeX}", "title = {Mine}, title = {LaTeX}"), lambda t: t.replace("date = {1994}", "date = {1994}, year = {2001}"),
+                 lambda t: t + "\n@manual{guide, title = {A manual}, year = {2024}}\n",
+                 lambda t: t.replace("lamport1994", "lamportNew").replace("{Lamport, Leslie}", "{{Lamport, Leslie}}")):
         _set_file(c, pid, "live.bib", slip)
         assert sync().status_code == 409
         assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX" and mock_zotero.live["LIVE0002"]["data"]["date"] == "1994"
@@ -868,6 +871,22 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     assert "Roe, Rick" in c.get(f"/api/projects/{pid}/files/live.bib").text
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Roe, Rick}", "{Doe, Jane}"))
     assert sync().status_code == 200  # matching again: adopted without a write
+
+
+def test_creator_edits_reach_zotero_as_people_or_literal_names(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "People", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
+
+    # "and" between line breaks still separates two people.
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Knuth, Donald}", "{Knuth, Donald\nand\nLovelace, Ada}"))
+    assert sync().status_code == 200
+    assert [x["lastName"] for x in mock_zotero.live["LIVE0001"]["data"]["creators"]] == ["Knuth", "Lovelace"]
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Knuth, Donald and Lovelace, Ada}", "{Knuth, Donald}"))
+    assert sync().status_code == 200
 
     # {{Knuth, Donald}} is an institution-style literal name, not the person Knuth: that is a change.
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Knuth, Donald}", "{{Knuth, Donald}}"))

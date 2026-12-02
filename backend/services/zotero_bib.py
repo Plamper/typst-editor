@@ -114,6 +114,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                     continue
                 break
             if name:
+                if strict and name in fields:  # which of two values is meant is unclear
+                    raise ValueError(f"{name} twice")
                 fields[name] = "".join(parts)
             if strict and rest[j:].strip() and rest[j] != ",":  # a missing comma would swallow the next field
                 raise ValueError(f"{name} = … {rest[j:j + 30].strip()}")
@@ -154,7 +156,7 @@ def _split_top(value: str, sep: str) -> list[str]:
 
 def names(value: str, creator_type: str) -> list[dict[str, str]]:
     out = []
-    for raw in _split_top(value, " and "):
+    for raw in _split_top(" ".join(value.split()), " and "):  # "and" between line breaks separates people too
         if raw.startswith("{") and raw.endswith("}") and _close(raw, 0, "{") == len(raw):
             out.append({"creatorType": creator_type, "name": decode(raw)})
             continue
@@ -192,6 +194,9 @@ def to_zotero(entry: dict[str, Any], template: dict[str, Any], changed: set[str]
         target = next((z for z in FIELDS.get(name, ()) if z in template), None)
         if target is None:
             unknown.append(name)
-        elif not (name == "year" and "date" in values):
+        elif name == "year" and "date" in values:
+            if not values["date"].startswith(values[name]):  # year and date disagree: no single Zotero date says both
+                unknown.append(name)
+        else:
             data[target] = values.get(name, "")
     return data, unknown
