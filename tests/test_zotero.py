@@ -946,6 +946,7 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
         lambda t: '@preamble{"custom"}\n' + t,
         lambda t: "@comment{local note}\n" + t,
         lambda t: t + "\n% local comment\n",
+        lambda t: t.replace("title = {LaTeX}", "title = jan # { Newsletter}"),
     ):
         assert put_file(c, pid, "live.bib", slip(clean).encode(), force=True).status_code == 200
         assert sync().status_code == 409
@@ -1393,3 +1394,6 @@ def test_cite_cross_file_hayagriva_duplicate_and_webpage_reuse(c, mock_zotero):
         "library_type": "user", "library_id": "1001", "item_key": "WEBPAGE1", "bib_path": "web.bib",
     })
     assert second_web.status_code == 200 and second_web.json()["added"] is False and second_web.json()["bib_path"] == "web.bib"
+
+    # YAML 1.1 boolean-like Hayagriva keys (e.g. `on`) stay strings and block collisions.
+    assert zotero_svc._yaml_has_bib_key("on:\n  type: article\n  title: On Something\n", "on") is True

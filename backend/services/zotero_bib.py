@@ -20,7 +20,7 @@ FIELDS = {"title": ("title",), "shorttitle": ("shortTitle",), "abstract": ("abst
           "institution": ("institution", "university"), "school": ("university",), "language": ("language",), "langid": ("language",)}
 CREATORS = ("author", "editor", "translator")
 _SKIP = ("comment", "string", "preamble")
-_BARE = re.compile(r"\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", re.IGNORECASE)
+_MONTH = re.compile(r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", re.IGNORECASE)
 _FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _BAD_KEY = re.compile(r"[\s={}\",#]")
 _YEAR4 = re.compile(r"\d{4}")
@@ -111,7 +111,7 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
                 while k < len(src) and src[k] not in ",#}":
                     k += 1
                 bare = src[pos:k].strip()
-                valid_bare = bool(_BARE.fullmatch(bare) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
+                valid_bare = bool(bare.isdigit() or (name == "month" and _MONTH.fullmatch(bare)) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
                 if strict and not valid_bare:
                     raise ValueError(f"{name} = {src[pos:k + 1].strip()[:30]}")
                 parts.append(bare)

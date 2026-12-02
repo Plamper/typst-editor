@@ -17635,7 +17635,9 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
         const before = getT(), parsedBefore = parseBib(before)
         if (parsedBefore.some(e => e.invalid)) { toast(t('editor.bibInvalid'), null, null, 5000, 'error'); return }
-        const existing = parsedBefore.find(e => e.key === res.key)
+        const matches = parsedBefore.filter(e => e.key === res.key)
+        if (matches.length > 1) { toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error'); return }
+        const existing = matches[0]
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
           const sameRaw = incoming && existing.type.toLowerCase() === incoming.type.toLowerCase() &&

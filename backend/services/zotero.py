@@ -905,7 +905,7 @@ def _yaml_has_bib_key(text: str, citekey: str) -> bool:
     """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level mapping entry."""
     try:
         import yaml
-        data = yaml.safe_load(text)
+        data = yaml.load(text, Loader=yaml.BaseLoader)  # BaseLoader keeps all keys as strings (YAML 1.1 `on`/`no`/`1984` stay strings)
         return isinstance(data, dict) and citekey in data and isinstance(data[citekey], dict)
     except Exception:
         pass
