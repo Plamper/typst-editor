@@ -264,10 +264,11 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
 
 
 def _link_state(project_id: str, path: str, user: str, *, background: bool = False) -> tuple[dict[str, Any], str, str] | None:
-    """The link, the file's current version and, when a push may follow, its text — read together under the file lock."""
+    """The link, the file's current version and, when a push may follow, its text — read together under one lock and snapshot."""
     with project_files.lock(project_id):
         con = db.connect()
         try:
+            con.execute("BEGIN")
             projects.require(con, project_id, user, edit=True, note=False)
             lnk = con.execute("SELECT * FROM zotero_links WHERE project_id=? AND path=?", (project_id, path)).fetchone()
             if not lnk:
@@ -285,7 +286,7 @@ def _link_state(project_id: str, path: str, user: str, *, background: bool = Fal
 
 def _check_link_con(con: Any, project_id: str, path: str, link: dict[str, Any], api_key: str, *,
                     actor: str, push: bool = False, background: bool = False, file_ver: str | None = None) -> None:
-    """Verify link, key, actor + linker editor rights, archive state, auto_sync, and file version in one connection."""
+    """Verify link, key, actor + linker editor rights, archive state, auto_sync, and file version in one snapshot."""
     cols = ("linked_by", "library_type", "library_id", "collection_key", "last_synced_at")
     now = con.execute(f"SELECT {','.join(cols)}, direction, auto_sync FROM zotero_links WHERE project_id=? AND path=?",
                       (project_id, path)).fetchone()
@@ -312,11 +313,13 @@ def _check_link_con(con: Any, project_id: str, path: str, link: dict[str, Any], 
 
 def _check_link(project_id: str, path: str, link: dict[str, Any], api_key: str, *,
                 actor: str, push: bool = False, background: bool = False, file_ver: str | None = None) -> None:
-    con = db.connect()
-    try:
-        _check_link_con(con, project_id, path, link, api_key, actor=actor, push=push, background=background, file_ver=file_ver)
-    finally:
-        con.close()
+    with project_files.lock(project_id):
+        con = db.connect()
+        try:
+            con.execute("BEGIN")
+            _check_link_con(con, project_id, path, link, api_key, actor=actor, push=push, background=background, file_ver=file_ver)
+        finally:
+            con.close()
 
 
 def _save_link(project_id: str, path: str, user: str, link: dict[str, Any] | None = None, **cols: Any) -> None:
@@ -362,14 +365,19 @@ def _title_year(entry: dict[str, Any]) -> tuple[str, str]:
     return re.sub(r"\W+", "", fields.get("title", "")).lower(), year.group(0) if year else ""
 
 
-def _creator_lasts(entry: dict[str, Any]) -> list[str]:
-    out: list[str] = []
+def _creator_ids(entry: dict[str, Any]) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
     for role in zotero_bib.CREATORS:
         if val := entry["fields"].get(role):
             for c in zotero_bib.names(val, role):
-                name = re.sub(r"\W+", "", c.get("lastName") or c.get("name") or "").lower()
-                if name:
-                    out.append(name)
+                if "name" in c:
+                    n = re.sub(r"\W+", "", c["name"]).lower()
+                    if n:
+                        out.append((n, ""))
+                else:
+                    ln, fn = re.sub(r"\W+", "", c.get("lastName", "")).lower(), re.sub(r"\W+", "", c.get("firstName", "")).lower()
+                    if ln or fn:
+                        out.append((ln, fn))
     return out
 
 
@@ -382,7 +390,7 @@ def _same_title_year(entry: dict[str, Any], biblatex: str) -> bool:
 
 
 def _same_work(entry: dict[str, Any], biblatex: str) -> bool:
-    """Identity check for citation reuse: prefer DOI when both have one, else require title, year and creators."""
+    """Identity check for citation reuse and swap detection: prefer DOI; else require title, exact year and full creators."""
     other = zotero_bib.parse(biblatex)
     if not other:
         return False
@@ -391,10 +399,10 @@ def _same_work(entry: dict[str, Any], biblatex: str) -> bool:
     if da and db_:
         return da == db_
     (ta, ya), (tb, yb) = _title_year(entry), _title_year(other[0])
-    if not ta or ta != tb or (ya and yb and ya != yb):
+    if not ta or ta != tb or not ya or ya != yb:
         return False
-    ca, cb = _creator_lasts(entry), _creator_lasts(other[0])
-    return ca == cb
+    ca, cb = _creator_ids(entry), _creator_ids(other[0])
+    return bool(ca) and ca == cb
 
 
 def _creators(entry: dict[str, Any], keep: list[dict[str, Any]], types: set[str]) -> list[dict[str, Any]]:
@@ -454,16 +462,19 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         if not z:
             problems.append(f"@{ck} was changed in Zotero too")
             continue
-        if z["version"] != m["v"]:  # may be a PATCH whose response was lost: reconcile only on exact match
+        if z["version"] != m["v"]:  # may be a PATCH whose response was lost: reconcile only on exact lossless match with same key
             adopt.append((ck, z, e, True))
             continue
-        if not _same_title_year(e, z["biblatex"]) and (
-            any(_same_title_year(other, z["biblatex"]) for ock, other in local.items() if ock != ck)
-            or any(_same_title_year(e, oz["biblatex"]) for ok, oz in by_item.items() if ok != m["k"])
+        base = zotero_bib.parse(z["biblatex"])[0]
+        if base["key"] != ck:
+            problems.append(f"@{ck} was changed in Zotero too")
+            continue
+        if not _same_work(e, z["biblatex"]) and (
+            any(_same_work(other, z["biblatex"]) or _same_text(other, z["biblatex"]) for ock, other in local.items() if ock != ck)
+            or any(_same_work(e, oz["biblatex"]) or _same_text(e, oz["biblatex"]) for ok, oz in by_item.items() if ok != m["k"])
         ):
             problems.append(f"@{ck} looks like a swapped or reused citation key - rename it in Zotero")
             continue
-        base = zotero_bib.parse(z["biblatex"])[0]
         if base["type"] != e["type"]:
             problems.append(f"@{ck}: Zotero cannot change the entry type")
             continue
@@ -476,7 +487,8 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         (bz, bu), (ez, eu) = zotero_bib.to_zotero(base, template), zotero_bib.to_zotero(e, template)
         a, b = zotero_bib.raw(base), zotero_bib.raw(e)
         people = lambda x: _creators(x, [], set(zotero_bib.CREATORS))  # noqa: E731
-        if base["type"] != e["type"] or bz != ez or people(base) != people(e) or any(a.get(n) != b.get(n) for n in {*bu, *eu}):
+        has_lossy = any(zotero_bib.lossy(v) for k, v in e["fields"].items() if a.get(k) != b.get(k))
+        if base["key"] != ck or base["type"] != e["type"] or bz != ez or people(base) != people(e) or has_lossy or any(a.get(n) != b.get(n) for n in {*bu, *eu}):
             problems.append(f"@{ck} was changed in Zotero too" if was_mapped else
                             f"@{ck} differs from the Zotero entry with that key: edit it there or replace this file with Zotero")
         else:
@@ -551,17 +563,17 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         raise blocked(problems)
 
     done = 0
+    # Final locked-snapshot check runs immediately before HTTP dispatch (requests already on the wire cannot be recalled).
+    guard = lambda: _check_link(project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)  # noqa: E731
     for ck, m, fields, entry in patches:
-        await asyncio.to_thread(_check_link, project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)
-        item_version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields)
+        item_version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields, before_send=guard)
         mapping.pop(next((g for g, gm in mapping.items() if gm["k"] == m["k"]), ck), None)
         if entry is not None:
             mapping[ck] = {"k": m["k"], "v": item_version, "h": zotero_bib.digest(entry)}
         done += 1
         await asyncio.to_thread(_save_link, project_id, path, owner, link, items=json.dumps(mapping))
     for i in range(0, len(creates), 50):
-        await asyncio.to_thread(_check_link, project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)
-        made, refusal = await zotero_client.create_items(lt, lid, api_key, new_items[i:i + 50])
+        made, refusal = await zotero_client.create_items(lt, lid, api_key, new_items[i:i + 50], before_send=guard)
         batch_done = 0
         for e, got in zip(creates[i:i + 50], made, strict=True):
             if got:
@@ -697,34 +709,36 @@ async def auto_sync_loop() -> None:
 
 def update_link(project_id: str, user: str, *, path: str, auto_sync: bool | None, direction: str | None) -> dict[str, bool]:
     cleaned_path = _require_bib_path(path)
-    with db.tx() as con:
-        projects.require(con, project_id, user, edit=True)
-        lnk = con.execute("SELECT linked_by, library_type, library_id, items FROM zotero_links WHERE project_id=? AND path=?",
-                          (project_id, cleaned_path)).fetchone()
-        if not lnk:
-            raise HTTPException(404, "This file is not linked to Zotero")
-        if lnk["linked_by"] != user:  # the background sync uses the key of whoever linked the file
-            raise HTTPException(403, f"Only {lnk['linked_by']} can change how this file syncs")
-        acc = con.execute("SELECT access FROM zotero_accounts WHERE username=?", (user,)).fetchone()
-        if direction == "both" and not zotero_client.can_write(json.loads(acc["access"] or "{}") if acc else {},
-                                                               lnk["library_type"], lnk["library_id"]):
-            raise HTTPException(403, "Your Zotero API key has no write access to this library")
-        if direction == "both" and not lnk["items"]:
-            raise HTTPException(409, "Sync this file from Zotero once before turning on two-way sync")
-        con.execute("UPDATE zotero_links SET auto_sync=COALESCE(?, auto_sync), direction=COALESCE(?, direction) "
-                    "WHERE project_id=? AND path=?",
-                    (None if auto_sync is None else int(auto_sync), direction, project_id, cleaned_path))
+    with project_files.lock(project_id):
+        with db.tx() as con:
+            projects.require(con, project_id, user, edit=True)
+            lnk = con.execute("SELECT linked_by, library_type, library_id, items FROM zotero_links WHERE project_id=? AND path=?",
+                              (project_id, cleaned_path)).fetchone()
+            if not lnk:
+                raise HTTPException(404, "This file is not linked to Zotero")
+            if lnk["linked_by"] != user:  # the background sync uses the key of whoever linked the file
+                raise HTTPException(403, f"Only {lnk['linked_by']} can change how this file syncs")
+            acc = con.execute("SELECT access FROM zotero_accounts WHERE username=?", (user,)).fetchone()
+            if direction == "both" and not zotero_client.can_write(json.loads(acc["access"] or "{}") if acc else {},
+                                                                   lnk["library_type"], lnk["library_id"]):
+                raise HTTPException(403, "Your Zotero API key has no write access to this library")
+            if direction == "both" and not lnk["items"]:
+                raise HTTPException(409, "Sync this file from Zotero once before turning on two-way sync")
+            con.execute("UPDATE zotero_links SET auto_sync=COALESCE(?, auto_sync), direction=COALESCE(?, direction) "
+                        "WHERE project_id=? AND path=?",
+                        (None if auto_sync is None else int(auto_sync), direction, project_id, cleaned_path))
     projects.notify(project_id)
     return {"ok": True}
 
 
 def unlink(project_id: str, user: str, *, path: str) -> dict[str, bool]:
     cleaned_path = _require_bib_path(path)
-    with db.tx() as con:
-        projects.require(con, project_id, user, edit=True)
-        cur = con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, cleaned_path))
-        if not cur.rowcount:
-            raise HTTPException(404, "This file is not linked to Zotero")
+    with project_files.lock(project_id):
+        with db.tx() as con:
+            projects.require(con, project_id, user, edit=True)
+            cur = con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, cleaned_path))
+            if not cur.rowcount:
+                raise HTTPException(404, "This file is not linked to Zotero")
     projects.notify(project_id)
     return {"ok": True}
 

@@ -4,12 +4,14 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
 from backend.constants import MAX_BIB_TXT
+from backend.services import zotero_bib
 
 log = logging.getLogger("typst.zotero")
 
@@ -34,6 +36,23 @@ def _note_backoff(resp: httpx.Response) -> None:
         raw = resp.headers.get(hdr, "").strip()
         if raw.isdigit():
             _backoff_until = max(_backoff_until, time.monotonic() + int(raw))
+
+
+def _check_backoff() -> None:
+    wait = _backoff_until - time.monotonic()
+    if wait > 0:
+        raise HTTPException(429, "Zotero rate limit reached - try again shortly", headers={"Retry-After": str(max(1, int(wait)))})
+
+
+def _single_bib_key(chunk: str) -> str:
+    """Validate that `chunk` is exactly one complete BibLaTeX entry and return its citation key."""
+    try:
+        entries = zotero_bib.parse(chunk, strict=True)
+    except ValueError as exc:
+        raise HTTPException(502, "Invalid BibLaTeX entry from Zotero") from exc
+    if len(entries) != 1 or not entries[0]["key"]:
+        raise HTTPException(502, "Invalid BibLaTeX entry from Zotero")
+    return str(entries[0]["key"])
 
 
 def _http_client(api_key: str) -> httpx.AsyncClient:
@@ -88,6 +107,7 @@ def _raise_upstream(resp: httpx.Response, context: str) -> None:
 
 async def _get(client: httpx.AsyncClient, path: str, *, params: dict[str, Any] | None = None,
                headers: dict[str, str] | None = None, context: str, allow_304: bool = False) -> httpx.Response:
+    _check_backoff()
     try:
         resp = await client.get(path, params=params, headers=headers)
     except httpx.TimeoutException as exc:
@@ -241,6 +261,7 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
 
     chunks: list[str] = []
     items: dict[str, dict[str, Any]] = {}
+    seen_ids: set[str] = set()
     total_bytes = 0
     total_results = 0
     version = since_version
@@ -263,15 +284,16 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
             if not raw_ver.isdigit():
                 raise HTTPException(502, "Invalid version header from Zotero")
             page_ver = int(raw_ver)
+            raw_total = resp.headers.get("Total-Results", "").strip()
+            if not raw_total.isdigit():
+                raise HTTPException(502, "Missing Total-Results header from Zotero")
+            page_total = int(raw_total)
             if start == 0:
                 version = page_ver
-                raw_total = resp.headers.get("Total-Results", "").strip()
-                if not raw_total.isdigit():
-                    raise HTTPException(502, "Missing Total-Results header from Zotero")
-                total_results = int(raw_total)
+                total_results = page_total
                 if total_results > MAX_EXPORT_ITEMS:  # a partial mirror would look complete and hide the rest for good
                     raise HTTPException(413, f"This Zotero library has more than {MAX_EXPORT_ITEMS} items - link a collection instead")
-            elif page_ver != version:  # pages from two library states
+            elif page_ver != version or page_total != total_results:  # pages from two library states
                 raise HTTPException(409, "Zotero changed during the export - sync again")
             rows = _json(resp, "export")
             if not isinstance(rows, list):
@@ -279,27 +301,33 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
             if not rows and start < total_results:
                 raise HTTPException(502, "Incomplete export response from Zotero")
             for row in rows:
-                if not isinstance(row, dict) or not row.get("key"):
+                if not isinstance(row, dict) or not row.get("key") or not isinstance(row.get("data"), dict):
                     raise HTTPException(502, "Invalid export item from Zotero")
-                item_type = str(_as_dict(row.get("data")).get("itemType") or "")
+                item_id = str(row["key"])
+                if item_id in seen_ids:
+                    raise HTTPException(502, "Duplicate item in Zotero export")
+                seen_ids.add(item_id)
+                item_type = str(row["data"].get("itemType") or "").strip()
+                if not item_type:
+                    raise HTTPException(502, "Invalid export item from Zotero")
                 if item_type in ("attachment", "note", "annotation"):
                     continue
                 chunk = str(row.get("biblatex") or "").strip()
-                m = BIB_KEY_RE.search(chunk)
-                if not m:
-                    if item_type or chunk:
-                        raise HTTPException(502, "Invalid BibLaTeX entry in Zotero export")
-                    continue
-                if m.group(1) in items:
-                    raise HTTPException(422, f"Two Zotero entries use the citation key @{m.group(1)} - give one another key in Zotero")
+                if not chunk:
+                    raise HTTPException(502, "Missing BibLaTeX entry in Zotero export")
+                citekey = _single_bib_key(chunk)
+                if citekey in items:
+                    raise HTTPException(422, f"Two Zotero entries use the citation key @{citekey} - give one another key in Zotero")
                 chunk_bytes = len(chunk.encode("utf-8"))
                 if total_bytes + chunk_bytes > MAX_BIB_TXT - 512:
                     raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit - sync a smaller collection instead")
                 chunks.append(chunk)
                 total_bytes += chunk_bytes + 2
-                items[m.group(1)] = {"key": str(row.get("key") or ""), "version": int(row.get("version") or 0), "biblatex": chunk}
+                items[citekey] = {"key": item_id, "version": int(row.get("version") or 0), "biblatex": chunk}
             start += len(rows)
-            if total_results <= start:
+            if start > total_results:
+                raise HTTPException(502, "Inconsistent export page count from Zotero")
+            if total_results == start:
                 break
             if start >= MAX_EXPORT_ITEMS:  # a partial mirror would look complete and hide the rest for good
                 raise HTTPException(413, f"This Zotero library has more than {MAX_EXPORT_ITEMS} items - link a collection instead")
@@ -378,14 +406,24 @@ async def search_items(library_type: str, library_id: str, api_key: str, query: 
         bib = str(row.get("biblatex") or "")
         m = BIB_KEY_RE.search(bib)
         raw_creators = data.get("creators")
-        creators: list[Any] = raw_creators if isinstance(raw_creators, list) else []
+        creators_list: list[dict[str, str]] = [
+            {"name": str(c.get("name") or "").strip(), "last": str(c.get("lastName") or "").strip(), "first": str(c.get("firstName") or "").strip()}
+            for c in (raw_creators if isinstance(raw_creators, list) else []) if isinstance(c, dict)
+        ]
+        if not creators_list and bib:
+            parsed = zotero_bib.parse(bib)
+            if parsed:
+                creators_list = [
+                    {"name": c.get("name", ""), "last": c.get("lastName", ""), "first": c.get("firstName", "")}
+                    for role in zotero_bib.CREATORS if role in parsed[0]["fields"]
+                    for c in zotero_bib.names(parsed[0]["fields"][role], role)
+                ]
         hits.append({
             "item_key": str(row["key"]),
             "citekey": m.group(1) if m else "",
             "title": str(data.get("title") or data.get("shortTitle") or row["key"]),
             "authors": _format_authors(data, meta),
-            "author_lasts": [str(c.get("lastName") or c.get("name") or "").strip() for c in creators
-                             if isinstance(c, dict) and (c.get("lastName") or c.get("name"))],
+            "creators": creators_list,
             "doi": str(data.get("DOI") or "").strip(),
             "year": _extract_year(data, meta),
             "item_type": item_type,
@@ -402,10 +440,10 @@ async def get_item_biblatex(library_type: str, library_id: str, item_key: str, a
     async with _http_client(api_key) as client:
         resp = await _get(client, f"{prefix}/items/{ik}", params={"format": "biblatex"}, context=f"item {ik}")
     text = resp.text.strip()
-    m = BIB_KEY_RE.search(text)
-    if not m:
+    if not text:
         raise HTTPException(422, "Zotero item could not be exported as BibLaTeX")
-    return {"citekey": m.group(1), "biblatex": text}
+    citekey = _single_bib_key(text)
+    return {"citekey": citekey, "biblatex": text}
 
 
 def can_write(access: Any, library_type: str, library_id: str) -> bool:
@@ -417,7 +455,11 @@ def can_write(access: Any, library_type: str, library_id: str) -> bool:
     return bool(_as_dict(groups.get(library_id)).get("write") or _as_dict(groups.get("all")).get("write"))
 
 
-async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int | None = None, context: str) -> httpx.Response:
+async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int | None = None,
+                context: str, before_send: Callable[[], None] | None = None) -> httpx.Response:
+    _check_backoff()
+    if before_send is not None:  # run locked snapshot check right before dispatch (once on the wire, an HTTP write cannot be recalled)
+        before_send()
     headers = {"If-Unmodified-Since-Version": str(version)} if version is not None else {}
     try:
         resp = await client.request(method, path, json=body, headers=headers)
@@ -465,18 +507,20 @@ async def item_template(item_type: str, api_key: str) -> dict[str, Any]:
     return _templates[item_type]
 
 
-async def patch_item(library_type: str, library_id: str, api_key: str, item_key: str, version: int, fields: dict[str, Any]) -> int:
+async def patch_item(library_type: str, library_id: str, api_key: str, item_key: str, version: int, fields: dict[str, Any],
+                     *, before_send: Callable[[], None] | None = None) -> int:
     """Change some fields of an item unless it changed since `version`; returns the new item version."""
     path = f"{_prefix(library_type, library_id)}/items/{_clean_key(item_key, 'item')}"
     async with _http_client(api_key) as client:
-        resp = await _send(client, "PATCH", path, fields, version=version, context=f"Item {item_key}")
+        resp = await _send(client, "PATCH", path, fields, version=version, context=f"Item {item_key}", before_send=before_send)
     return _parse_int_header(resp, "Last-Modified-Version", version)
 
 
-async def create_items(library_type: str, library_id: str, api_key: str, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any] | None], str]:
+async def create_items(library_type: str, library_id: str, api_key: str, items: list[dict[str, Any]],
+                       *, before_send: Callable[[], None] | None = None) -> tuple[list[dict[str, Any] | None], str]:
     """Create up to 50 items; returns key and version per item (None where Zotero refused it) and the first refusal."""
     async with _http_client(api_key) as client:
-        resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items")
+        resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items", before_send=before_send)
     body = _as_dict(_json(resp, "create"))
     done, failed = _as_dict(body.get("successful")), _as_dict(body.get("failed"))
     made = []

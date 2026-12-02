@@ -451,7 +451,7 @@ function mainAppend(line) { // add a line at the end of the document text throug
 }
 const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
 const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
-const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
+const bibRef = (r, folder = docFolder) => (r.startsWith('/') ? r : (folder ? folder + '/' : '') + r).split('/') // a quoted path as project path
   .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
 const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
 const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
@@ -470,22 +470,28 @@ function bibCall(s) { // the document's one unambiguous bibliography call: null 
   } })
   return found
 }
-function hasImportedBib(s, seen = new Set()) { // an imported/included local .typ file already declares a bibliography
-  if (typeof cachedText !== 'function') return false
+function bibReadSource(path) { // cached text of a project file, or null if it cannot be inspected
+  if (typeof fileCache !== 'undefined' && fileCache instanceof Map) return fileCache.has(path) ? cachedText(path) : null
+  if (typeof cachedText === 'function') { const txt = cachedText(path); return txt == null ? null : txt }
+  return null
+}
+function hasImportedBib(s, folder = docFolder, seen = new Set()) { // true if an imported/included file declares a bibliography or cannot be inspected
   let found = false
   typstParser.parse(s).iterate({ enter(n) {
     if (found) return false
     if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
-    for (let x = n.node.firstChild; x; x = x.nextSibling) {
-      if (x.name !== 'Str') continue
-      const target = s.slice(x.from + 1, x.to - 1)
-      if (!target || target.startsWith('@')) continue
-      const p = bibRef(target)
-      if (seen.has(p)) continue
-      seen.add(p)
-      const txt = cachedText(p)
-      if (txt && (bibCall(txt) !== null || hasImportedBib(txt, seen))) { found = true; return false }
-    }
+    let src = n.node.firstChild
+    while (src && /^(Import|Include|Space|LineComment|BlockComment)$/.test(src.name)) src = src.nextSibling
+    if (!src || src.name !== 'Str') { found = true; return false } // dynamic include/import: leave to the user
+    const target = s.slice(src.from + 1, src.to - 1)
+    if (!target || target.startsWith('@')) return
+    const p = bibRef(target, folder)
+    if (seen.has(p)) return
+    seen.add(p)
+    const txt = bibReadSource(p)
+    if (txt === null) { found = true; return false } // uncached include: cannot verify safe
+    const nextFolder = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+    if (bibCall(txt) !== null || hasImportedBib(txt, nextFolder, seen)) { found = true; return false }
   } })
   return found
 }

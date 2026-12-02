@@ -10,7 +10,7 @@ async function bibliography(text, { folder = 'ch', staged = false, activeFile = 
   const source = fs.readFileSync('web/js/80-files-images.js', 'utf8'), live = { text }, editor = { text }
   const edit = (buf, from, to, insert) => { buf.text = buf.text.slice(0, from) + insert + buf.text.slice(to) }
   const c = vm.createContext({ typstParser, window: staged ? { changeSession: {} } : {}, docFolder: folder, activeFile, docRole: 'owner', shadow: '',
-    cachedText: p => files[p] || '',
+    cachedText: p => (Object.prototype.hasOwnProperty.call(files, p) ? files[p] : null),
     getT: () => editor.text, refTo: (p, d) => !d ? p : p.startsWith(d + '/') ? p.slice(d.length + 1) : '/' + p,
     ytext: { toString: () => live.text, delete: (at, n) => edit(live, at, at + n, ''), insert: (at, s) => edit(live, at, at, s) },
     ydoc: { transact: fn => fn() }, cm: { dispatch: ({ changes: { from, to, insert } }) => edit(editor, from, to, insert) } })
@@ -44,6 +44,9 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
   }
   const inc = '#include "refs.typ"\n= Body'
   assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
+  const nested = '#include "sub/a.typ"\n= Body'
+  assert.deepEqual((await bibliography(nested, { files: { 'ch/sub/a.typ': '#include "b.typ"', 'ch/sub/b.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: nested, editor: nested })
+  assert.deepEqual((await bibliography(nested, { files: {} }))('ch/x.bib'), { ok: false, live: nested, editor: nested }) // uncached include stays untouched
   assert.equal((await bibliography('#bibliography("a.bib")', { staged: true, activeFile: 'ch/mod.typ' }))('ch/x.bib').ok, false)
   const draft = (await bibliography('#bibliography("a.bib")', { staged: true }))('ch/x.bib') // a proposal edits through the editor, never the live text
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })

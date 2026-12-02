@@ -487,20 +487,25 @@ function defaultCiteBibPath() { // a .bib the document already reads, else any p
 }
 
 const zoteroNormDoi = d => String(d || '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').trim().toLowerCase()
-const zoteroBibLasts = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
-  const s = p.replace(/[{}]/g, '').trim(), comma = s.indexOf(',')
-  return (comma >= 0 ? s.slice(0, comma) : s.split(/\s+/).at(-1) || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
-}).filter(Boolean)
-const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one, else require title, year and author last names
+const zoteroNorm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
+const zoteroBibCreators = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
+  if (p.startsWith('{') && p.endsWith('}')) return [zoteroNorm(p), '']
+  const s = p.replace(/[{}]/g, '').trim(), parts = s.split(',').map(x => x.trim()).filter(Boolean)
+  if (parts.length > 1) return [zoteroNorm(parts.slice(0, -1).join(' ')), zoteroNorm(parts.at(-1))]
+  const w = s.split(/\s+/).filter(Boolean)
+  return [zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
+}).filter(([l, f]) => l || f)
+const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full creator match
   const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
   if (da && db) return da === db
-  const norm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(), year = x => String(x || '').match(/\d{4}/)?.[0] || ''
-  const ta = norm(entry.title), tb = norm(hit.title)
-  if (!ta || ta !== tb) return false
-  if (year(entry.year) && year(hit.year) && year(entry.year) !== year(hit.year)) return false
-  const la = zoteroBibLasts(entry.author)
-  const lb = Array.isArray(hit.author_lasts) ? hit.author_lasts.map(norm).filter(Boolean) : zoteroBibLasts(hit.author)
-  return la.length === lb.length && la.every((x, i) => x === lb[i])
+  const year = x => String(x || '').match(/\d{4}/)?.[0] || ''
+  const ta = zoteroNorm(entry.title), tb = zoteroNorm(hit.title), ya = year(entry.year), yb = year(hit.year)
+  if (!ta || ta !== tb || !ya || ya !== yb) return false
+  const ca = zoteroBibCreators(entry.author)
+  const cb = Array.isArray(hit.creators)
+    ? hit.creators.map(c => c.name ? [zoteroNorm(c.name), ''] : [zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([l, f]) => l || f)
+    : zoteroBibCreators(hit.author)
+  return ca.length > 0 && ca.length === cb.length && ca.every(([l, f], i) => l === cb[i][0] && f === cb[i][1])
 }
 
 function collectLocalCiteEntries() {
@@ -715,7 +720,6 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
 
   let searchTimer = 0
   let searchSeq = 0
-  let picking = false
   const runSearch = async () => {
     const q = inp.value.trim()
     state.query = q
@@ -747,15 +751,15 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
         const metaParts = [item.authors, item.year, item.library_name].filter(Boolean)
         if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
         b.onclick = async () => {
-          if (picking || b.disabled) return
-          picking = true
+          if (state.picking || b.disabled) return
+          state.picking = true
           b.disabled = true
           try {
             await onPick(item)
           } catch (err) {
             toast(err.message, null, null, 5000, 'error')
           } finally {
-            picking = false
+            state.picking = false
             b.disabled = false
           }
         }

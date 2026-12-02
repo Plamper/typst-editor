@@ -7250,7 +7250,7 @@ function mainAppend(line) { // add a line at the end of the document text throug
 }
 const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
 const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
-const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
+const bibRef = (r, folder = docFolder) => (r.startsWith('/') ? r : (folder ? folder + '/' : '') + r).split('/') // a quoted path as project path
   .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
 const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
 const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
@@ -7269,22 +7269,28 @@ function bibCall(s) { // the document's one unambiguous bibliography call: null 
   } })
   return found
 }
-function hasImportedBib(s, seen = new Set()) { // an imported/included local .typ file already declares a bibliography
-  if (typeof cachedText !== 'function') return false
+function bibReadSource(path) { // cached text of a project file, or null if it cannot be inspected
+  if (typeof fileCache !== 'undefined' && fileCache instanceof Map) return fileCache.has(path) ? cachedText(path) : null
+  if (typeof cachedText === 'function') { const txt = cachedText(path); return txt == null ? null : txt }
+  return null
+}
+function hasImportedBib(s, folder = docFolder, seen = new Set()) { // true if an imported/included file declares a bibliography or cannot be inspected
   let found = false
   typstParser.parse(s).iterate({ enter(n) {
     if (found) return false
     if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
-    for (let x = n.node.firstChild; x; x = x.nextSibling) {
-      if (x.name !== 'Str') continue
-      const target = s.slice(x.from + 1, x.to - 1)
-      if (!target || target.startsWith('@')) continue
-      const p = bibRef(target)
-      if (seen.has(p)) continue
-      seen.add(p)
-      const txt = cachedText(p)
-      if (txt && (bibCall(txt) !== null || hasImportedBib(txt, seen))) { found = true; return false }
-    }
+    let src = n.node.firstChild
+    while (src && /^(Import|Include|Space|LineComment|BlockComment)$/.test(src.name)) src = src.nextSibling
+    if (!src || src.name !== 'Str') { found = true; return false } // dynamic include/import: leave to the user
+    const target = s.slice(src.from + 1, src.to - 1)
+    if (!target || target.startsWith('@')) return
+    const p = bibRef(target, folder)
+    if (seen.has(p)) return
+    seen.add(p)
+    const txt = bibReadSource(p)
+    if (txt === null) { found = true; return false } // uncached include: cannot verify safe
+    const nextFolder = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+    if (bibCall(txt) !== null || hasImportedBib(txt, nextFolder, seen)) { found = true; return false }
   } })
   return found
 }
@@ -17226,20 +17232,25 @@ function defaultCiteBibPath() { // a .bib the document already reads, else any p
 }
 
 const zoteroNormDoi = d => String(d || '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').trim().toLowerCase()
-const zoteroBibLasts = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
-  const s = p.replace(/[{}]/g, '').trim(), comma = s.indexOf(',')
-  return (comma >= 0 ? s.slice(0, comma) : s.split(/\s+/).at(-1) || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
-}).filter(Boolean)
-const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one, else require title, year and author last names
+const zoteroNorm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
+const zoteroBibCreators = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
+  if (p.startsWith('{') && p.endsWith('}')) return [zoteroNorm(p), '']
+  const s = p.replace(/[{}]/g, '').trim(), parts = s.split(',').map(x => x.trim()).filter(Boolean)
+  if (parts.length > 1) return [zoteroNorm(parts.slice(0, -1).join(' ')), zoteroNorm(parts.at(-1))]
+  const w = s.split(/\s+/).filter(Boolean)
+  return [zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
+}).filter(([l, f]) => l || f)
+const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full creator match
   const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
   if (da && db) return da === db
-  const norm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(), year = x => String(x || '').match(/\d{4}/)?.[0] || ''
-  const ta = norm(entry.title), tb = norm(hit.title)
-  if (!ta || ta !== tb) return false
-  if (year(entry.year) && year(hit.year) && year(entry.year) !== year(hit.year)) return false
-  const la = zoteroBibLasts(entry.author)
-  const lb = Array.isArray(hit.author_lasts) ? hit.author_lasts.map(norm).filter(Boolean) : zoteroBibLasts(hit.author)
-  return la.length === lb.length && la.every((x, i) => x === lb[i])
+  const year = x => String(x || '').match(/\d{4}/)?.[0] || ''
+  const ta = zoteroNorm(entry.title), tb = zoteroNorm(hit.title), ya = year(entry.year), yb = year(hit.year)
+  if (!ta || ta !== tb || !ya || ya !== yb) return false
+  const ca = zoteroBibCreators(entry.author)
+  const cb = Array.isArray(hit.creators)
+    ? hit.creators.map(c => c.name ? [zoteroNorm(c.name), ''] : [zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([l, f]) => l || f)
+    : zoteroBibCreators(hit.author)
+  return ca.length > 0 && ca.length === cb.length && ca.every(([l, f], i) => l === cb[i][0] && f === cb[i][1])
 }
 
 function collectLocalCiteEntries() {
@@ -17454,7 +17465,6 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
 
   let searchTimer = 0
   let searchSeq = 0
-  let picking = false
   const runSearch = async () => {
     const q = inp.value.trim()
     state.query = q
@@ -17486,15 +17496,15 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
         const metaParts = [item.authors, item.year, item.library_name].filter(Boolean)
         if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
         b.onclick = async () => {
-          if (picking || b.disabled) return
-          picking = true
+          if (state.picking || b.disabled) return
+          state.picking = true
           b.disabled = true
           try {
             await onPick(item)
           } catch (err) {
             toast(err.message, null, null, 5000, 'error')
           } finally {
-            picking = false
+            state.picking = false
             b.disabled = false
           }
         }

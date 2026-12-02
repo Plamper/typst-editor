@@ -113,6 +113,8 @@ class _MockZotero:
             lines.append("  author = {" + " and ".join("{" + x["name"] + "}" if "name" in x else f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
         if data.get("publicationTitle"):
             lines.append(f"  journaltitle = {{{data['publicationTitle']}}}")
+        if data.get("DOI"):
+            lines.append(f"  doi = {{{data['DOI']}}}")
         if data.get("date"):
             lines.append(f"  date = {{{data['date']}}}")
         return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
@@ -123,7 +125,7 @@ class _MockZotero:
             since = req.headers.get("If-Modified-Since-Version", "")
             if since and int(since) >= self.live_version:
                 return httpx.Response(304)
-            rows = [{"key": k, "version": v["version"], "biblatex": self.render(v["data"])} for k, v in self.live.items()
+            rows = [{"key": k, "version": v["version"], "data": v["data"], "biblatex": self.render(v["data"])} for k, v in self.live.items()
                     if not v["data"]["deleted"] and (not col or col in v["data"].get("collections", []))]
             return httpx.Response(200, json=rows, headers={"Last-Modified-Version": str(self.live_version), "Total-Results": str(len(rows))})
         if req.method == "GET" and parts[2:] == ["items"]:
@@ -164,7 +166,7 @@ class _MockZotero:
             if parts[:2] == ["groups", "777"]:
                 return self.live_handler(req, parts, params)
             if path == "/items/new":
-                common = {"title": "", "creators": [], "date": "", "citationKey": "", "collections": [], "tags": [], "relations": {}}
+                common = {"title": "", "creators": [], "date": "", "DOI": "", "citationKey": "", "collections": [], "tags": [], "relations": {}}
                 return httpx.Response(200, json={"itemType": params["itemType"], **common,
                                                  **({"publicationTitle": ""} if params["itemType"] == "journalArticle" else {})})
             if len(parts) == 3 and parts[0] == "users" and parts[2] == "groups":
@@ -210,7 +212,7 @@ class _MockZotero:
                 pages = self.bib_pages[key]
                 start = int(params.get("start", "0"))
                 chunk = pages[start] if start < len(pages) else ""
-                rows = [{"key": f"I{abs(hash(chunk)) % 10**7:07d}", "version": ver, "biblatex": chunk}] if chunk else []
+                rows = [{"key": f"I{abs(hash(chunk)) % 10**7:07d}", "version": ver, "data": {"itemType": "journalArticle"}, "biblatex": chunk}] if chunk else []
                 return httpx.Response(
                     200,
                     json=rows,
@@ -1027,13 +1029,14 @@ def test_review_blockers_identity_exports_auth_races_baseline_and_reconcile(c, m
 
     async def edit_file_mid_push(*args, **kwargs):
         nonlocal writes
-        writes += 1
         res = await orig_patch(*args, **kwargs)
+        writes += 1
         project_files.write(pid, "col.bib", b"@article{knuth84, title={Reverted}}\n", "alice", force=True)
         return res
 
     monkeypatch.setattr(zotero_client, "patch_item", edit_file_mid_push)
     assert sync().status_code == 409 and writes == 1
+    assert (mock_zotero.live["LIVE0001"]["data"]["date"] == "1985") + (mock_zotero.live["LIVE0003"]["data"]["date"] == "1937") == 1
     monkeypatch.setattr(zotero_client, "patch_item", orig_patch)
     assert _force(c, pid, "col.bib").status_code == 200
 
@@ -1080,8 +1083,83 @@ def test_review_blockers_identity_exports_auth_races_baseline_and_reconcile(c, m
     assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "col.bib", "auto_sync": False}).status_code == 200
     assert asyncio.run(zotero_svc._sync(pid, "col.bib", "alice", background=True)) == {"skipped": True}
 
-    # 9. Citation deduplication refuses colliding works with same title+year but different authors/DOIs.
-    assert put_file(c, pid, "ed.bib", b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Other, Author},\n  year = {1984}\n}\n").status_code == 200
-    assert c.post(f"/api/projects/{pid}/zotero/cite", json={
-        "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "ed.bib",
-    }).status_code == 409
+    # 9. Citation deduplication refuses colliding works with same title+year but different authors/DOIs/first-names/missing year.
+    for bib_body in (
+        b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Other, Author},\n  year = {1984}\n}\n",
+        b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Knuth, Bob},\n  year = {1984}\n}\n",
+        b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Knuth, Donald E.}\n}\n",
+    ):
+        assert put_file(c, pid, "ed.bib", bib_body, force=True).status_code == 200
+        assert c.post(f"/api/projects/{pid}/zotero/cite", json={
+            "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "ed.bib",
+        }).status_code == 409
+
+
+def test_round2_blockers_malformed_rows_doi_swap_lossy_adopt_and_backoff(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Round2", "= Intro"))
+
+    # 1. Two works with identical title+year and different DOIs: swapping keys blocks instead of swapping DOIs.
+    mock_zotero.live["ED0001"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "ed1", "title": "Editorial", "DOI": "10.1/a",
+        "creators": [{"creatorType": "author", "lastName": "Smith", "firstName": "Alice"}],
+        "date": "2024", "collections": ["EDCOL"], "deleted": 0}}
+    mock_zotero.live["ED0002"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "ed2", "title": "Editorial", "DOI": "10.1/b",
+        "creators": [{"creatorType": "author", "lastName": "Smith", "firstName": "Bob"}],
+        "date": "2024", "collections": ["EDCOL"], "deleted": 0}}
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "ed.bib", "library_type": "group", "library_id": "777", "collection_key": "EDCOL",
+    }).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "ed.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "ed.bib"})  # noqa: E731
+    ver = mock_zotero.live_version
+    _set_file(c, pid, "ed.bib", lambda t: t.replace("@article{ed1,", "@article{TMP,").replace("@article{ed2,", "@article{ed1,").replace("@article{TMP,", "@article{ed2,"))
+    assert sync().status_code == 409 and mock_zotero.live_version == ver
+    assert mock_zotero.live["ED0001"]["data"]["DOI"] == "10.1/a"
+    assert _force(c, pid, "ed.bib").status_code == 200
+
+    # 2. Lost-PATCH recovery rejects lossy LaTeX edit AND rejects a key independently renamed in Zotero.
+    mock_zotero.live_version += 1
+    mock_zotero.live["ED0001"]["version"] = mock_zotero.live_version
+    _set_file(c, pid, "ed.bib", lambda t: t.replace("title = {Editorial}", r"title = {\emph{Editorial}}", 1))
+    assert sync().status_code == 409
+    assert _force(c, pid, "ed.bib").status_code == 200
+
+    mock_zotero.live_version += 1
+    mock_zotero.live["ED0001"]["version"] = mock_zotero.live_version
+    mock_zotero.live["ED0001"]["data"]["citationKey"] = "ed1_remote"
+    mock_zotero.live["ED0001"]["data"]["title"] = "Editorial Revised"
+    _set_file(c, pid, "ed.bib", lambda t: t.replace("title = {Editorial}", "title = {Editorial Revised}", 1))
+    assert sync().status_code == 409
+    assert _force(c, pid, "ed.bib").status_code == 200
+
+    # 3. Malformed export rows (no data/biblatex, truncated BibLaTeX, duplicate item ID) & truncated single item fail with 502.
+    before = c.get(f"/api/projects/{pid}/files/ed.bib").text
+    for bad_rows in (
+        [{"key": "BAD1"}],
+        [{"key": "BAD2", "version": 1, "data": {"itemType": "journalArticle"}, "biblatex": "@article{old, title={Abrupt"}],
+        [{"key": "DUP1", "version": 1, "data": {"itemType": "journalArticle"}, "biblatex": "@article{a, title={A}}"},
+         {"key": "DUP1", "version": 1, "data": {"itemType": "journalArticle"}, "biblatex": "@article{b, title={B}}"}],
+    ):
+        resp = httpx.Response(200, json=bad_rows, headers={"Last-Modified-Version": "99", "Total-Results": str(len(bad_rows))})
+        monkeypatch.setattr(zotero_client, "_http_client", lambda key, r=resp: httpx.AsyncClient(
+            base_url=zotero_client.API_BASE, transport=httpx.MockTransport(lambda req: r)))
+        assert _force(c, pid, "ed.bib").status_code == 502
+        assert c.get(f"/api/projects/{pid}/files/ed.bib").text == before
+
+    trunc_resp = httpx.Response(200, text="@article{old, title={Abrupt")
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, transport=httpx.MockTransport(lambda req: trunc_resp)))
+    assert c.get("/api/zotero/items/user/1001/ITEM0001").status_code == 502
+
+    # 4. Backoff header on a 200 response blocks subsequent upstream requests with 429.
+    backoff_resp = httpx.Response(200, json=[], headers={"Backoff": "30", "Total-Results": "0"})
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, transport=httpx.MockTransport(lambda req: backoff_resp)))
+    try:
+        assert c.get("/api/zotero/libraries").status_code == 200
+        assert c.get("/api/zotero/libraries").status_code == 429
+    finally:
+        zotero_client._backoff_until = 0.0
