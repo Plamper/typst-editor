@@ -55,7 +55,7 @@ def _load_creds(user: str) -> tuple[str, str, str]:
         raise HTTPException(400, "Connect your Zotero API key in Settings first")
     api_key = project_git.unseal(row["api_key_enc"])
     if not api_key:
-        raise HTTPException(401, "Stored Zotero API key could not be read - please reconnect in Settings")
+        raise zotero_client.KeyRejected(401, "Stored Zotero API key could not be read - please reconnect in Settings")
     return row["zotero_user_id"], row["zotero_username"], api_key
 
 
@@ -159,7 +159,7 @@ def _mapping(exported: dict[str, Any]) -> str:
 
 async def link_and_sync(project_id: str, user: str, *, path: str, library_type: str, library_id: str,
                         library_name: str = "", collection_key: str = "", collection_name: str = "",
-                        overwrite: bool = False) -> dict[str, Any]:
+                        overwrite: bool = False, version: str = "") -> dict[str, Any]:
     cleaned_path = _require_bib_path(path)
     await asyncio.to_thread(_require_project_edit, project_id, user)
     uid, uname, api_key = await asyncio.to_thread(_load_creds, user)
@@ -176,7 +176,8 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
     if len(payload) > MAX_BIB_TXT:
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
 
-    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, force=overwrite)
+    # overwrite with a version replaces only the file the user confirmed; a save since then wins with a 409
+    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, version_=version or None, force=overwrite and not version)
 
     def _record_link() -> None:
         with db.tx() as con:
@@ -218,6 +219,22 @@ def _link_state(project_id: str, path: str, user: str) -> tuple[dict[str, Any], 
     ver = f["version"] if f else ""
     pushing = lnk["direction"] == "both" and ver and ver != lnk["last_file_version"]
     return dict(lnk), ver, project_files.read(project_id, path).decode("utf-8", errors="replace") if pushing else ""
+
+
+def _check_link(project_id: str, path: str, link: dict[str, Any]) -> None:
+    """The link still exists as loaded and its member may still edit: their key only serves projects they work in."""
+    con = db.connect()
+    try:
+        now = con.execute("SELECT linked_by, library_type, library_id, collection_key FROM zotero_links WHERE project_id=? AND path=?",
+                          (project_id, path)).fetchone()
+        if not now or tuple(now) != (link["linked_by"], link["library_type"], link["library_id"], link["collection_key"]):
+            raise HTTPException(409, "The Zotero link of this file changed meanwhile - sync again")
+        member = con.execute("SELECT 1 FROM projects WHERE id=? AND owner=? UNION SELECT 1 FROM project_members "
+                             "WHERE project_id=? AND username=? AND role='editor'", (project_id, link["linked_by"], project_id, link["linked_by"])).fetchone()
+        if not member:
+            raise HTTPException(403, f"{link['linked_by']} can no longer edit this project - link the file again")
+    finally:
+        con.close()
 
 
 def _save_link(project_id: str, path: str, user: str, **cols: Any) -> None:
@@ -275,24 +292,34 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
     lt, lid, col = link["library_type"], link["library_id"], link["collection_key"]
     if not zotero_client.can_write(await asyncio.to_thread(_access, user), lt, lid):
         raise HTTPException(403, "Your Zotero API key has no write access to this library")
-    local = {e["key"]: e for e in zotero_bib.parse(text) if e["key"]}
+    def blocked(problems: list[str]) -> HTTPException:
+        return HTTPException(409, {"code": "push_blocked", "message": "Not synced to Zotero: " + "; ".join(problems[:5]), "version": version})
+    try:
+        entries = [e for e in zotero_bib.parse(text, strict=True) if e["key"]]
+    except ValueError as exc:  # read to the end of the file, the rest would look deleted
+        raise blocked([f"the file has an unclosed entry near: {exc}"]) from exc
+    local = {e["key"]: e for e in entries}
+    if len(local) < len(entries):
+        raise blocked(["a citation key is used twice in the file"])
     mapping: dict[str, dict[str, Any]] = json.loads(link["items"] or "{}")
     now = await zotero_client.export_biblatex(lt, lid, api_key, collection_key=col)
     by_item = {v["key"]: v for v in now["items"].values()}
     gone = {ck: m for ck, m in mapping.items() if ck not in local}
     problems: list[str] = []
-    edits: list[tuple[str, dict[str, Any], dict[str, Any], set[str]]] = []  # citekey, mapping, entry, changed fields
+    edits: list[tuple[str, dict[str, Any], dict[str, Any], set[str], dict[str, Any]]] = []  # citekey, mapping, entry, changed, base
     creates: list[dict[str, Any]] = []
     for ck, e in local.items():
         m = mapping.get(ck)
         if m and zotero_bib.digest(e) == m["h"]:
             continue
         if not m:
-            if ck in now["items"]:
-                continue  # already a Zotero item (added there meanwhile): Zotero's text wins
+            if ck in now["items"]:  # added in Zotero meanwhile: fine if it is this work, else neither side may win silently
+                if not _same(e, now["items"][ck]["biblatex"]):
+                    problems.append(f"@{ck} exists in Zotero as a different work")
+                continue
             old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same(e, by_item[gm["k"]]["biblatex"])), None)
             if old:
-                edits.append((ck, gone.pop(old), e, {"citationKey"}))
+                edits.append((ck, gone.pop(old), e, {"citationKey"}, e))
             else:
                 creates.append(e)
             continue
@@ -306,24 +333,28 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
             continue
         a, b = zotero_bib.plain(base), zotero_bib.plain(e)
         if changed := {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}:
-            edits.append((ck, m, e, changed))
+            edits.append((ck, m, e, changed, base))
     removes = []
     for ck, m in gone.items():
         if m["k"] not in by_item:
             continue  # removed in Zotero too
         if by_item[m["k"]]["version"] != m["v"]:
             problems.append(f"@{ck} was deleted here but changed in Zotero")
+        elif not col:  # a missing entry may be a slip in the text: Zotero data is only deleted in Zotero
+            problems.append(f"@{ck} was deleted here: delete it in Zotero")
         else:
             removes.append((ck, m))
     if not (edits or creates or removes or problems):
         return 0
 
-    current = await zotero_client.get_items(lt, lid, api_key, [m["k"] for _, m, _, _ in edits] + [m["k"] for _, m in removes])
+    current = await zotero_client.get_items(lt, lid, api_key, [m["k"] for _, m, _, _, _ in edits] + [m["k"] for _, m in removes])
     patches: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] = []  # citekey, mapping, fields, entry
-    for ck, m, e, changed in edits:
+    for ck, m, e, changed, base in edits:
         data = current.get(m["k"], {}).get("data", {})
         template = await zotero_client.item_template(str(data.get("itemType") or "document"), api_key)
-        fields, unknown = zotero_bib.to_zotero(e, template, changed - {"citationKey", *zotero_bib.CREATORS})
+        (was, was_unknown), (now_z, now_unknown) = zotero_bib.to_zotero(base, template), zotero_bib.to_zotero(e, template)
+        fields = {k: now_z.get(k, "") for k in was.keys() | now_z.keys() if was.get(k, "") != now_z.get(k, "")}  # by Zotero field: aliases never clash
+        unknown = sorted(n for n in {*was_unknown, *now_unknown} & changed)
         if unknown:
             problems.append(f"@{ck}: Zotero has no field for {', '.join(unknown)}")
         if types := changed & set(zotero_bib.CREATORS):
@@ -335,7 +366,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
         patches.append((ck, m, fields, e))
     for ck, m in removes:
         cols = current.get(m["k"], {}).get("data", {}).get("collections") or []
-        patches.append((ck, m, {"collections": [c for c in cols if c != col]} if col else {"deleted": 1}, None))
+        patches.append((ck, m, {"collections": [c for c in cols if c != col]}, None))
     new_items = []
     for e in creates:
         template = await zotero_client.item_template(zotero_bib.TYPES.get(e["type"], "document"), api_key)
@@ -347,7 +378,8 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
             item["citationKey"] = e["key"]
         new_items.append(item)
     if problems:
-        raise HTTPException(409, {"code": "push_blocked", "message": "Not synced to Zotero: " + "; ".join(problems[:5]), "version": version})
+        raise blocked(problems)
+    await asyncio.to_thread(_check_link, project_id, path, link)  # unlinked or the linker removed while we compared
 
     done = 0
     try:  # every finished write lands in the mapping: a later failure must not turn our own edits into conflicts
@@ -374,6 +406,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
 async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, text: str, *,
                      force: bool, background: bool, seen: str = "") -> dict[str, Any]:
     owner = link["linked_by"]  # a link always syncs with the key of the member who made it, whoever starts the sync
+    await asyncio.to_thread(_check_link, project_id, path, link)
     uid, _, api_key = await asyncio.to_thread(_load_creds, owner)
     if link["library_type"] == "user" and link["library_id"] != uid:
         raise HTTPException(403, f"The Zotero account of {owner} changed - link the file again")
@@ -401,6 +434,7 @@ async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any]
     if len(payload) > MAX_BIB_TXT:
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
     # The export took a network round trip: a save or rename meanwhile wins with a 409, never a silent overwrite.
+    await asyncio.to_thread(_check_link, project_id, path, link)
     written = await asyncio.to_thread(project_files.write, project_id, path, payload, user, version_=cur_ver or None)
     await asyncio.to_thread(_save_link, project_id, path, owner, last_version=int(exported["version"]), last_synced_at=now,
                             last_file_version=written["version"], items=_mapping(exported))
@@ -426,7 +460,7 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
         detail = exc.detail
         error = detail.get("code") if isinstance(detail, dict) and detail.get("code") == LOCAL_CHANGES else (
             str(detail.get("message")) if isinstance(detail, dict) else str(detail))
-        if await asyncio.to_thread(_set_error, project_id, path, owner, error, exc.status_code == 401):
+        if await asyncio.to_thread(_set_error, project_id, path, owner, error, isinstance(exc, zotero_client.KeyRejected)):
             await asyncio.to_thread(projects.notify, project_id)
         raise
     finally:

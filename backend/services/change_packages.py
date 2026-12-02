@@ -709,6 +709,8 @@ def accept(
                         )
                         updates.append((room, update, content))
                     else:
+                        if file["action"] == "rename" and name.lower().endswith(".bib"):  # a renamed Zotero link moves along
+                            con.execute("UPDATE zotero_links SET path=? WHERE project_id=? AND path=?", (name, project, file["path"]))
                         if file["action"] in ("delete", "rename"):
                             project_files.remove(con, project, file["path"], backups)
                         if content is not None:

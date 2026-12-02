@@ -732,6 +732,8 @@ def _migrate_v41(con: sqlite3.Connection) -> None:
                              ("zotero_links", "items", "TEXT NOT NULL DEFAULT '{}'")):
         if col not in _cols(con, table):
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            if col == "auto_sync":  # links made before the background sync existed: opt in, never surprise
+                con.execute("UPDATE zotero_links SET auto_sync=0")
 
 
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (

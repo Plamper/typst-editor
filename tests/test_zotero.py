@@ -111,6 +111,8 @@ class _MockZotero:
         lines = [f"  title = {{{data['title']}}}"]
         if data.get("creators"):
             lines.append("  author = {" + " and ".join(f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
+        if data.get("publicationTitle"):
+            lines.append(f"  journaltitle = {{{data['publicationTitle']}}}")
         if data.get("date"):
             lines.append(f"  date = {{{data['date']}}}")
         return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
@@ -670,14 +672,27 @@ def test_two_way_sync_writes_local_edits_to_zotero(c, mock_zotero):
     assert conflict.status_code == 409 and "@lamport1994 was changed in Zotero too" in conflict.json()["detail"]["message"]
     assert "LaTeX (local)" in text()
 
-    # Zotero's state wins on request; deleting an entry locally then moves the item to the Zotero trash.
+    # Zotero's state wins on request; a deleted entry, an unclosed brace or a same-key other work never deletes or overwrites.
     assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
     assert "LaTeX (Zotero)" in text()
-    _set_file(c, pid, "live.bib", lambda t: t[:t.index("@book{lamport1994")] + t[t.index("}\n", t.index("@book{lamport1994")) + 2:])
-    r = sync()
-    assert r.status_code == 200, r.text
-    assert mock_zotero.live["LIVE0002"]["data"]["deleted"] == 1
-    assert "lamport1994" not in text()
+    version = mock_zotero.live_version
+    for edit, why in ((lambda t: t[:t.index("@book{lamport1994")] + t[t.index("}\n", t.index("@book{lamport1994")) + 2:], "delete it in Zotero"),
+                      (lambda t: t.replace("title = {LaTeX (Zotero)}", "title = {LaTeX (Zotero)"), "unclosed entry"),
+                      (lambda t: t + "\n@misc{lamport1994, title = {Another}}\n", "used twice")):
+        _set_file(c, pid, "live.bib", edit)
+        r = sync()
+        assert r.status_code == 409 and why in r.json()["detail"]["message"], r.text
+        assert mock_zotero.live_version == version and not mock_zotero.live["LIVE0002"]["data"]["deleted"]
+        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+
+    # journaltitle -> journal is one Zotero field: the new value wins, nothing is cleared.
+    mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] = "Old Journal"
+    mock_zotero.live_version += 1
+    mock_zotero.live["LIVE0001"]["version"] = mock_zotero.live_version
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    _set_file(c, pid, "live.bib", lambda t: t.replace("journaltitle = {Old Journal}", "journal = {New Journal}"))
+    assert sync().status_code == 200
+    assert mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] == "New Journal"
 
 
 def test_cite_never_appends_to_a_linked_bib(c, mock_zotero):
@@ -745,3 +760,27 @@ def test_proposals_never_edit_a_pull_only_mirror(c, mock_zotero):
     blocked = propose("mirror.bib", "Literate Programming", "Literate Programming!")
     assert blocked.status_code == 409 and "mirrors a Zotero library" in blocked.json()["detail"]
     assert propose("live.bib", "{LaTeX}", "{LaTeX 2}").status_code == 200  # two-way: an accepted change reaches Zotero
+
+
+def test_a_removed_linker_lends_no_key_and_a_rename_by_proposal_keeps_the_link(c, mock_zotero):
+    register_user(c, "alice")
+    pid = project_of(c, make_doc(c, "Members", "= Intro"))
+    register_user(c, "bob")
+    login(c, "alice")
+    assert c.post(f"/api/projects/{pid}/members", json={"username": "bob", "role": "editor"}).status_code == 200
+    login(c, "bob")
+    mock_zotero.bib_pages["user:2002:"] = ["@book{bob2020,\n  title = {Private},\n  year = {2020}\n}\n"]
+    assert c.post("/api/zotero/connect", json={"api_key": "bob-key"}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "bob.bib", "library_type": "user", "library_id": "2002"}).status_code == 200
+    login(c, "alice")
+    assert c.delete(f"/api/projects/{pid}/members/bob").status_code == 200
+    r = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "bob.bib"})
+    assert r.status_code == 403 and "bob can no longer edit" in r.json()["detail"]
+
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "refs.bib", "library_type": "user", "library_id": "1001"}).status_code == 200
+    base = c.get(f"/api/projects/{pid}/files/refs.bib").text
+    package = c.post(f"/api/projects/{pid}/proposals", json={"title": "Rename", "files": [
+        {"kind": "file", "path": "refs.bib", "action": "rename", "target": "sources.bib", "base": base, "content": base}]}).json()
+    assert c.post(f"/api/projects/{pid}/proposals/{package['id']}/accept", json={"revision": package["revision"]}).status_code == 200
+    assert [x["path"] for x in _links(c, pid) if x["linked_by"] == "alice"] == ["sources.bib"]

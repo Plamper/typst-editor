@@ -319,7 +319,7 @@ async function openZoteroImport(project, folder = '', draft = null) {
   const lib = libs[+libSel.value], col = cols.find(c => c.key === colSel.value)
   let target = fileInp.value.trim().replace(/^\/+/, '') || defaultPath
   if (!target.toLowerCase().endsWith('.bib')) target += '.bib'
-  const link = overwrite => api('POST', `/api/projects/${project.id}/zotero/link`, {
+  const link = (overwrite, version = '') => api('POST', `/api/projects/${project.id}/zotero/link`, {
     path: target,
     library_type: lib.type,
     library_id: lib.id,
@@ -327,6 +327,7 @@ async function openZoteroImport(project, folder = '', draft = null) {
     collection_key: col ? col.key : '',
     collection_name: col ? col.name : '',
     overwrite,
+    version,
   })
   if (docProject === project.id && activeFile === target && tabDirty && !await flushTab()) return
   toast(t('zotero.importing'))
@@ -334,8 +335,9 @@ async function openZoteroImport(project, folder = '', draft = null) {
   try {
     try { res = await link(false) } catch (e) {
       if (e.status !== 409) throw e
+      const seen = (docProject === project.id && lastFiles.find(f => f.path === target)?.version) || project.files?.find(f => f.path === target)?.version || ''
       if (!await ask(t('zotero.overwriteConfirm', { path: target }), { noInput: true, ok: t('zotero.overwrite') })) return
-      res = await link(true)
+      res = await link(true, seen)
     }
   } catch (e) {
     toast(e.message)
@@ -518,7 +520,7 @@ async function openCitePicker() {
   const localEntries = collectLocalCiteEntries()
   const status = await loadZoteroStatus(false)
   if (!isStillCurrent()) return
-  let mode = localEntries.length || window.changeSession ? 'project' : (status?.connected ? 'zotero' : 'project')
+  let mode = localEntries.length || window.changeSession || window.suggestionDraft ? 'project' : (status?.connected ? 'zotero' : 'project')
 
   const body = el('div', 'mBody citePicker')
   const tabs = el('div', 'citeTabs')
@@ -527,7 +529,7 @@ async function openCitePicker() {
   tabProj.type = 'button'; tabProj.setAttribute('role', 'tab')
   const tabZot = el('button', 'citeTab', t('zotero.tabZotero'))
   tabZot.type = 'button'; tabZot.setAttribute('role', 'tab')
-  tabZot.disabled = !!window.changeSession // the cite would write the live .bib, past the change package
+  tabZot.disabled = !!(window.changeSession || window.suggestionDraft) // the cite would write the live .bib, past the proposal
   tabs.append(tabProj, tabZot)
 
   const pane = el('div', 'citePane')

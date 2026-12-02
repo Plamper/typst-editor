@@ -42,7 +42,7 @@ def _close(text: str, i: int, opener: str) -> int:
             if c == '"' and depth == 0:
                 return j + 1
             j += 1
-        return j
+        return -1
     closer = "}" if opener == "{" else ")"
     depth = 1
     while j < len(text) and depth:
@@ -53,11 +53,19 @@ def _close(text: str, i: int, opener: str) -> int:
         depth += c == opener
         depth -= c == closer
         j += 1
-    return j
+    return -1 if depth else j
 
 
-def parse(text: str) -> list[dict[str, Any]]:
-    """Entries as {type, key, fields} with raw field values (outer delimiters removed, '#' parts joined)."""
+def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
+    """Entries as {type, key, fields} with raw field values (outer delimiters removed, '#' parts joined).
+
+    strict: an unclosed entry or value raises ValueError instead of being read up to the end of the text."""
+    def close(t: str, at: int, opener: str) -> int:
+        end = _close(t, at, opener)
+        if end < 0 and strict:
+            raise ValueError(t[at - 40 if at > 40 else 0:at + 40].strip())
+        return len(t) if end < 0 else end
+
     out: list[dict[str, Any]] = []
     i = 0
     while (i := text.find("@", i)) >= 0:
@@ -65,7 +73,7 @@ def parse(text: str) -> list[dict[str, Any]]:
         if not m:
             i += 1
             continue
-        kind, end = m.group(1).lower(), _close(text, m.end() - 1, m.group(2))
+        kind, end = m.group(1).lower(), close(text, m.end() - 1, m.group(2))
         body = text[m.end():end - 1]
         i = end
         if kind in _SKIP:
@@ -82,7 +90,7 @@ def parse(text: str) -> list[dict[str, Any]]:
                 if j >= len(rest):
                     break
                 if rest[j] in '{"':
-                    k = _close(rest, j, rest[j])
+                    k = close(rest, j, rest[j])
                     parts.append(rest[j + 1:k - 1])
                 else:
                     k = j

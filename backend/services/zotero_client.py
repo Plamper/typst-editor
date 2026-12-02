@@ -50,12 +50,16 @@ def _clean_key(key: str, what: str) -> str:
     return k
 
 
+class KeyRejected(HTTPException):
+    """Zotero refused the key itself (401/403): revoked, deleted or missing rights; distinct from project permissions."""
+
+
 def _raise_upstream(resp: httpx.Response, context: str) -> None:
     code = resp.status_code
     if code == 401:
-        raise HTTPException(401, "Zotero API key is invalid or revoked")
+        raise KeyRejected(401, "Zotero API key is invalid or revoked")
     if code == 403:
-        raise HTTPException(403, f"Zotero API key lacks permission to access {context}")
+        raise KeyRejected(403, f"Zotero refused the API key for {context} (revoked or missing permission)")
     if code == 404:
         raise HTTPException(404, f"Zotero {context} not found")
     if code == 429:
@@ -239,6 +243,8 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
             if start == 0:
                 version = _parse_int_header(resp, "Last-Modified-Version", since_version)
                 total_results = _parse_int_header(resp, "Total-Results", 0)
+            elif _parse_int_header(resp, "Last-Modified-Version", version) != version:  # pages from two library states
+                raise HTTPException(409, "Zotero changed during the export - sync again")
             try:
                 rows = resp.json()
             except ValueError as exc:
@@ -248,6 +254,8 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
                 m = BIB_KEY_RE.search(chunk)
                 if not m:  # notes and attachments have no BibLaTeX form
                     continue
+                if m.group(1) in items:
+                    raise HTTPException(422, f"Two Zotero entries use the citation key @{m.group(1)} - give one another key in Zotero")
                 chunk_bytes = len(chunk.encode("utf-8"))
                 if total_bytes + chunk_bytes > MAX_BIB_TXT - 512:
                     raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit - sync a smaller collection instead")
@@ -380,7 +388,7 @@ async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *,
     if resp.status_code == 412:
         raise HTTPException(409, f"{context} changed in Zotero meanwhile - sync again")
     if resp.status_code == 403:
-        raise HTTPException(403, "Zotero API key has no write access to this library")
+        raise KeyRejected(403, "Zotero API key has no write access to this library")
     if resp.status_code >= 400:
         _raise_upstream(resp, context)
     return resp
