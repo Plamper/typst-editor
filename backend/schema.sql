@@ -286,7 +286,7 @@ CREATE TABLE IF NOT EXISTS zotero_links (
  auto_sync INTEGER NOT NULL DEFAULT 1,      -- background sync every few minutes
  direction TEXT NOT NULL DEFAULT 'pull',    -- 'pull' (Zotero -> file) or 'both' (local edits go to Zotero too)
  last_error TEXT NOT NULL DEFAULT '',
- items TEXT NOT NULL DEFAULT '{}',          -- JSON citekey -> {k: item key, v: item version, h: digest} of the last sync
+ items TEXT NOT NULL DEFAULT '',            -- JSON citekey -> {k: item key, v: item version, h: digest} of the last sync ('' = no baseline yet)
  PRIMARY KEY(project_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_zotero_links_project ON zotero_links(project_id);

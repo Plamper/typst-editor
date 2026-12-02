@@ -291,7 +291,7 @@ function paintProjects(box, shared) {
       if (zlink) {
         const spinning = !!window.isZoteroSyncing?.(p.id, name)
         const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '') + (spinning ? ' spinning' : '')), canSync = projectEditable(p) && !window.changeSession
-        badge.type = 'button'; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
+        badge.type = 'button'; badge.dataset.zoteroSync = p.id + ':' + name; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
         badge.title = (canSync ? t('zotero.syncNow') + ' · ' : '') + (window.zoteroLinkTitle?.(zlink) || ''); badge.setAttribute('aria-label', badge.title)
         badge.onclick = async e => { e.stopPropagation(); badge.classList.add('spinning'); try { await window.syncZoteroFile?.(p.id, name) } finally { badge.classList.remove('spinning') } }
         row.appendChild(badge)

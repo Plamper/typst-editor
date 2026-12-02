@@ -7253,20 +7253,38 @@ const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? ''
 const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
   .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
 const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
-function bibCall(s) { // the document's bibliography call (comments and raw text never count): null = none, false = one this editor cannot extend
-  let found = null
+const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
+function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
+  let found = null, count = 0
   typstParser.parse(s).iterate({ enter(n) {
-    if (found !== null) return false
     const callee = n.name === 'FuncCall' && n.node.firstChild
     if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
-    found = false
+    if (++count > 1) { found = false; return false } // more than one bibliography call: ambiguous
+    for (let p = n.node.parent; p; p = p.parent) if (BIB_SCOPE.test(p.name)) { found = false; return false }
     let arg = callee.nextSibling?.firstChild
     while (arg && (BIB_GAP.test(arg.name) || arg.name === 'Named')) arg = arg.nextSibling
     const strs = arg && arg.name !== 'Array' ? [arg] : []
     for (let x = arg?.name === 'Array' ? arg.firstChild : null; x; x = x.nextSibling) if (!BIB_GAP.test(x.name)) strs.push(x)
-    if (!strs.length || strs.some(x => x.name !== 'Str')) return false // an expression ("a" + ".bib"), a variable: the user extends it
-    found = { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
-    return false
+    found = (!strs.length || strs.some(x => x.name !== 'Str')) ? false : { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
+  } })
+  return found
+}
+function hasImportedBib(s, seen = new Set()) { // an imported/included local .typ file already declares a bibliography
+  if (typeof cachedText !== 'function') return false
+  let found = false
+  typstParser.parse(s).iterate({ enter(n) {
+    if (found) return false
+    if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
+    for (let x = n.node.firstChild; x; x = x.nextSibling) {
+      if (x.name !== 'Str') continue
+      const target = s.slice(x.from + 1, x.to - 1)
+      if (!target || target.startsWith('@')) continue
+      const p = bibRef(target)
+      if (seen.has(p)) continue
+      seen.add(p)
+      const txt = cachedText(p)
+      if (txt && (bibCall(txt) !== null || hasImportedBib(txt, seen))) { found = true; return false }
+    }
   } })
   return found
 }
@@ -7275,7 +7293,7 @@ function mainBibliography(path) { // Typst allows one bibliography per document:
   const staged = bibStaged()
   if (staged ? !!activeFile : (!ytext || docRole === 'reviewer')) return false
   const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
-  if (c === false) return false
+  if (c === false || (!c && hasImportedBib(s))) return false
   if (c && c.refs.some(r => bibRef(r) === path)) return true
   const [from, to, insert] = !c ? [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
     : c.arg.name === 'Str' ? [c.arg.from, c.arg.to, `(${s.slice(c.arg.from, c.arg.to)}, "${ref}")`] : [c.last.to, c.last.to, `, "${ref}"`]
@@ -14109,7 +14127,7 @@ function paintProjects(box, shared) {
       if (zlink) {
         const spinning = !!window.isZoteroSyncing?.(p.id, name)
         const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '') + (spinning ? ' spinning' : '')), canSync = projectEditable(p) && !window.changeSession
-        badge.type = 'button'; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
+        badge.type = 'button'; badge.dataset.zoteroSync = p.id + ':' + name; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
         badge.title = (canSync ? t('zotero.syncNow') + ' · ' : '') + (window.zoteroLinkTitle?.(zlink) || ''); badge.setAttribute('aria-label', badge.title)
         badge.onclick = async e => { e.stopPropagation(); badge.classList.add('spinning'); try { await window.syncZoteroFile?.(p.id, name) } finally { badge.classList.remove('spinning') } }
         row.appendChild(badge)
@@ -16998,7 +17016,7 @@ async function openZoteroImport(project, folder = '', draft = null) {
   const defaultPath = (folder ? folder + '/' : '') + 'references.bib'
   fileInp.type = 'text'; fileInp.maxLength = 240; fileInp.placeholder = t('zotero.targetFilePh')
   fileInp.value = draft?.path || defaultPath
-  let cols = [], userEditedName = !!draft, colReqSeq = 0
+  let cols = [], userEditedName = !!draft, colReqSeq = 0, dialogOpen = true
   fileInp.oninput = () => { userEditedName = true }
   const updateSuggestedName = () => {
     if (userEditedName) return
@@ -17012,10 +17030,10 @@ async function openZoteroImport(project, folder = '', draft = null) {
     colSel.replaceChildren(el('option', null, t('zotero.loadingCollections')))
     try {
       const r = await api('GET', `/api/zotero/libraries/${encodeURIComponent(lib.type)}/${encodeURIComponent(lib.id)}/collections`)
-      if (seq !== colReqSeq) return
+      if (!dialogOpen || seq !== colReqSeq) return
       cols = zoteroBuildCollectionTree(r.collections || [])
     } catch (e) {
-      if (seq !== colReqSeq) return
+      if (!dialogOpen || seq !== colReqSeq) return
       cols = []
       toast(e.message)
     }
@@ -17036,7 +17054,9 @@ async function openZoteroImport(project, folder = '', draft = null) {
   const asked = ask(t('zotero.importTitle'), { noInput: true, body, ok: t('zotero.importBtn') })
   loadCols(libs[+libSel.value], draft?.col || '')
   setTimeout(() => libSel.focus(), 20)
-  if (!await asked) return
+  const confirmed = await asked
+  dialogOpen = false
+  if (!confirmed) return
   const lib = libs[+libSel.value], col = cols.find(c => c.key === colSel.value)
   let target = fileInp.value.trim().replace(/^\/+/, '') || defaultPath
   if (!target.toLowerCase().endsWith('.bib')) target += '.bib'
@@ -17089,7 +17109,9 @@ async function syncZoteroFile(projectId, path, replace = false) { // replace: Zo
     const confirmed = async (head, version) => await ask(head, { noInput: true, danger: true, ok: t('zotero.overwrite') }) ? send({ force: true, version }) : null
     let res
     if (replace) { // the server only replaces the version the user saw when confirming
-      const version = (docProject === projectId && lastFiles.find(f => f.path === path)?.version) || projects.find(p => p.id === projectId)?.files?.find(f => f.path === path)?.version || ''
+      const readVer = () => (docProject === projectId && lastFiles.find(f => f.path === path)?.version) || projects.find(p => p.id === projectId)?.files?.find(f => f.path === path)?.version || ''
+      let version = readVer()
+      if (!version) { await sidebarFresh().catch(() => {}); version = readVer() }
       res = await confirmed(t('zotero.forceConfirm', { path }), version)
     } else {
       try {
@@ -17102,6 +17124,7 @@ async function syncZoteroFile(projectId, path, replace = false) { // replace: Zo
       }
     }
     if (!res) return
+    zoteroSyncing.delete(key)
     await sidebarFresh()
     if (res.unchanged) {
       toast(t('zotero.upToDate'))
@@ -17115,10 +17138,12 @@ async function syncZoteroFile(projectId, path, replace = false) { // replace: Zo
     }
     toast(t(res.pushed ? 'zotero.syncedPushed' : 'zotero.synced', { n: res.item_count, pushed: res.pushed, path: res.path }))
   } catch (e) {
+    zoteroSyncing.delete(key)
     sidebarFresh().catch(() => {})
     toast(e.message, null, null, 5000, 'error')
   } finally {
     zoteroSyncing.delete(key)
+    document.querySelectorAll('.zoteroBadge.spinning').forEach(b => { if (b.dataset.zoteroSync === key) b.classList.remove('spinning') })
     window.syncZoteroToolbarState?.()
   }
 }
@@ -17200,9 +17225,21 @@ function defaultCiteBibPath() { // a .bib the document already reads, else any p
   return used
 }
 
-const zoteroSameWork = (entry, hit) => { // same citekey, title and year: the closest check the project text allows
+const zoteroNormDoi = d => String(d || '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').trim().toLowerCase()
+const zoteroBibLasts = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
+  const s = p.replace(/[{}]/g, '').trim(), comma = s.indexOf(',')
+  return (comma >= 0 ? s.slice(0, comma) : s.split(/\s+/).at(-1) || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
+}).filter(Boolean)
+const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one, else require title, year and author last names
+  const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
+  if (da && db) return da === db
   const norm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(), year = x => String(x || '').match(/\d{4}/)?.[0] || ''
-  return norm(entry.title) === norm(hit.title) && (!year(entry.year) || !year(hit.year) || year(entry.year) === year(hit.year))
+  const ta = norm(entry.title), tb = norm(hit.title)
+  if (!ta || ta !== tb) return false
+  if (year(entry.year) && year(hit.year) && year(entry.year) !== year(hit.year)) return false
+  const la = zoteroBibLasts(entry.author)
+  const lb = Array.isArray(hit.author_lasts) ? hit.author_lasts.map(norm).filter(Boolean) : zoteroBibLasts(hit.author)
+  return la.length === lb.length && la.every((x, i) => x === lb[i])
 }
 
 function collectLocalCiteEntries() {
@@ -17214,6 +17251,7 @@ function collectLocalCiteEntries() {
         title: bibField(e, 'title')?.value || '',
         author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '',
         year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '',
+        doi: bibField(e, 'doi')?.value || '',
         path: f.path,
       }))
     }
@@ -17416,6 +17454,7 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
 
   let searchTimer = 0
   let searchSeq = 0
+  let picking = false
   const runSearch = async () => {
     const q = inp.value.trim()
     state.query = q
@@ -17447,13 +17486,16 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
         const metaParts = [item.authors, item.year, item.library_name].filter(Boolean)
         if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
         b.onclick = async () => {
-          if (b.disabled) return
+          if (picking || b.disabled) return
+          picking = true
           b.disabled = true
           try {
             await onPick(item)
           } catch (err) {
-            b.disabled = false
             toast(err.message, null, null, 5000, 'error')
+          } finally {
+            picking = false
+            b.disabled = false
           }
         }
         list.appendChild(b)
@@ -17507,15 +17549,22 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
-        const before = getT(), exists = parseBib(before).some(e => e.key === res.key)
-        if (!exists) {
+        const before = getT(), existing = parseBib(before).find(e => e.key === res.key)
+        if (existing) {
+          const incoming = parseBib(res.biblatex)[0]
+          const meta = e => ({ title: bibField(e, 'title')?.value || '', author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '', year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })
+          if (!incoming || !zoteroSameWork(meta(existing), meta(incoming))) {
+            toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error')
+            return
+          }
+        } else {
           const add = (before.trim() ? (before.endsWith('\n') ? '\n' : '\n\n') : '') + res.biblatex.trim() + '\n'
           if (new TextEncoder().encode(before + add).length > 200000) { toast(t('docs.maxKb')); return } // global modules save at most 200 KB
           bibSelected = parseBib(before).length
           replaceBib(before.length, before.length, add)
         }
         window.refreshBibAfterSync?.(res.key)
-        toast(t(exists ? 'zotero.bibEntryExists' : 'zotero.citedAdded', { key: res.key, path: bibPath }))
+        toast(t(existing ? 'zotero.bibEntryExists' : 'zotero.citedAdded', { key: res.key, path: bibPath }))
         return
       }
       if (docProject === snap.project && activeFile === snap.file && tabDirty) {

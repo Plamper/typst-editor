@@ -454,20 +454,38 @@ const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? ''
 const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
   .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
 const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
-function bibCall(s) { // the document's bibliography call (comments and raw text never count): null = none, false = one this editor cannot extend
-  let found = null
+const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
+function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
+  let found = null, count = 0
   typstParser.parse(s).iterate({ enter(n) {
-    if (found !== null) return false
     const callee = n.name === 'FuncCall' && n.node.firstChild
     if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
-    found = false
+    if (++count > 1) { found = false; return false } // more than one bibliography call: ambiguous
+    for (let p = n.node.parent; p; p = p.parent) if (BIB_SCOPE.test(p.name)) { found = false; return false }
     let arg = callee.nextSibling?.firstChild
     while (arg && (BIB_GAP.test(arg.name) || arg.name === 'Named')) arg = arg.nextSibling
     const strs = arg && arg.name !== 'Array' ? [arg] : []
     for (let x = arg?.name === 'Array' ? arg.firstChild : null; x; x = x.nextSibling) if (!BIB_GAP.test(x.name)) strs.push(x)
-    if (!strs.length || strs.some(x => x.name !== 'Str')) return false // an expression ("a" + ".bib"), a variable: the user extends it
-    found = { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
-    return false
+    found = (!strs.length || strs.some(x => x.name !== 'Str')) ? false : { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
+  } })
+  return found
+}
+function hasImportedBib(s, seen = new Set()) { // an imported/included local .typ file already declares a bibliography
+  if (typeof cachedText !== 'function') return false
+  let found = false
+  typstParser.parse(s).iterate({ enter(n) {
+    if (found) return false
+    if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
+    for (let x = n.node.firstChild; x; x = x.nextSibling) {
+      if (x.name !== 'Str') continue
+      const target = s.slice(x.from + 1, x.to - 1)
+      if (!target || target.startsWith('@')) continue
+      const p = bibRef(target)
+      if (seen.has(p)) continue
+      seen.add(p)
+      const txt = cachedText(p)
+      if (txt && (bibCall(txt) !== null || hasImportedBib(txt, seen))) { found = true; return false }
+    }
   } })
   return found
 }
@@ -476,7 +494,7 @@ function mainBibliography(path) { // Typst allows one bibliography per document:
   const staged = bibStaged()
   if (staged ? !!activeFile : (!ytext || docRole === 'reviewer')) return false
   const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
-  if (c === false) return false
+  if (c === false || (!c && hasImportedBib(s))) return false
   if (c && c.refs.some(r => bibRef(r) === path)) return true
   const [from, to, insert] = !c ? [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
     : c.arg.name === 'Str' ? [c.arg.from, c.arg.to, `(${s.slice(c.arg.from, c.arg.to)}, "${ref}")`] : [c.last.to, c.last.to, `, "${ref}"`]

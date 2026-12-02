@@ -30,6 +30,8 @@ _ACCENT_RE = re.compile(r"\\([\"'`^~=.]|[cvuHr](?=[\s{]))\s*\{?\s*([A-Za-z])\s*\
 _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\aa": "å", r"\AA": "Å", r"\ae": "æ", r"\AE": "Æ", r"\l": "ł", r"\L": "Ł",
             r"\textbackslash": "\\", r"\&": "&", r"\%": "%", r"\$": "$", r"\#": "#", r"\_": "_", r"\{": "\x00", r"\}": "\x01"}
 _SPECIAL_RE = re.compile("|".join(re.escape(k) + (r"(?![A-Za-z])" if k[-1].isalpha() else "") for k in sorted(_SPECIAL, key=len, reverse=True)))
+_LOSSY_SPECIAL = {**_SPECIAL, r"\textbackslash": "\x02", r"\$": "\x03"}
+_LOSSY_RE = re.compile(r"\\[A-Za-z]+|\\[^A-Za-z\s]|\\$|\$")
 
 
 def _close(text: str, i: int, opener: str) -> int:
@@ -51,7 +53,7 @@ def _close(text: str, i: int, opener: str) -> int:
                 return j + 1
             j += 1
         return -1
-    depth, bdepth = 1, 0
+    depth, bdepth, in_quote = 1, 0, False
     while j < len(text) and depth:
         c = text[j]
         if c == "\\":
@@ -64,14 +66,16 @@ def _close(text: str, i: int, opener: str) -> int:
                 bdepth -= 1
                 if bdepth < 0:
                     return -1
-            elif bdepth == 0:
+            elif c == '"' and bdepth == 0:
+                in_quote = not in_quote
+            elif bdepth == 0 and not in_quote:
                 depth += c == "("
                 depth -= c == ")"
         else:
             depth += c == "{"
             depth -= c == "}"
         j += 1
-    return -1 if depth or bdepth else j
+    return -1 if depth or bdepth or in_quote else j
 
 
 def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
@@ -173,6 +177,13 @@ def decode(value: str) -> str:
     s = re.sub(r"\\([A-Za-z]+)\s?", r"\1", s)  # logos and the like (\TeX) keep their name
     s = s.replace("{", "").replace("}", "").replace("\x00", "{").replace("\x01", "}").replace("~", "\u00a0")
     return unicodedata.normalize("NFC", re.sub(r"[ \t\r\n]+", " ", s).strip())
+
+
+def lossy(value: str) -> bool:
+    """True when pushing `value` to Zotero plain text would silently drop LaTeX commands or math."""
+    s = _SPECIAL_RE.sub(lambda m: _LOSSY_SPECIAL[m.group(0)], value)
+    s = _ACCENT_RE.sub(lambda m: m.group(2) + _ACCENT[m.group(1)], s)
+    return bool(_LOSSY_RE.search(s))
 
 
 def _split_top(value: str, sep: str) -> list[str]:

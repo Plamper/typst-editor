@@ -729,7 +729,7 @@ def _migrate_v41(con: sqlite3.Connection) -> None:
                              ("zotero_links", "auto_sync", "INTEGER NOT NULL DEFAULT 1"),
                              ("zotero_links", "direction", "TEXT NOT NULL DEFAULT 'pull'"),
                              ("zotero_links", "last_error", "TEXT NOT NULL DEFAULT ''"),
-                             ("zotero_links", "items", "TEXT NOT NULL DEFAULT '{}'")):
+                             ("zotero_links", "items", "TEXT NOT NULL DEFAULT ''")):
         if col not in _cols(con, table):
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
             if col == "auto_sync":  # links made before the background sync existed: opt in, never surprise

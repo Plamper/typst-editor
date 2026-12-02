@@ -118,11 +118,13 @@ class _MockZotero:
         return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
 
     def live_handler(self, req: httpx.Request, parts: list[str], params: dict[str, str]) -> httpx.Response:
-        if req.method == "GET" and parts[2:] == ["items", "top"]:
+        col = parts[3] if len(parts) == 6 and parts[2] == "collections" and parts[4:] == ["items", "top"] else ""
+        if req.method == "GET" and (parts[2:] == ["items", "top"] or col):
             since = req.headers.get("If-Modified-Since-Version", "")
             if since and int(since) >= self.live_version:
                 return httpx.Response(304)
-            rows = [{"key": k, "version": v["version"], "biblatex": self.render(v["data"])} for k, v in self.live.items() if not v["data"]["deleted"]]
+            rows = [{"key": k, "version": v["version"], "biblatex": self.render(v["data"])} for k, v in self.live.items()
+                    if not v["data"]["deleted"] and (not col or col in v["data"].get("collections", []))]
             return httpx.Response(200, json=rows, headers={"Last-Modified-Version": str(self.live_version), "Total-Results": str(len(rows))})
         if req.method == "GET" and parts[2:] == ["items"]:
             rows = [{"key": k, "version": self.live[k]["version"], "data": self.live[k]["data"]} for k in params["itemKey"].split(",")]
@@ -207,15 +209,12 @@ class _MockZotero:
                         return httpx.Response(304, headers={"Last-Modified-Version": str(ver)})
                 pages = self.bib_pages[key]
                 start = int(params.get("start", "0"))
-                limit = int(params.get("limit", "100"))
-                page_idx = start // max(limit, 1)
-                chunk = pages[page_idx] if page_idx < len(pages) else ""
-                total = len(pages) * limit if len(pages) > 1 else 1
+                chunk = pages[start] if start < len(pages) else ""
                 rows = [{"key": f"I{abs(hash(chunk)) % 10**7:07d}", "version": ver, "biblatex": chunk}] if chunk else []
                 return httpx.Response(
                     200,
                     json=rows,
-                    headers={"Last-Modified-Version": str(ver), "Total-Results": str(total)},
+                    headers={"Last-Modified-Version": str(ver), "Total-Results": str(len(pages))},
                 )
 
             return httpx.Response(404, text=f"Unhandled path {path}")
@@ -225,6 +224,11 @@ class _MockZotero:
 
 def _links(c, pid) -> list[dict[str, Any]]:
     return [{"path": f["path"], **f["zotero"]} for f in c.get(f"/api/projects/{pid}").json()["files"] if "zotero" in f]
+
+
+def _force(c, pid, path):
+    ver = c.get(f"/api/projects/{pid}/files/{path}").headers["X-File-Version"]
+    return c.post(f"/api/projects/{pid}/zotero/sync", json={"path": path, "force": True, "version": ver})
 
 
 @pytest.fixture()
@@ -379,7 +383,9 @@ def test_link_sync_304_conflict_and_pagination(c, mock_zotero):
     assert s3.json()["detail"]["code"] == "local_changes"
     assert _links(c, pid)[0]["last_error"] == "local_changes"  # the sidebar shows the paused sync
 
-    s4 = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "bib/thesis.bib", "force": True})
+    # force=True without a version is rejected; passing the seen version succeeds.
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "bib/thesis.bib", "force": True}).status_code == 409
+    s4 = _force(c, pid, "bib/thesis.bib")
     assert s4.status_code == 200, s4.text
     assert "LaTeX 2e" in c.get(f"/api/projects/{pid}/files/bib/thesis.bib").text
     assert _links(c, pid)[0]["last_error"] == ""
@@ -611,7 +617,7 @@ def test_background_sync_pulls_pauses_on_local_edits_and_shows_key_errors(c, moc
     assert _links(c, pid)[0]["last_error"] == zotero_svc.LOCAL_CHANGES
 
     del mock_zotero.keys["alice-key"]  # key revoked on zotero.org
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "refs.bib", "force": True}).status_code == 401
+    assert _force(c, pid, "refs.bib").status_code == 401
     assert "invalid" in c.get("/api/zotero/status").json()["key_error"]
     assert "invalid" in _links(c, pid)[0]["last_error"]
 
@@ -673,7 +679,7 @@ def test_two_way_sync_writes_local_edits_to_zotero(c, mock_zotero):
     assert "LaTeX (local)" in text()
 
     # Zotero's state wins on request; a deleted entry, an unclosed brace or a same-key other work never deletes or overwrites.
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    assert _force(c, pid, "live.bib").status_code == 200
     assert "LaTeX (Zotero)" in text()
     version = mock_zotero.live_version
     for edit, why in ((lambda t: t[:t.index("@book{lamport1994")] + t[t.index("\n}\n", t.index("@book{lamport1994")) + 3:], "delete it in Zotero"),
@@ -683,13 +689,13 @@ def test_two_way_sync_writes_local_edits_to_zotero(c, mock_zotero):
         r = sync()
         assert r.status_code == 409 and why in r.json()["detail"]["message"], r.text
         assert mock_zotero.live_version == version and not mock_zotero.live["LIVE0002"]["data"]["deleted"]
-        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+        assert _force(c, pid, "live.bib").status_code == 200
 
     # journaltitle -> journal is one Zotero field: the new value wins, nothing is cleared.
     mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] = "Old Journal"
     mock_zotero.live_version += 1
     mock_zotero.live["LIVE0001"]["version"] = mock_zotero.live_version
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    assert _force(c, pid, "live.bib").status_code == 200
     _set_file(c, pid, "live.bib", lambda t: t.replace("journaltitle = {Old Journal}", "journal = {New Journal}"))
     assert sync().status_code == 200
     assert mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] == "New Journal"
@@ -735,7 +741,7 @@ def test_a_library_too_large_for_one_file_is_refused_not_cut(c, mock_zotero, mon
     register_user(c, "alice")
     assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
     pid = project_of(c, make_doc(c, "Big", "= Intro"))
-    monkeypatch.setattr(zotero_client, "MAX_EXPORT_ITEMS", 100)  # the mock collection spans two pages of 100
+    monkeypatch.setattr(zotero_client, "MAX_EXPORT_ITEMS", 1)  # the mock collection has 2 items across 2 pages
     r = c.post(f"/api/projects/{pid}/zotero/link", json={
         "path": "big.bib", "library_type": "user", "library_id": "1001", "collection_key": "COLROOT1",
     })
@@ -798,7 +804,7 @@ def test_slips_and_a_disconnect_mid_push_write_nothing_more(c, mock_zotero, monk
     r = sync()
     assert r.status_code == 409 and "title =" in r.json()["detail"]["message"]
     assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX"
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    assert _force(c, pid, "live.bib").status_code == 200
 
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Literate Programming}", "{Literate Programming 2}").replace("{LaTeX}", "{LaTeX 2}"))
     patch = zotero_client.patch_item
@@ -851,7 +857,7 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
         _set_file(c, pid, "live.bib", slip)
         assert sync().status_code == 409
         assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX" and mock_zotero.live["LIVE0002"]["data"]["date"] == "1994"
-        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+        assert _force(c, pid, "live.bib").status_code == 200
 
     create = zotero_client.create_items
 
@@ -917,7 +923,7 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
     mock_zotero.live["LIVE0001"]["data"]["publicationTitle"] = "J1"
     mock_zotero.live_version += 1
     mock_zotero.live["LIVE0001"]["version"] = mock_zotero.live_version
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+    assert _force(c, pid, "live.bib").status_code == 200
     ver = mock_zotero.live_version
     for slip in (
         lambda t: t.replace("title = {LaTeX},", "title = {LaTeX}},"),
@@ -925,14 +931,16 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
         lambda t: t.replace("@book{lamport1994,", "@book{,"),
         lambda t: t.replace("journaltitle = {J1}", "journaltitle = {J1}, journal = {J2}"),
         lambda t: t.replace("date = {1994}", "date = {1994}, year = {19}"),
+        lambda t: t.replace("title = {LaTeX}", r"title = {Spin of $\alpha$}"),
+        lambda t: t.replace("title = {LaTeX}", r"title = {\emph{LaTeX}}"),
     ):
         _set_file(c, pid, "live.bib", slip)
         assert sync().status_code == 409
         assert mock_zotero.live_version == ver
-        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+        assert _force(c, pid, "live.bib").status_code == 200
 
-    # Parenthesized entry with ')' inside a braced value parses cleanly, and 3-part names keep their suffix.
-    entries = zotero_bib.parse("@book(k, title = {1) First}, author = {Smith, Jr., John})", strict=True)
+    # Parenthesized entry with ')' inside braced/quoted values parses cleanly, and 3-part names keep their suffix.
+    entries = zotero_bib.parse('@book(k, title = "1) First", author = {Smith, Jr., John})', strict=True)
     assert entries == [{"type": "book", "key": "k", "fields": {"title": "1) First", "author": "Smith, Jr., John"}}]
     assert zotero_bib.names(entries[0]["fields"]["author"], "author") == [
         {"creatorType": "author", "lastName": "Smith, Jr.", "firstName": "John"}
@@ -944,3 +952,136 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
     register_user(c, "grace")
     assert c.post("/api/zotero/connect", json={"api_key": "grp-only"}).status_code == 200
     assert [x["type"] for x in c.get("/api/zotero/libraries").json()["libraries"]] == ["group"]
+
+
+def test_review_blockers_identity_exports_auth_races_baseline_and_reconcile(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    register_user(c, "bob")
+    login(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Review", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/members", json={"username": "bob", "role": "editor"}).status_code == 200
+
+    # 1. Swapping citation keys of two same-type items blocks instead of cross-patching Zotero items.
+    mock_zotero.live["LIVE0003"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "turing1936", "title": "On Computable Numbers",
+        "creators": [{"creatorType": "author", "lastName": "Turing", "firstName": "Alan"}],
+        "date": "1936", "collections": ["COL1"], "deleted": 0}}
+    mock_zotero.live["LIVE0001"]["data"]["collections"] = ["COL1"]
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "col.bib", "library_type": "group", "library_id": "777", "collection_key": "COL1",
+    }).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "col.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "col.bib"})  # noqa: E731
+    ver = mock_zotero.live_version
+    _set_file(c, pid, "col.bib", lambda t: t.replace("knuth1984", "TMPKEY").replace("turing1936", "knuth1984").replace("TMPKEY", "turing1936"))
+    assert sync().status_code == 409 and mock_zotero.live_version == ver
+    assert _force(c, pid, "col.bib").status_code == 200
+
+    # Rename + title edit in a collection blocks instead of detaching old item and creating a duplicate.
+    _set_file(c, pid, "col.bib", lambda t: t.replace("knuth1984", "knuth84").replace("Literate Programming", "Lit Prog"))
+    assert sync().status_code == 409 and mock_zotero.live_version == ver and "COL1" in mock_zotero.live["LIVE0001"]["data"]["collections"]
+    assert _force(c, pid, "col.bib").status_code == 200
+
+    # 2. Lost PATCH response (field edit AND key rename) reconciles cleanly on next sync when Zotero matches.
+    orig_patch = zotero_client.patch_item
+
+    async def lost_patch(*args, **kwargs):
+        await orig_patch(*args, **kwargs)
+        raise HTTPException(504, "Zotero timed out - try again")
+
+    monkeypatch.setattr(zotero_client, "patch_item", lost_patch)
+    _set_file(c, pid, "col.bib", lambda t: t.replace("Literate Programming", "Literate Programming 2"))
+    assert sync().status_code == 504
+    monkeypatch.setattr(zotero_client, "patch_item", orig_patch)
+    r = sync()
+    assert r.status_code == 200 and r.json()["pushed"] == 0 and mock_zotero.live["LIVE0001"]["data"]["title"] == "Literate Programming 2"
+
+    monkeypatch.setattr(zotero_client, "patch_item", lost_patch)
+    _set_file(c, pid, "col.bib", lambda t: t.replace("knuth1984", "knuth84"))
+    assert sync().status_code == 504
+    monkeypatch.setattr(zotero_client, "patch_item", orig_patch)
+    assert sync().status_code == 200 and mock_zotero.live["LIVE0001"]["data"]["citationKey"] == "knuth84"
+
+    # 3. Revoking initiating editor Bob mid-push stops subsequent writes.
+    _set_file(c, pid, "col.bib", lambda t: t.replace("Literate Programming 2", "LP 3").replace("On Computable Numbers", "OCN 2"))
+
+    async def kick_bob(*args, **kwargs):
+        res = await orig_patch(*args, **kwargs)
+        with db.tx() as con:
+            con.execute("DELETE FROM project_members WHERE project_id=? AND username='bob'", (pid,))
+        return res
+
+    monkeypatch.setattr(zotero_client, "patch_item", kick_bob)
+    login(c, "bob")
+    assert sync().status_code in (403, 404)
+    monkeypatch.setattr(zotero_client, "patch_item", orig_patch)
+    titles = (mock_zotero.live["LIVE0001"]["data"]["title"], mock_zotero.live["LIVE0003"]["data"]["title"])
+    assert (titles[0] == "LP 3") + (titles[1] == "OCN 2") == 1
+    login(c, "alice")
+    assert _force(c, pid, "col.bib").status_code == 200
+
+    # 4. File edited mid-push stops outbound PATCHes before sending stale text.
+    _set_file(c, pid, "col.bib", lambda t: t.replace("{1984}", "{1985}").replace("{1936}", "{1937}"))
+    writes = 0
+
+    async def edit_file_mid_push(*args, **kwargs):
+        nonlocal writes
+        writes += 1
+        res = await orig_patch(*args, **kwargs)
+        project_files.write(pid, "col.bib", b"@article{knuth84, title={Reverted}}\n", "alice", force=True)
+        return res
+
+    monkeypatch.setattr(zotero_client, "patch_item", edit_file_mid_push)
+    assert sync().status_code == 409 and writes == 1
+    monkeypatch.setattr(zotero_client, "patch_item", orig_patch)
+    assert _force(c, pid, "col.bib").status_code == 200
+
+    # 5. Disconnecting during link_and_sync aborts without writing the file or link.
+    orig_export = zotero_client.export_biblatex
+
+    async def disconnect_during_export(*args, **kwargs):
+        res = await orig_export(*args, **kwargs)
+        with db.tx() as con:
+            con.execute("DELETE FROM zotero_accounts WHERE username='alice'")
+        return res
+
+    monkeypatch.setattr(zotero_client, "export_biblatex", disconnect_during_export)
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "leaked.bib", "library_type": "user", "library_id": "1001"}).status_code == 409
+    assert c.get(f"/api/projects/{pid}/files/leaked.bib").status_code == 404
+    monkeypatch.setattr(zotero_client, "export_biblatex", orig_export)
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+
+    # 6. Malformed export (object instead of array, or missing Total-Results) returns 502 and never wipes the mirror.
+    before_text = c.get(f"/api/projects/{pid}/files/col.bib").text
+    for bad_resp in (
+        httpx.Response(200, json={}, headers={"Last-Modified-Version": "99", "Total-Results": "0"}),
+        httpx.Response(200, json=[], headers={"Last-Modified-Version": "99"}),
+    ):
+        monkeypatch.setattr(zotero_client, "_http_client", lambda key, r=bad_resp: httpx.AsyncClient(
+            base_url=zotero_client.API_BASE, transport=httpx.MockTransport(lambda req: r)))
+        assert _force(c, pid, "col.bib").status_code == 502
+        assert c.get(f"/api/projects/{pid}/files/col.bib").text == before_text
+
+    # Restore mock transport for remaining checks.
+    transport = mock_zotero.build_transport()
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, headers={"Zotero-API-Version": "3", "Zotero-API-Key": key}, transport=transport))
+
+    # 7. Upgraded v40 link (items='') cannot enable two-way until synced once, and sync refreshes baseline instead of 304.
+    with db.tx() as con:
+        con.execute("UPDATE zotero_links SET items='', direction='pull' WHERE project_id=? AND path='col.bib'", (pid,))
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "col.bib", "direction": "both"}).status_code == 409
+    refreshed = sync()
+    assert refreshed.status_code == 200 and refreshed.json()["unchanged"] is False
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "col.bib", "direction": "both"}).status_code == 200
+
+    # 8. Turning off auto_sync skips queued background sync without error.
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "col.bib", "auto_sync": False}).status_code == 200
+    assert asyncio.run(zotero_svc._sync(pid, "col.bib", "alice", background=True)) == {"skipped": True}
+
+    # 9. Citation deduplication refuses colliding works with same title+year but different authors/DOIs.
+    assert put_file(c, pid, "ed.bib", b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Other, Author},\n  year = {1984}\n}\n").status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/cite", json={
+        "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "ed.bib",
+    }).status_code == 409

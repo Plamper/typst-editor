@@ -5,11 +5,12 @@ const path = require('node:path')
 const vm = require('node:vm')
 const { pathToFileURL } = require('node:url')
 
-async function bibliography(text, { folder = 'ch', staged = false, activeFile = '' } = {}) {
+async function bibliography(text, { folder = 'ch', staged = false, activeFile = '', files = {} } = {}) {
   const { typstParser } = await import(pathToFileURL(path.resolve('vendor-cm.js')).href)
   const source = fs.readFileSync('web/js/80-files-images.js', 'utf8'), live = { text }, editor = { text }
   const edit = (buf, from, to, insert) => { buf.text = buf.text.slice(0, from) + insert + buf.text.slice(to) }
   const c = vm.createContext({ typstParser, window: staged ? { changeSession: {} } : {}, docFolder: folder, activeFile, docRole: 'owner', shadow: '',
+    cachedText: p => files[p] || '',
     getT: () => editor.text, refTo: (p, d) => !d ? p : p.startsWith(d + '/') ? p.slice(d.length + 1) : '/' + p,
     ytext: { toString: () => live.text, delete: (at, n) => edit(live, at, at + n, ''), insert: (at, s) => edit(live, at, at, s) },
     ydoc: { transact: fn => fn() }, cm: { dispatch: ({ changes: { from, to, insert } }) => edit(editor, from, to, insert) } })
@@ -33,9 +34,16 @@ test('comments, raw text, strings and other spellings of the same file are no se
 })
 
 test('calls this editor cannot extend stay untouched for the user', async () => {
-  for (const text of ['#bibliography("/refs" + ".bib")', '#let src = "a.bib"\n#bibliography(src)']) {
+  for (const text of [
+    '#bibliography("/refs" + ".bib")',
+    '#let src = "a.bib"\n#bibliography(src)',
+    '#let unused() = bibliography("unused.bib")\n#bibliography("real.bib")',
+    '#if true { bibliography("a.bib") }',
+  ]) {
     assert.deepEqual((await bibliography(text))('ch/x.bib'), { ok: false, live: text, editor: text })
   }
+  const inc = '#include "refs.typ"\n= Body'
+  assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
   assert.equal((await bibliography('#bibliography("a.bib")', { staged: true, activeFile: 'ch/mod.typ' }))('ch/x.bib').ok, false)
   const draft = (await bibliography('#bibliography("a.bib")', { staged: true }))('ch/x.bib') // a proposal edits through the editor, never the live text
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })
