@@ -9,7 +9,7 @@ import pytest
 from conftest import login, make_doc, project_of, put_file, register_user
 
 from backend import db
-from backend.services import zotero_client
+from backend.services import project_files, zotero_client
 
 
 @dataclass
@@ -322,6 +322,26 @@ def test_link_sync_304_conflict_and_pagination(c, mock_zotero):
     assert c.get(f"/api/projects/{pid}/files/bib/thesis.bib").status_code == 200
 
 
+def test_sync_never_overwrites_a_save_during_the_export(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Race", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "refs.bib", "library_type": "user", "library_id": "1001", "collection_key": "COLROOT1",
+    }).status_code == 200
+    mock_zotero.versions["user:1001:COLROOT1"] = 15
+    export = zotero_client.export_biblatex
+
+    async def save_meanwhile(*args, **kwargs):
+        result = await export(*args, **kwargs)
+        project_files.write(pid, "refs.bib", b"@misc{mine, title={Typed meanwhile}}\n", "alice", force=True)
+        return result
+
+    monkeypatch.setattr(zotero_client, "export_biblatex", save_meanwhile)
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "refs.bib"}).status_code == 409
+    assert "Typed meanwhile" in c.get(f"/api/projects/{pid}/files/refs.bib").text
+
+
 def test_collaborator_permissions_and_group_sync(c, mock_zotero):
     register_user(c, "alice")
     did = make_doc(c, "Shared Paper", "= Intro")
@@ -441,6 +461,19 @@ def test_search_and_cite_deduplication(c, mock_zotero):
     bib_text = c.get(f"/api/projects/{pid}/files/references.bib").text
     assert bib_text.count("@article{knuth1984") == 1
     assert bib_text.count("@inproceedings{vaswani2017") == 1
+
+
+def test_item_biblatex_for_global_modules(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.get("/api/zotero/items/user/1001/ITEM0001").status_code == 400
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+
+    r = c.get("/api/zotero/items/user/1001/ITEM0001")
+    assert r.status_code == 200, r.text
+    assert r.json()["key"] == "knuth1984"
+    assert r.json()["biblatex"].startswith("@article{knuth1984")
+    assert c.get("/api/zotero/items/group/500/ITEM0002").json()["key"] == "vaswani2017"
+    assert c.get("/api/zotero/items/user/9999/ITEM0001").status_code == 403
 
 
 def test_large_bib_file_limit_exceeds_default_text_cap(c):

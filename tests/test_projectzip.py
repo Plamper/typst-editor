@@ -134,3 +134,12 @@ def test_zip_import_into_a_folder_puts_root_documents_in_that_folder(c):
     assert result.status_code == 200, result.text
     folders = sorted(d["folder"] for d in c.get(f"/api/projects/{pid}").json()["documents"])
     assert folders == ["sub", "sub/sub"]  # never "sub/" for an entry at the ZIP root
+
+
+def test_large_bib_survives_zip_import(c):
+    register_user(c, "zipbib")
+    bib = b"@misc{k, title={" + (b"a" * 300_000) + b"}}\n"
+    result = import_zip(c, bundle([("main.typ", "Main"), ("refs.bib", bib)]), ["main.typ"])
+    assert result.status_code == 200, result.text
+    assert files_of(c, c.get(f"/api/docs/{result.json()['id']}").json()["project_id"])["refs.bib"] == bib
+    assert import_zip(c, bundle([("main.typ", "Main"), ("big.txt", b"a" * 300_000)]), ["main.typ"]).status_code == 413

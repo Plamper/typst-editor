@@ -84,6 +84,16 @@ The project owner can turn on **Save versions as Git commits** in the version se
 - Deleting or renaming a version does not change commits that already exist.
 - Uploading such a ZIP as a new project keeps its Git history and fills in the remote and branch; only the access token has to be entered again. Hooks and the repository config from the ZIP are never used.
 
+## Zotero
+
+[Zotero](https://www.zotero.org/) is a free tool to collect and organize research sources. Typst Editor can read your Zotero libraries through the Zotero Web API. This is not an official Zotero integration.
+
+- **Connect**: create a private key on [zotero.org/settings/keys/new](https://www.zotero.org/settings/keys/new) (read access to your library and groups is enough) and paste it under Settings → Integrations. Your Zotero user ID is detected automatically. The key is stored encrypted and never sent back to the browser; every Zotero request goes through the server.
+- **Import a library**: the **+** on a project or folder offers **Import from Zotero**. Pick your own library or a group library, optionally a collection, and a target `.bib` file. The file stays linked: the sync button in its toolbar and the file menu pull the latest state. If the file was edited since the last sync, you are asked before your edits are overwritten.
+- **Add single entries**: the **+** with the red Z in the toolbar of a `.bib` file searches Zotero and appends the chosen entry. This also works in global `.bib` modules. **Cite from library** (the book icon in the toolbar of a document) has a Zotero tab that adds the entry to a `.bib` file of the project and inserts the citation.
+- **Shared projects**: every member uses their own key. A file linked to a group library can be synced by every editor with access to that group; a file linked to a personal library only by the member who linked it.
+- Changes from Zotero go straight into the project files, so the Zotero actions are not available while you work on a proposal.
+
 ## Export
 
 - A single document as `.typ`, PDF, SVG or PNG.
@@ -95,4 +105,4 @@ In the settings you can change your password (if you forgot it, your administrat
 
 ## Limits
 
-Your administrator sets per-user quotas for documents and storage, see [Configuration](../self-hosting/configuration.md). Independent of those, a document text can be up to 200 KB and a single file up to 10 MB.
+Your administrator sets per-user quotas for documents and storage, see [Configuration](../self-hosting/configuration.md). Independent of those, a document text can be up to 200 KB, a `.bib` file up to 2 MB and any other single file up to 10 MB.

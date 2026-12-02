@@ -290,7 +290,7 @@ function paintProjects(box, shared) {
       const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${t('zotero.linkedBadge', { source: window.zoteroLinkLabel?.(zlink) || '' })}` : name
       if (zlink) {
         const badge = el('span', 'zoteroBadge')
-        badge.innerHTML = svgI('<path d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>')
+        badge.innerHTML = svgI(TOOL_ICONS.sync)
         badge.title = t('zotero.linkedBadge', { source: window.zoteroLinkLabel?.(zlink) || '' })
         badge.setAttribute('aria-hidden', 'true')
         row.appendChild(badge)
@@ -528,8 +528,8 @@ function projectMenu(p, folder = '', anchor) { // the + on a project/folder open
       const j = await pickPop(t('projects.fromPersonal'), myTpl.map(r => [r.name, '']), anchor, { empty: t('templates.noTpls') })
       if (j != null && myTpl[j]) return pullLibrary({ source_scope: 'personal', source: myTpl[j].name }, { scope: 'project', project_id: p.id }, folder)
     }) },
-    { label: t('zotero.importMenu'), title: t('zotero.importMenuHint'), run: run(() => window.openZoteroImport?.(p, folder)) },
   )
+  if (!window.changeSession) items.push({ label: t('zotero.importMenu'), title: t('zotero.importMenuHint'), run: run(() => window.openZoteroImport?.(p, folder)) })
   window.showMenuAt(anchor, items, 'left')
 }
 async function newProjectFolder(p, parent = '') {
@@ -881,7 +881,7 @@ function entryMenuItems(p, entry, actions) {
   const writable = projectEditable(p) && !session
   const zlink = entry.kind === 'file' ? (p.files || []).find(f => f.path === entry.name)?.zotero : null
   return [
-    writable && zlink && { label: t('zotero.syncAction'), title: t('zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
+    writable && zlink && window.zoteroCanSync?.(zlink) && { label: t('zotero.syncAction'), title: t('zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
     writable && zlink && { label: t('zotero.unlinkAction'), title: t('zotero.unlinkHint'), run: () => window.unlinkZoteroFile?.(p.id, entry.name) },
     rename && menuButtonItem(rename, what),
     writable && convertMenuItem(p, entry),

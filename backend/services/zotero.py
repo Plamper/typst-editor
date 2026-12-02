@@ -256,7 +256,8 @@ async def sync_link(project_id: str, user: str, *, path: str, force: bool = Fals
     payload = (_bib_header(link["library_name"], link["collection_name"], now) + exported["biblatex"]).encode("utf-8")
     if len(payload) > MAX_BIB_TXT:
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
-    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, force=True)
+    # The export took a network round trip: a save or rename meanwhile wins with a 409, never a silent overwrite.
+    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, version_=cur_file_ver or None)
 
     def _update() -> None:
         with db.tx() as con:
@@ -326,6 +327,15 @@ async def search(user: str, *, query: str, library_type: str = "all", library_id
         library_type, library_id, api_key, q, collection_key=collection_key, limit=capped
     )
     return {"items": rows}
+
+
+async def item_biblatex(user: str, library_type: str, library_id: str, item_key: str) -> dict[str, str]:
+    """One item as BibLaTeX for an editor that saves its own text (global .bib modules)."""
+    uid, _, api_key = await asyncio.to_thread(_load_creds, user)
+    if library_type == "user" and library_id != uid:
+        raise HTTPException(403, "Cannot read another user's personal Zotero library")
+    fetched = await zotero_client.get_item_biblatex(library_type, library_id, item_key, api_key)
+    return {"key": fetched["citekey"], "biblatex": fetched["biblatex"]}
 
 
 async def cite_into_project(project_id: str, user: str, *, library_type: str, library_id: str,

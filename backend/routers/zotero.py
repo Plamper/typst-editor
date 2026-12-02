@@ -91,6 +91,13 @@ async def zotero_search(
     )
 
 
+@router.get("/api/zotero/items/{library_type}/{library_id}/{item_key}")
+async def zotero_item(library_type: Literal["user", "group"], library_id: str, item_key: str,
+                      req: Request, user: str = Depends(deps.me)) -> dict:
+    deps.limited(req, "zotero", user)
+    return await zotero_svc.item_biblatex(user, library_type, library_id, item_key)
+
+
 @router.get("/api/projects/{project_id}/zotero/links")
 def project_zotero_links(project_id: str, req: Request, user: str = Depends(deps.me)) -> dict:
     deps.limited(req, "files_list", user)

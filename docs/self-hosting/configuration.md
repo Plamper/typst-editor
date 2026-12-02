@@ -82,6 +82,7 @@ Rate limits are counted per client and endpoint group. All values are requests p
 | `RATE_MOVE_PER_MIN` | `20` | Document moves |
 | `RATE_TEMPLATES_PER_MIN` | `20` | Template saves, deletes and moves |
 | `RATE_TPLFOLDERS_PER_MIN` | `20` | Template folder operations |
+| `RATE_ZOTERO_PER_MIN` | `30` | Zotero requests (connect, browse, search, import, sync) |
 
 Behind a reverse proxy, rate limits only work per client if proxy headers are trusted. Otherwise all users share the proxy's bucket. See [Reverse proxy and TLS](reverse-proxy.md).
 

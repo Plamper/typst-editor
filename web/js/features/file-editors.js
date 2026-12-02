@@ -701,7 +701,7 @@ function paintFileExtras() {
 const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button'), bibZoteroAdd = el('button'), bibSync = el('button')
 bibSwitch.onclick = () => { bibRaw = !bibRaw; bibSource = null; paintBib(); syncFileToolbar('bib') }
 bibNew.onclick = () => bibAddEntry?.()
-bibZoteroAdd.onclick = () => { if (docProject && activeFile) window.openZoteroBibImport?.(docProject, activeFile) }
+bibZoteroAdd.onclick = () => { if (tplName) window.openZoteroBibImport?.('', tplName); else if (docProject && activeFile) window.openZoteroBibImport?.(docProject, activeFile) }
 bibZoteroAdd.hidden = true
 bibSync.onclick = () => { if (docProject && activeFile) window.syncZoteroFile?.(docProject, activeFile) }
 bibSync.hidden = true
@@ -711,14 +711,19 @@ gridSwitch.onclick = () => { csvRaw = !csvRaw; csvSource = null; paintCsv(); if 
 gridClear.onmousedown = e => e.preventDefault()
 gridClear.onclick = () => { if (!cm.state.facet(EditorView.editable)) return; csvClearSelection() }
 gridTools.append(gridSwitch, gridClear); $('tools').insertBefore(gridTools, $('tools').querySelector('.tsp'))
+let zoteroCutN = 0
+const zoteroIcon = d => { // the plain glyph with a small red Z laid over its corner: Zotero asks third-party tools not to use its logo alone
+  const id = 'zoteroCut' + ++zoteroCutN, z = 'M11,11h4l-4,4h4'
+  return `<mask id="${id}"><rect width="16" height="16" fill="#fff"/><path d="${z}" stroke="#000" stroke-width="3.5"/></mask><g mask="url(#${id})">${d}</g><path class="zoteroMark" d="${z}"/>`
+}
 const TOOL_ICONS = {
   source: '<path d="M5 4L1 8l4 4M11 4l4 4-4 4M9 2L7 14"/>',
   cells: '<rect x="2" y="2" width="12" height="12" rx="1"/><path d="M2 6h12M2 10h12M6 2v12M10 2v12"/>',
   entries: '<path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/>',
   new: '<path d="M8 3v10M3 8h10"/>',
   clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>',
-  zotero: '<path d="M3.5 3.5h9l-9 9h9"/>',
-  sync: '<path d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>'
+  get zotero() { return zoteroIcon('<path d="M8 3v10M3 8h10"/>') },
+  get sync() { return zoteroIcon('<path class="zoteroSpin" d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>') }
 }
 function toolIcon(button, key, icon) {
   if (button.dataset.icon !== icon) { button.innerHTML = svgI(TOOL_ICONS[icon]); button.dataset.icon = icon }
@@ -741,20 +746,20 @@ function syncFileToolbar(ext) {
   toolIcon(gridClear, 'editor.clearCell', 'clear'); gridClear.disabled = !editable; gridClear.hidden = csvRaw
   toolIcon(bibSwitch, bibRaw ? 'editor.entries' : 'editor.source', bibRaw ? 'entries' : 'source')
   toolIcon(bibNew, 'editor.newEntry', 'new'); bibNew.disabled = !editable
-  const projectBib = bib && !tplName && !!docProject && !!activeFile
-  bibZoteroAdd.hidden = !projectBib
-  if (projectBib) {
+  const projectBib = bib && !tplName && !!docProject && !!activeFile && !window.changeSession // Zotero writes go live, past a change package
+  bibZoteroAdd.hidden = !projectBib && !(bib && tplName)
+  if (!bibZoteroAdd.hidden) {
     toolIcon(bibZoteroAdd, 'zotero.importCitation', 'zotero')
     bibZoteroAdd.disabled = !editable
   }
   const zlink = projectBib ? window.projectZoteroLink?.(docProject, activeFile) : null
   bibSync.hidden = !zlink
   if (zlink) {
-    const busy = !!window.isZoteroSyncing?.(docProject, activeFile)
+    const busy = !!window.isZoteroSyncing?.(docProject, activeFile), own = !!window.zoteroCanSync?.(zlink)
     if (bibSync.dataset.icon !== 'sync') { bibSync.innerHTML = svgI(TOOL_ICONS.sync); bibSync.dataset.icon = 'sync' }
-    const label = busy ? t('zotero.syncing') : t('zotero.syncToolbar', { source: window.zoteroLinkLabel?.(zlink) || '' })
+    const label = busy ? t('zotero.syncing') : own ? t('zotero.syncToolbar', { source: window.zoteroLinkLabel?.(zlink) || '' }) : t('zotero.syncOwnerOnly', { name: zlink.linked_by })
     bibSync.title = label; bibSync.setAttribute('aria-label', label)
-    bibSync.disabled = !editable || busy
+    bibSync.disabled = !editable || busy || !own
     bibSync.classList.toggle('spinning', busy)
   } else {
     bibSync.classList.remove('spinning')
