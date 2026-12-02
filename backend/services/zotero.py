@@ -900,19 +900,25 @@ async def item_biblatex(user: str, library_type: str, library_id: str, item_key:
 
 
 def _yaml_has_bib_key(text: str, citekey: str) -> bool:
-    """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level bibliography entry."""
+    """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level entry (with or without explicit `type:`, block or inline)."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        m = re.match(r"""^(['"]?)([^:\s#'"]+)\1\s*:""", line)
+        m = re.match(r"""^(['"]?)([^:\s#'"]+)\1\s*:(.*)$""", line)
         if not m or m.group(2) != citekey:
             continue
+        rest = m.group(3).strip()
+        if rest.startswith("{"):  # inline mapping: e.g. knuth1984: {type: article, title: ...}
+            return True
+        if rest and not rest.startswith("#"):
+            continue  # top-level scalar value, not a bibliography entry mapping
         for sub in lines[i + 1:]:
             if not sub.strip() or sub.lstrip().startswith("#"):
                 continue
             if not sub[0].isspace():
                 break
-            if re.match(r"^\s+type\s*:", sub):
+            if ":" in sub:  # indented mapping field (Hayagriva omits `type:` to default to Misc)
                 return True
+            break
     return False
 
 
@@ -934,49 +940,52 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
             try:
                 with db.tx() as con:
                     projects.require(con, project_id, user, edit=True)
-                    # Check all other bibliography files in the project using the freshly fetched citekey so Typst never gets duplicate keys.
-                    for other in con.execute("SELECT path, version FROM project_files WHERE project_id=?", (project_id,)).fetchall():
-                        op, ov = other["path"], other["version"]
-                        if op == cleaned_path:
-                            continue
+                    target_exists = False
+                    target_text = ""
+                    reusable: list[tuple[str, str]] = []
+                    # Inspect EVERY project bibliography file before reusing or appending so no conflict is ever skipped.
+                    for pf in con.execute("SELECT path, version FROM project_files WHERE project_id=? ORDER BY path", (project_id,)).fetchall():
+                        op, ov = pf["path"], pf["version"]
                         low = op.lower()
-                        if low.endswith(".bib"):
+                        if op == cleaned_path:
+                            target_exists = True
+                            try:
+                                target_text = project_files.read(project_id, op).decode("utf-8")
+                            except UnicodeDecodeError as exc:
+                                raise HTTPException(409, f"{op} is not valid UTF-8 - save it as UTF-8 before adding citations") from exc
+                            try:
+                                parsed = zotero_bib.parse(target_text, strict=True, allow_macros=True)
+                            except ValueError as exc:
+                                raise HTTPException(409, f"{op} has a BibLaTeX syntax error near: {exc} - fix it before adding citations") from exc
+                            found = next((e for e in parsed if e["key"] == citekey), None)
+                            if found:
+                                if not _same_work(found, entry_text):
+                                    raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
+                                reusable.append((op, ov))
+                        elif low.endswith(".bib"):
                             other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
                             found = next((e for e in zotero_bib.parse(other_text) if e["key"] == citekey), None)
                             if found:
                                 if not _same_work(found, entry_text):
                                     raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
-                                return {"key": citekey, "bib_path": op, "added": False, "version": ov}, None
+                                reusable.append((op, ov))
                         elif low.endswith((".yaml", ".yml")):
                             other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
                             if _yaml_has_bib_key(other_text, citekey):
                                 raise HTTPException(409, f"@{citekey} already exists in {op} - rename one of the two citation keys or cite it from {op}")
-                    row = con.execute(
-                        "SELECT version FROM project_files WHERE project_id=? AND path=?",
-                        (project_id, cleaned_path),
-                    ).fetchone()
-                    if row:
-                        try:
-                            existing = project_files.read(project_id, cleaned_path).decode("utf-8")
-                        except UnicodeDecodeError as exc:
-                            raise HTTPException(409, f"{cleaned_path} is not valid UTF-8 - save it as UTF-8 before adding citations") from exc
-                        try:
-                            parsed = zotero_bib.parse(existing, strict=True, allow_macros=True)
-                        except ValueError as exc:
-                            raise HTTPException(409, f"{cleaned_path} has a BibLaTeX syntax error near: {exc} - fix it before adding citations") from exc
-                        same_key = next((e for e in parsed if e["key"] == citekey), None)
-                        if same_key and not _same_work(same_key, entry_text):
-                            raise HTTPException(409, f"@{citekey} in {cleaned_path} is a different work - rename one of the two citation keys first")
-                        if same_key:
-                            return {
-                                "key": citekey,
-                                "bib_path": cleaned_path,
-                                "added": False,
-                                "version": row["version"],
-                            }, None
+                    if len(reusable) > 1:
+                        raise HTTPException(409, f"@{citekey} exists in multiple bibliography files ({', '.join(p for p, _ in reusable)}) - remove the duplicate first")
+                    if len(reusable) == 1:
+                        return {
+                            "key": citekey,
+                            "bib_path": reusable[0][0],
+                            "added": False,
+                            "version": reusable[0][1],
+                        }, None
+                    if target_exists:
                         if con.execute("SELECT 1 FROM zotero_links WHERE project_id=? AND path=?", (project_id, cleaned_path)).fetchone():
                             raise HTTPException(409, "This .bib mirrors a Zotero library: add the item there, or cite into another .bib")
-                        new_text = (existing.rstrip() + "\n\n" if existing.strip() else "") + entry_text + "\n"
+                        new_text = (target_text.rstrip() + "\n\n" if target_text.strip() else "") + entry_text + "\n"
                     else:
                         project_files.check_depth(cleaned_path)
                         new_text = entry_text + "\n"

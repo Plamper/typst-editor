@@ -1342,18 +1342,25 @@ def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_can
     }).status_code == 409
     assert c.get(f"/api/projects/{pid}/files/latin1.bib").content == latin1_bib
 
-    # 10. Cross-file collision checks catch keys in other .bib files (reusing same work, rejecting different work) and Hayagriva .yaml files.
+    # 10. Cross-file checks scan ALL project .bib and Hayagriva .yaml/.yml files (incl. type-less and inline mappings) before reusing.
     pid2 = project_of(c, make_doc(c, "CrossBib", "= Intro"))
-    assert put_file(c, pid2, "other.bib", b"@article{knuth1984,\n  title = {Different Work},\n  author = {Other, A.},\n  year = {1984}\n}\n").status_code == 200
+    assert put_file(c, pid2, "other.bib", b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Knuth, Donald E.},\n  year = {1984}\n}\n").status_code == 200
+    assert put_file(c, pid2, "refs.bib", b"@article{knuth1984,\n  title = {Different Work},\n  author = {Other, A.},\n  year = {1984}\n}\n").status_code == 200
+    # Conflict in refs.bib must block even though other.bib (alphabetically earlier) matches the same work.
     assert c.post(f"/api/projects/{pid2}/zotero/cite", json={
         "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "refs.bib",
     }).status_code == 409
-    assert put_file(c, pid2, "other.bib", b"@article{knuth1984,\n  title = {Literate Programming},\n  author = {Knuth, Donald E.},\n  year = {1984}\n}\n", force=True).status_code == 200
+    assert put_file(c, pid2, "refs.bib", b"", force=True).status_code == 200
     reused = c.post(f"/api/projects/{pid2}/zotero/cite", json={
         "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "refs.bib",
     })
     assert reused.status_code == 200 and reused.json()["added"] is False and reused.json()["bib_path"] == "other.bib"
-    assert put_file(c, pid2, "hayagriva.yaml", b"vaswani2017:\n  type: article\n  title: Other Paper\n  date: 2017\n").status_code == 200
+    # Type-less Hayagriva .yml and inline-mapping .yaml entries both block with 409.
+    assert put_file(c, pid2, "typeless.yml", b"vaswani2017:\n  title: Other Paper\n  date: 2017\n").status_code == 200
+    assert c.post(f"/api/projects/{pid2}/zotero/cite", json={
+        "library_type": "group", "library_id": "500", "item_key": "ITEM0002", "bib_path": "refs.bib",
+    }).status_code == 409
+    assert put_file(c, pid2, "typeless.yml", b"vaswani2017: {type: article, title: Inline Paper}\n", force=True).status_code == 200
     assert c.post(f"/api/projects/{pid2}/zotero/cite", json={
         "library_type": "group", "library_id": "500", "item_key": "ITEM0002", "bib_path": "refs.bib",
     }).status_code == 409

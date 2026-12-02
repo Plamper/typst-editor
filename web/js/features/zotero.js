@@ -537,10 +537,9 @@ const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else 
   return ca.length > 0 && ca.length === cb.length && ca.every((x, i) => x[0] === cb[i][0] && x[1] === cb[i][1] && x[2] === cb[i][2] && x[3] === cb[i][3])
 }
 
-function collectLocalCiteEntries(freshOnly = false) {
+function collectLocalCiteEntries() {
   return lastFiles.flatMap(f => {
-    const content = freshOnly ? bibReadSource(f.path) : cachedText(f.path)
-    if (content == null) return []
+    const content = cachedText(f.path)
     if (/\.bib$/i.test(f.path)) {
       return parseBib(content).filter(e => e.key && !e.invalid).map(e => ({
         key: e.key,
@@ -556,7 +555,7 @@ function collectLocalCiteEntries(freshOnly = false) {
       try {
         const entries = CMV.parseYaml(content)
         return Object.entries(entries || {})
-          .filter(([, v]) => v && typeof v === 'object' && typeof v.type === 'string')
+          .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v) && (typeof v.type === 'string' || typeof v.title === 'string'))
           .map(([key, v]) => ({ key, title: String(v.title || ''), author: '', year: String(v.date || ''), path: f.path }))
       } catch (e) {}
     }
@@ -659,21 +658,7 @@ async function openCitePicker() {
     showBibSelect: true,
     onPick: async item => {
       if (!isStillCurrent()) { dlg.close(); return }
-      filesDirty = true
-      const refreshed = (await loadProjectFiles(true)) && !filesDirty // loadProjectFiles returns true on error while keeping filesDirty=true
-      if (dismissed || !isStillCurrent()) return
-      if (!refreshed) throw Error(t('common.requestFailed')) // cannot check other project .bib files for key collisions while stale
-      for (const f of lastFiles) { // fetch bytes for any bibliography file missing or stale in fileCache so reuse/collision checks stay current
-        if (/\.(bib|ya?ml)$/i.test(f.path) && bibReadSource(f.path) === null) {
-          const got = await fileRead(f.path)
-          if (dismissed || !isStillCurrent()) return
-          fileCache.set(f.path, { version: got.version, bytes: new TextEncoder().encode(got.text) })
-          if (got.version) f.version = got.version
-        }
-      }
-      const known = collectLocalCiteEntries(true).find(e => e.key === item.citekey) // check all project bibliographies (.bib and Hayagriva .yaml/.yml)
-      if (known && !zoteroSameWork(known, item)) throw Error(t('zotero.keyTaken', { key: known.key, path: known.path }))
-      if (known) { dlg.close(); insertKey(known.key, known.path, t('zotero.citedExisting', { key: known.key, path: known.path })); return }
+      // Let the server fetch the live Zotero citekey and check every project .bib/.yaml/.yml file atomically.
       const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
         library_type: item.library_type,
         library_id: item.library_id,
