@@ -472,7 +472,9 @@ def _same_title_year(entry: dict[str, Any], biblatex: str) -> bool:
 
 
 def _same_work(entry: dict[str, Any], biblatex: str) -> bool:
-    """Identity check for citation reuse and swap detection: prefer DOI; else require title, exact year and full creators."""
+    """Identity check for citation reuse and swap detection: identical entry or DOI; else title, exact year and full creators."""
+    if _same_text(entry, biblatex):
+        return True
     other = zotero_bib.parse(biblatex)
     if not other:
         return False
@@ -900,25 +902,33 @@ async def item_biblatex(user: str, library_type: str, library_id: str, item_key:
 
 
 def _yaml_has_bib_key(text: str, citekey: str) -> bool:
-    """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level entry (with or without explicit `type:`, block or inline)."""
-    lines = text.splitlines()
+    """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level mapping entry."""
+    try:
+        import yaml
+        data = yaml.safe_load(text)
+        return isinstance(data, dict) and citekey in data and isinstance(data[citekey], dict)
+    except Exception:
+        pass
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#") and ln.strip() != "---"]
+    if not lines:
+        return False
+    first = lines[0].lstrip()
+    if first.startswith("{"):  # flow-style root mapping: {smith2024: {type: article, ...}}
+        return bool(re.search(rf"""(?:^|[\{{,\s])(['"]?){re.escape(citekey)}\1\s*:\s*\{{""", text))
+    base = len(lines[0]) - len(first)
     for i, line in enumerate(lines):
-        m = re.match(r"""^(['"]?)([^:\s#'"]+)\1\s*:(.*)$""", line)
+        if len(line) - len(line.lstrip()) != base:
+            continue
+        m = re.match(r"""^(['"]?)([^:\s#'"]+)\1\s*:(.*)$""", line[base:])
         if not m or m.group(2) != citekey:
             continue
         rest = m.group(3).strip()
-        if rest.startswith("{"):  # inline mapping: e.g. knuth1984: {type: article, title: ...}
+        if rest.startswith("{"):
             return True
         if rest and not rest.startswith("#"):
-            continue  # top-level scalar value, not a bibliography entry mapping
-        for sub in lines[i + 1:]:
-            if not sub.strip() or sub.lstrip().startswith("#"):
-                continue
-            if not sub[0].isspace():
-                break
-            if ":" in sub:  # indented mapping field (Hayagriva omits `type:` to default to Misc)
-                return True
-            break
+            continue
+        if i + 1 < len(lines) and (len(lines[i + 1]) - len(lines[i + 1].lstrip())) > base and ":" in lines[i + 1]:
+            return True
     return False
 
 
@@ -934,55 +944,55 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
     citekey = fetched["citekey"]
     entry_text = fetched["biblatex"]
 
+    def _validate_bib(path: str, raw: bytes) -> str:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(409, f"{path} is not valid UTF-8 - save it as UTF-8 before adding citations") from exc
+        try:
+            zotero_bib.parse(text, strict=True, allow_macros=True)
+        except ValueError as exc:
+            raise HTTPException(409, f"{path} has a BibLaTeX syntax error near: {exc} - fix it before adding citations") from exc
+        return text
+
     def _append() -> tuple[dict[str, Any], str | None]:
         backups: project_files.Backups = {}
         with project_files.lock(project_id):
             try:
                 with db.tx() as con:
                     projects.require(con, project_id, user, edit=True)
-                    target_exists = False
-                    target_text = ""
-                    reusable: list[tuple[str, str]] = []
-                    # Inspect EVERY project bibliography file before reusing or appending so no conflict is ever skipped.
+                    target_raw: bytes | None = None
+                    reusable: list[tuple[str, str, bytes]] = []
+                    # Inspect EVERY project bibliography file (and every entry in each) before reusing or appending.
                     for pf in con.execute("SELECT path, version FROM project_files WHERE project_id=? ORDER BY path", (project_id,)).fetchall():
                         op, ov = pf["path"], pf["version"]
                         low = op.lower()
                         if op == cleaned_path:
-                            target_exists = True
-                            try:
-                                target_text = project_files.read(project_id, op).decode("utf-8")
-                            except UnicodeDecodeError as exc:
-                                raise HTTPException(409, f"{op} is not valid UTF-8 - save it as UTF-8 before adding citations") from exc
-                            try:
-                                parsed = zotero_bib.parse(target_text, strict=True, allow_macros=True)
-                            except ValueError as exc:
-                                raise HTTPException(409, f"{op} has a BibLaTeX syntax error near: {exc} - fix it before adding citations") from exc
-                            found = next((e for e in parsed if e["key"] == citekey), None)
-                            if found:
-                                if not _same_work(found, entry_text):
+                            target_raw = project_files.read(project_id, op)
+                            scan_raw = target_raw
+                        elif low.endswith((".bib", ".yaml", ".yml")):
+                            scan_raw = project_files.read(project_id, op)
+                        else:
+                            continue
+                        if low.endswith(".bib"):
+                            matches = [e for e in zotero_bib.parse(scan_raw.decode("utf-8", errors="replace")) if e["key"] == citekey]
+                            if len(matches) > 1:
+                                raise HTTPException(409, f"@{citekey} appears multiple times in {op} - remove the duplicate first")
+                            if len(matches) == 1:
+                                if not _same_work(matches[0], entry_text):
                                     raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
-                                reusable.append((op, ov))
-                        elif low.endswith(".bib"):
-                            other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
-                            found = next((e for e in zotero_bib.parse(other_text) if e["key"] == citekey), None)
-                            if found:
-                                if not _same_work(found, entry_text):
-                                    raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
-                                reusable.append((op, ov))
+                                reusable.append((op, ov, scan_raw))
                         elif low.endswith((".yaml", ".yml")):
-                            other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
-                            if _yaml_has_bib_key(other_text, citekey):
+                            if _yaml_has_bib_key(scan_raw.decode("utf-8", errors="replace"), citekey):
                                 raise HTTPException(409, f"@{citekey} already exists in {op} - rename one of the two citation keys or cite it from {op}")
                     if len(reusable) > 1:
-                        raise HTTPException(409, f"@{citekey} exists in multiple bibliography files ({', '.join(p for p, _ in reusable)}) - remove the duplicate first")
+                        raise HTTPException(409, f"@{citekey} exists in multiple bibliography files ({', '.join(p for p, _, _ in reusable)}) - remove the duplicate first")
                     if len(reusable) == 1:
-                        return {
-                            "key": citekey,
-                            "bib_path": reusable[0][0],
-                            "added": False,
-                            "version": reusable[0][1],
-                        }, None
-                    if target_exists:
+                        rp, rv, rraw = reusable[0]
+                        _validate_bib(rp, rraw)
+                        return {"key": citekey, "bib_path": rp, "added": False, "version": rv}, None
+                    if target_raw is not None:
+                        target_text = _validate_bib(cleaned_path, target_raw)
                         if con.execute("SELECT 1 FROM zotero_links WHERE project_id=? AND path=?", (project_id, cleaned_path)).fetchone():
                             raise HTTPException(409, "This .bib mirrors a Zotero library: add the item there, or cite into another .bib")
                         new_text = (target_text.rstrip() + "\n\n" if target_text.strip() else "") + entry_text + "\n"

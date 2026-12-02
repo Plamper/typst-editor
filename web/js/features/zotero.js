@@ -555,8 +555,8 @@ function collectLocalCiteEntries() {
       try {
         const entries = CMV.parseYaml(content)
         return Object.entries(entries || {})
-          .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v) && (typeof v.type === 'string' || typeof v.title === 'string'))
-          .map(([key, v]) => ({ key, title: String(v.title || ''), author: '', year: String(v.date || ''), path: f.path }))
+          .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
+          .map(([key, v]) => ({ key, title: String(v.title || ''), author: Array.isArray(v.author) ? v.author.map(a => typeof a === 'string' ? a : a?.name || '').filter(Boolean).join(', ') : String(v.author || ''), year: String(v.date || ''), path: f.path }))
       } catch (e) {}
     }
     return []
@@ -856,9 +856,12 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         const existing = parsedBefore.find(e => e.key === res.key)
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
+          const sameRaw = incoming && existing.type.toLowerCase() === incoming.type.toLowerCase() &&
+            existing.fields.length === incoming.fields.length &&
+            existing.fields.every(f => { const o = bibField(incoming, f.name); return o && f.value.replace(/\s+/g, ' ').trim() === o.value.replace(/\s+/g, ' ').trim() })
           const meta = e => ({ title: bibField(e, 'title')?.value || '', creators: zoteroEntryCreators(e), year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })
           const incMeta = incoming && meta(incoming)
-          if (!incMeta || !zoteroSameWork(meta(existing), { ...incMeta, creators: incMeta.creators.map(([role, kind, last, first]) => ({ role, literal: kind === 'literal', name: last, last, first })) })) {
+          if (!sameRaw && (!incMeta || !zoteroSameWork(meta(existing), { ...incMeta, creators: incMeta.creators.map(([role, kind, last, first]) => ({ role, literal: kind === 'literal', name: last, last, first })) }))) {
             toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error')
             return
           }
