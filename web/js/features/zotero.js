@@ -597,7 +597,8 @@ async function openCitePicker() {
       const ok = await ask(t('zotero.addBibliography', { path: refTo(bibPath, docFolder) }), { noInput: true, ok: t('zotero.insertAnyway') })
       if (!ok || !isStillCurrent()) return
     }
-    addTpl('@' + key)
+    const cite = /^[A-Za-z0-9_:-]+(?:\.[A-Za-z0-9_:-]+)*$/.test(key) ? '@' + key : `#cite(label(${JSON.stringify(key)}))`
+    addTpl(cite)
     if (listed && done) toast(done, null, null, 3500)
   }
 

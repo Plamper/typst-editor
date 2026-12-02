@@ -947,6 +947,7 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
         lambda t: "@comment{local note}\n" + t,
         lambda t: t + "\n% local comment\n",
         lambda t: t.replace("title = {LaTeX}", "title = jan # { Newsletter}"),
+        lambda t: t.replace("author = {Lamport, Leslie}", "author = {Lamport, Leslie and others}"),
     ):
         assert put_file(c, pid, "live.bib", slip(clean).encode(), force=True).status_code == 200
         assert sync().status_code == 409

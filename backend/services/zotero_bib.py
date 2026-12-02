@@ -221,6 +221,8 @@ def lossy(value: str, *, creator: bool = False) -> bool:
     if not creator:
         return _part_lossy(value)
     for raw_part in _split_top(" ".join(value.split()), " and "):
+        if raw_part.lower() == "others":  # BibLaTeX truncated author list ("et al.") has no Zotero creator equivalent
+            return True
         inner = raw_part[1:-1] if (raw_part.startswith("{") and raw_part.endswith("}") and _close(raw_part, 0, "{") == len(raw_part)) else raw_part
         if _part_lossy(inner):
             return True
