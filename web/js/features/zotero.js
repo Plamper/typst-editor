@@ -660,7 +660,7 @@ async function openCitePicker() {
     onPick: async item => {
       if (!isStillCurrent()) { dlg.close(); return }
       filesDirty = true
-      const refreshed = await loadProjectFiles(true)
+      const refreshed = (await loadProjectFiles(true)) && !filesDirty // loadProjectFiles returns true on error while keeping filesDirty=true
       if (dismissed || !isStillCurrent()) return
       if (refreshed) {
         for (const f of lastFiles) { // fetch bytes for any .bib missing or stale in fileCache so reuse never misses a newer key
