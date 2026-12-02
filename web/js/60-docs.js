@@ -225,6 +225,7 @@ async function refreshSidebar() {
     const pr = await api('GET', '/api/projects')
     if (id !== sideN) return
     projects = pr.projects
+    globalThis.syncZoteroToolbarState?.() // a background sync error changes no file version: the toolbar repaints from the link
     const folder = projects.find(p => p.id === docProject)?.documents?.find(x => x.id === docId)?.folder
     if (folder != null && folder !== docFolder) { docFolder = folder; shadowSig = ''; queueRender() } // moved: relative paths start in the new folder
     paintSuggestionControls()

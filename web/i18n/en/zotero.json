@@ -83,9 +83,13 @@
   "directionPull": "Zotero to this file",
   "directionBoth": "Both ways",
   "directionPullHint": "Edits made here pause the automatic sync until you overwrite them with Zotero's state.",
-  "directionBothHint": "Edits made here are written to Zotero with the key of {name}: everyone who may edit this file changes that Zotero library. Deleted entries go to the Zotero trash.",
+  "directionBothHint": "Edits made here are written to Zotero: the automatic sync uses the key of {name}, a manual sync the key of whoever starts it. Everyone who may edit this file can change this Zotero library. Deleted entries go to the Zotero trash, or only leave a linked collection.",
   "settingsOwnerOnly": "Only {name} can change this: the sync uses their Zotero key.",
   "settingsSaved": "Sync settings saved",
   "forceSync": "Replace with Zotero",
-  "forceConfirm": "Replace {path} with the current state in Zotero? Edits made here since the last sync are lost."
+  "forceConfirm": "Replace {path} with the current state in Zotero? Edits made here since the last sync are lost.",
+  "addBibliography": "Add \"{path}\" to the document's bibliography yourself: this editor could not extend that call here.",
+  "keyTaken": "@{key} in {path} is a different work: rename one of the two citation keys first.",
+  "syncBoth": "Sync with Zotero",
+  "syncBothHint": "Write edits made here to Zotero and refresh this .bib file"
 }

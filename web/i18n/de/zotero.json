@@ -37,7 +37,7 @@
   "imported": "{n} Einträge in {path} importiert",
   "overwriteConfirm": "{path} existiert in diesem Projekt bereits. Mit dem Zotero-Export überschreiben?",
   "overwrite": "Überschreiben",
-  "syncAction": "Mit Zotero synchronisieren",
+  "syncAction": "Aus Zotero aktualisieren",
   "syncHint": "Diese .bib-Datei aus Zotero aktualisieren",
   "syncToolbar": "Jetzt synchronisieren · {source}",
   "syncing": "Synchronisiere mit Zotero …",
@@ -83,9 +83,13 @@
   "directionPull": "Zotero in diese Datei",
   "directionBoth": "In beide Richtungen",
   "directionPullHint": "Änderungen hier pausieren die automatische Synchronisierung, bis du sie mit dem Zotero-Stand überschreibst.",
-  "directionBothHint": "Änderungen hier werden mit dem Schlüssel von {name} nach Zotero geschrieben: Wer diese Datei bearbeiten darf, ändert damit diese Zotero-Bibliothek. Gelöschte Einträge landen im Zotero-Papierkorb.",
+  "directionBothHint": "Änderungen hier werden nach Zotero geschrieben: Die automatische Synchronisierung nutzt den Schlüssel von {name}, eine manuelle den Schlüssel der Person, die sie startet. Wer diese Datei bearbeiten darf, kann damit diese Zotero-Bibliothek ändern. Gelöschte Einträge landen im Zotero-Papierkorb oder verlassen nur eine verknüpfte Sammlung.",
   "settingsOwnerOnly": "Nur {name} kann das ändern: Die Synchronisierung nutzt deren Zotero-Schlüssel.",
   "settingsSaved": "Synchronisierung gespeichert",
   "forceSync": "Durch Zotero ersetzen",
-  "forceConfirm": "{path} durch den aktuellen Zotero-Stand ersetzen? Änderungen seit der letzten Synchronisierung gehen verloren."
+  "forceConfirm": "{path} durch den aktuellen Zotero-Stand ersetzen? Änderungen seit der letzten Synchronisierung gehen verloren.",
+  "addBibliography": "Füge \"{path}\" selbst der Bibliographie des Dokuments hinzu: Dieser Aufruf ließ sich hier nicht erweitern.",
+  "keyTaken": "@{key} in {path} ist ein anderes Werk: Benenne zuerst einen der beiden Zitierschlüssel um.",
+  "syncBoth": "Mit Zotero abgleichen",
+  "syncBothHint": "Änderungen hier nach Zotero schreiben und diese .bib-Datei aktualisieren"
 }

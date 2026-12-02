@@ -449,21 +449,34 @@ function mainAppend(line) { // add a line at the end of the document text throug
   const s = ytext.toString()
   ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
 }
-const BIB_CALL = /#bibliography\(\s*(\((?:\s*"[^"]*"\s*,?)*\s*\)|"[^"]*")/ // the sources argument: one path or a list
-const mainText = () => window.suggestionDraft ? getT() : (ytext?.toString() ?? shadow ?? '')
-function docBibPaths(text = mainText()) { // project paths of the .bib files the document's #bibliography reads
-  const m = BIB_CALL.exec(text || '')
-  return m ? [...m[1].matchAll(/"([^"]*)"/g)].map(x => x[1].startsWith('/') ? x[1].slice(1) : (docFolder ? docFolder + '/' : '') + x[1]) : []
+const BIB_ANY = /(?<![\w.-])#?bibliography\(/g, BIB_ARG = /\s*(\((?:\s*"[^"]*"\s*,?)*\s*\)|"[^"]*")(?=\s*[,)])/y
+const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
+const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
+const inComment = (s, i) => s.slice(s.lastIndexOf('\n', i) + 1, i).includes('//') || s.lastIndexOf('/*', i) > s.lastIndexOf('*/', i)
+const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
+  .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
+function bibCall(s) { // the document's bibliography call: its sources argument, null = none, false = one this editor cannot extend
+  for (const m of s.matchAll(BIB_ANY)) {
+    if (inComment(s, m.index)) continue
+    BIB_ARG.lastIndex = m.index + m[0].length
+    const a = BIB_ARG.exec(s)
+    if (!a) return false
+    return { at: a.index + a[0].length - a[1].length, arg: a[1], refs: [...a[1].matchAll(/"([^"]*)"/g)].map(x => x[1]) }
+  }
+  return null
 }
-function mainBibliography(path) { // Typst allows one #bibliography per document: a further .bib joins its list
-  const draft = !!window.suggestionDraft
-  if (!draft && (!ytext || docRole === 'reviewer')) return
-  const s = mainText(), m = BIB_CALL.exec(s), ref = refTo(path, docFolder)
-  if (!m) return mainAppend(`#bibliography("${ref}")`)
-  if (docBibPaths(s).includes(path)) return
-  const arg = '(' + [...m[1].matchAll(/"[^"]*"/g)].map(x => x[0]).concat(`"${ref}"`).join(', ') + ')', at = m.index + m[0].length - m[1].length
-  if (draft) cm.dispatch({ changes: { from: at, to: at + m[1].length, insert: arg } })
-  else ydoc.transact(() => { ytext.delete(at, m[1].length); ytext.insert(at, arg) }, 'tabs')
+const docBibPaths = (text = mainText()) => (bibCall(text) || { refs: [] }).refs.map(bibRef) // project paths the bibliography reads
+function mainBibliography(path) { // Typst allows one bibliography per document: a further .bib joins its list; false = left to the user
+  const staged = bibStaged()
+  if (staged ? !!activeFile : (!ytext || docRole === 'reviewer')) return false
+  const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
+  if (c === false) return false
+  if (c && c.refs.some(r => bibRef(r) === path)) return true
+  const [from, to, insert] = c ? [c.at, c.at + c.arg.length, '(' + [...c.refs, ref].map(r => `"${r}"`).join(', ') + ')']
+    : [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
+  if (staged) cm.dispatch({ changes: { from, to, insert } })
+  else ydoc.transact(() => { ytext.delete(from, to - from); ytext.insert(from, insert) }, 'tabs')
+  return true
 }
 const FILE_TYPES = ['typ', 'bib', 'csv', 'tsv', 'json', 'yaml', 'toml', 'xml', 'txt', 'csl']
 function fileTypeMenuItems(run) {

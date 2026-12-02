@@ -881,7 +881,7 @@ function entryMenuItems(p, entry, actions) {
   const writable = projectEditable(p) && !session
   const zlink = entry.kind === 'file' ? (p.files || []).find(f => f.path === entry.name)?.zotero : null
   return [
-    writable && zlink && window.zoteroCanSync?.(zlink) && { label: t('zotero.syncAction'), title: t('zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
+    writable && zlink && window.zoteroCanSync?.(zlink) && { label: t(zlink.direction === 'both' ? 'zotero.syncBoth' : 'zotero.syncAction'), title: t(zlink.direction === 'both' ? 'zotero.syncBothHint' : 'zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
     writable && zlink && { label: t('zotero.syncSettings'), title: t('zotero.syncSettingsHint'), run: () => window.openZoteroSyncSettings?.(p.id, entry.name) },
     writable && zlink && { label: t('zotero.unlinkAction'), title: t('zotero.unlinkHint'), run: () => window.unlinkZoteroFile?.(p.id, entry.name) },
     rename && menuButtonItem(rename, what),
