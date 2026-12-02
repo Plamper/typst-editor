@@ -537,9 +537,10 @@ const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else 
   return ca.length > 0 && ca.length === cb.length && ca.every((x, i) => x[0] === cb[i][0] && x[1] === cb[i][1] && x[2] === cb[i][2] && x[3] === cb[i][3])
 }
 
-function collectLocalCiteEntries() {
+function collectLocalCiteEntries(freshOnly = false) {
   return lastFiles.flatMap(f => {
-    const content = cachedText(f.path)
+    const content = freshOnly ? bibReadSource(f.path) : cachedText(f.path)
+    if (content == null) return []
     if (/\.bib$/i.test(f.path)) {
       return parseBib(content).filter(e => e.key && !e.invalid).map(e => ({
         key: e.key,
@@ -601,7 +602,12 @@ async function openCitePicker() {
     if (listed && done) toast(done, null, null, 3500)
   }
 
-  const state = { libVal: 'all:', bibPath: defaultCiteBibPath(), query: '' }
+  const setPicking = on => {
+    state.picking = on
+    tabProj.disabled = on
+    tabZot.disabled = on || !!(window.changeSession || window.suggestionDraft)
+  }
+  const state = { libVal: 'all:', bibPath: defaultCiteBibPath(), query: '', setPicking }
 
   const renderProjectPane = () => {
     pane.replaceChildren()
@@ -653,7 +659,12 @@ async function openCitePicker() {
     showBibSelect: true,
     onPick: async item => {
       if (!isStillCurrent()) { dlg.close(); return }
-      const known = localEntries.find(e => e.key === item.citekey && /\.bib$/i.test(e.path)) // already in the project (a Zotero mirror too): cite it there
+      if (lastFiles.some(f => /\.bib$/i.test(f.path) && bibReadSource(f.path) === null)) {
+        filesDirty = true
+        await loadProjectFiles(true)
+        if (dismissed || !isStillCurrent()) return
+      }
+      const known = collectLocalCiteEntries(true).find(e => e.key === item.citekey && /\.bib$/i.test(e.path)) // revalidate against current verified .bib files at pick time
       if (known && !zoteroSameWork(known, item)) throw Error(t('zotero.keyTaken', { key: known.key, path: known.path }))
       if (known) { dlg.close(); insertKey(known.key, known.path, t('zotero.citedExisting', { key: known.key, path: known.path })); return }
       const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
@@ -786,14 +797,14 @@ async function mountZoteroSearchPane(pane, { dlg, state, showBibSelect, onPick }
         if (metaParts.length) b.appendChild(el('div', 'citeMeta', metaParts.join(' · ')))
         b.onclick = async () => {
           if (state.picking || b.disabled) return
-          state.picking = true
+          if (state.setPicking) state.setPicking(true); else state.picking = true
           b.disabled = true
           try {
             await onPick(item)
           } catch (err) {
             toast(err.message, null, null, 5000, 'error')
           } finally {
-            state.picking = false
+            if (state.setPicking) state.setPicking(false); else state.picking = false
             b.disabled = false
           }
         }
@@ -848,7 +859,9 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
-        const before = getT(), existing = parseBib(before).find(e => e.key === res.key && !e.invalid)
+        const before = getT(), parsedBefore = parseBib(before)
+        if (parsedBefore.some(e => e.invalid)) { toast(t('editor.bibInvalid'), null, null, 5000, 'error'); return }
+        const existing = parsedBefore.find(e => e.key === res.key)
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
           const meta = e => ({ title: bibField(e, 'title')?.value || '', creators: zoteroEntryCreators(e), year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })

@@ -45,6 +45,7 @@ function parseBib(text) {
         if (!quoted) { if (ch === '{') braces++; else if (ch === '}') braces--; else if (ch === ',' && !braces) break }
       }
       const raw = text.slice(valueFrom, stop).trimEnd(), valueTo = valueFrom + raw.length
+      if (!raw || braces !== 0 || quoted) entry.invalid = true
       const simple = bibSimpleValue(raw)
       entry.fields.push({ statementFrom: pos, statementTo: Math.min(end, stop + 1), name: field[1], from: valueFrom, to: valueTo, value: simple && (raw.startsWith('{') || raw.startsWith('"')) ? raw.slice(1, -1) : raw, simple })
       pos = stop + 1

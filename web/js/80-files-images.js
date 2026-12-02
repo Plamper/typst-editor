@@ -458,6 +458,7 @@ const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
 function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
   let found = null, count = 0
   typstParser.parse(s).iterate({ enter(n) {
+    if (found === false) return false // ambiguity is sticky: a later valid call never erases it
     if (n.name === 'Ident' && s.slice(n.from, n.to) === 'bibliography') {
       const parent = n.node.parent
       const isCallee = parent?.name === 'FuncCall' && parent.firstChild?.from === n.from

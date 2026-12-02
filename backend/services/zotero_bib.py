@@ -78,10 +78,11 @@ def _close(text: str, i: int, opener: str) -> int:
     return -1 if depth or bdepth or in_quote else j
 
 
-def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
+def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> list[dict[str, Any]]:
     """Entries as {type, key, fields} with raw field values (outer delimiters removed, '#' parts joined).
 
-    strict: an unclosed entry, stray text or malformed field raises ValueError instead of being skipped."""
+    strict: an unclosed entry, stray text or malformed field raises ValueError instead of being skipped.
+    allow_macros: with strict, still permit @string definitions and bare macro identifiers (for unlinked .bib files)."""
     def close(t: str, at: int, opener: str) -> int:
         end = _close(t, at, opener)
         if end < 0 and strict:
@@ -112,7 +113,7 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         kind, end = m.group(1).lower(), close(text, m.end() - 1, m.group(2))
         body = text[m.end():end - 1]
         i = end
-        if kind == "string" and strict:  # macros are not resolved: a title "jan" could mean a defined text
+        if kind == "string" and strict and not allow_macros:  # macros are not resolved in two-way push
             raise ValueError("@string macros are not supported")
         if kind in _SKIP:
             continue
@@ -142,9 +143,11 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                     k = j
                     while k < len(rest) and rest[k] not in ",#}":
                         k += 1
-                    if strict and not _BARE.fullmatch(rest[j:k].strip()):  # only numbers and months: macros and slips are refused
+                    bare = rest[j:k].strip()
+                    valid_bare = bool(_BARE.fullmatch(bare) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
+                    if strict and not valid_bare:
                         raise ValueError(f"{name} = {rest[j:k + 1].strip()[:30]}")
-                    parts.append(rest[j:k].strip())
+                    parts.append(bare)
                 j = k
                 while j < len(rest) and rest[j].isspace():
                     j += 1

@@ -903,7 +903,11 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
                     ).fetchone()
                     if row:
                         existing = project_files.read(project_id, cleaned_path).decode("utf-8", errors="replace")
-                        same_key = next((e for e in zotero_bib.parse(existing) if e["key"] == citekey), None)
+                        try:
+                            parsed = zotero_bib.parse(existing, strict=True, allow_macros=True)
+                        except ValueError as exc:
+                            raise HTTPException(409, f"{cleaned_path} has a BibLaTeX syntax error near: {exc} - fix it before adding citations") from exc
+                        same_key = next((e for e in parsed if e["key"] == citekey), None)
                         if same_key and not _same_work(same_key, entry_text):
                             raise HTTPException(409, f"@{citekey} in {cleaned_path} is a different work - rename one of the two citation keys first")
                         if same_key:

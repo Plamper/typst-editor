@@ -1275,3 +1275,17 @@ def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_can
             base_url=zotero_client.API_BASE, headers={"Zotero-API-Version": "3", "Zotero-API-Key": key}, transport=_SuspendTransport(wf)))
         assert sync().status_code == 409
         assert dispatched is False
+
+    # 6. cite_into_project rejects unclosed/malformed .bib targets (409) while still allowing valid @string macros.
+    for bad_bib in (
+        b"@article{broken, title = {Unclosed\n",
+        b"@article{knuth1984, title = {Literate Programming}, author = {Knuth, Donald E.}, year = {1984}, trailing\n}\n",
+    ):
+        assert put_file(c, pid, "bad.bib", bad_bib, force=True).status_code == 200
+        assert c.post(f"/api/projects/{pid}/zotero/cite", json={
+            "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "bad.bib",
+        }).status_code == 409
+    assert put_file(c, pid, "macro.bib", b"@string{j = {Comp. J.}}\n@article{old, title = {Old}, journal = j, year = {2020}}\n", force=True).status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/cite", json={
+        "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "macro.bib",
+    }).status_code == 200

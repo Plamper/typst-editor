@@ -42,12 +42,14 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
     '#let src = "a.bib"\n#bibliography(src)',
     '#let unused() = bibliography("unused.bib")\n#bibliography("real.bib")',
     '#let refs = bibliography\n#refs("a.bib")',
+    '#let refs = bibliography\n#bibliography("one.bib")\n#refs("two.bib")',
     '#if true { bibliography("a.bib") }',
   ]) {
     assert.deepEqual((await bibliography(text))('ch/x.bib'), { ok: false, live: text, editor: text })
   }
   const inc = '#include "refs.typ"\n= Body'
   assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
+  assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '#let refs = bibliography' } }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
   const staleCache = new Map([['ch/refs.typ', { version: 'v1', bytes: new TextEncoder().encode('= Clean') }]])
   assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '= Clean' }, fileCache: staleCache, lastFiles: [{ path: 'ch/refs.typ', version: 'v2' }] }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
   const nested = '#include "sub/a.typ"\n= Body'
@@ -63,10 +65,11 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })
 })
 
-test('parseBib skips top-level % comment lines', () => {
+test('parseBib skips top-level % comment lines and marks empty field values invalid', () => {
   const src = fs.readFileSync('web/js/features/file-editors.js', 'utf8')
   const c = vm.createContext({})
   vm.runInContext(src.slice(src.indexOf('function parseBib('), src.indexOf('function bibField(')), c)
   const keys = [...vm.runInContext('parseBib("% @article{ghost, title={G}}\\n@article{real, title={R}}").map(e => e.key)', c)]
   assert.deepEqual(keys, ['real'])
+  assert.equal(vm.runInContext('parseBib("@article{bad, title=, year={2024}}")[0].invalid', c), true)
 })
