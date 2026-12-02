@@ -899,6 +899,23 @@ async def item_biblatex(user: str, library_type: str, library_id: str, item_key:
     return {"key": fetched["citekey"], "biblatex": fetched["biblatex"]}
 
 
+def _yaml_has_bib_key(text: str, citekey: str) -> bool:
+    """True when a Hayagriva .yaml/.yml file defines `citekey` as a top-level bibliography entry."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"""^(['"]?)([^:\s#'"]+)\1\s*:""", line)
+        if not m or m.group(2) != citekey:
+            continue
+        for sub in lines[i + 1:]:
+            if not sub.strip() or sub.lstrip().startswith("#"):
+                continue
+            if not sub[0].isspace():
+                break
+            if re.match(r"^\s+type\s*:", sub):
+                return True
+    return False
+
+
 async def cite_into_project(project_id: str, user: str, *, library_type: str, library_id: str,
                             item_key: str, bib_path: str) -> dict[str, Any]:
     cleaned_path = _require_bib_path(bib_path)
@@ -917,6 +934,23 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
             try:
                 with db.tx() as con:
                     projects.require(con, project_id, user, edit=True)
+                    # Check all other bibliography files in the project using the freshly fetched citekey so Typst never gets duplicate keys.
+                    for other in con.execute("SELECT path, version FROM project_files WHERE project_id=?", (project_id,)).fetchall():
+                        op, ov = other["path"], other["version"]
+                        if op == cleaned_path:
+                            continue
+                        low = op.lower()
+                        if low.endswith(".bib"):
+                            other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
+                            found = next((e for e in zotero_bib.parse(other_text) if e["key"] == citekey), None)
+                            if found:
+                                if not _same_work(found, entry_text):
+                                    raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
+                                return {"key": citekey, "bib_path": op, "added": False, "version": ov}, None
+                        elif low.endswith((".yaml", ".yml")):
+                            other_text = project_files.read(project_id, op).decode("utf-8", errors="replace")
+                            if _yaml_has_bib_key(other_text, citekey):
+                                raise HTTPException(409, f"@{citekey} already exists in {op} - rename one of the two citation keys or cite it from {op}")
                     row = con.execute(
                         "SELECT version FROM project_files WHERE project_id=? AND path=?",
                         (project_id, cleaned_path),

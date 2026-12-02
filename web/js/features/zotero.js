@@ -663,15 +663,15 @@ async function openCitePicker() {
       const refreshed = (await loadProjectFiles(true)) && !filesDirty // loadProjectFiles returns true on error while keeping filesDirty=true
       if (dismissed || !isStillCurrent()) return
       if (!refreshed) throw Error(t('common.requestFailed')) // cannot check other project .bib files for key collisions while stale
-      for (const f of lastFiles) { // fetch bytes for any .bib missing or stale in fileCache so reuse never misses a newer key
-        if (/\.bib$/i.test(f.path) && bibReadSource(f.path) === null) {
+      for (const f of lastFiles) { // fetch bytes for any bibliography file missing or stale in fileCache so reuse/collision checks stay current
+        if (/\.(bib|ya?ml)$/i.test(f.path) && bibReadSource(f.path) === null) {
           const got = await fileRead(f.path)
           if (dismissed || !isStillCurrent()) return
           fileCache.set(f.path, { version: got.version, bytes: new TextEncoder().encode(got.text) })
           if (got.version) f.version = got.version
         }
       }
-      const known = collectLocalCiteEntries(true).find(e => e.key === item.citekey && /\.bib$/i.test(e.path)) // revalidate against current verified .bib files at pick time
+      const known = collectLocalCiteEntries(true).find(e => e.key === item.citekey) // check all project bibliographies (.bib and Hayagriva .yaml/.yml)
       if (known && !zoteroSameWork(known, item)) throw Error(t('zotero.keyTaken', { key: known.key, path: known.path }))
       if (known) { dlg.close(); insertKey(known.key, known.path, t('zotero.citedExisting', { key: known.key, path: known.path })); return }
       const res = await api('POST', `/api/projects/${snap.project}/zotero/cite`, {
