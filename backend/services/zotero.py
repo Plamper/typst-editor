@@ -345,8 +345,8 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
         _busy.discard((project_id, cleaned_path))
 
 
-def _link_state(project_id: str, path: str, user: str, *, background: bool = False) -> tuple[dict[str, Any], str, str] | None:
-    """The link, the file's current version and, when a push may follow, its text — read together under one lock and snapshot."""
+def _link_state(project_id: str, path: str, user: str, *, background: bool = False, force: bool = False) -> tuple[dict[str, Any], str, bytes] | None:
+    """The link, the file's current version and, when a push may follow, its raw bytes — read together under one lock and snapshot."""
     with project_files.lock(project_id):
         con = db.connect()
         try:
@@ -361,9 +361,9 @@ def _link_state(project_id: str, path: str, user: str, *, background: bool = Fal
         finally:
             con.close()
         ver = f["version"] if f else ""
-        pushing = lnk["direction"] == "both" and ver and ver != lnk["last_file_version"]
-        text = project_files.read(project_id, path).decode("utf-8", errors="replace") if pushing else ""
-    return dict(lnk), ver, text
+        pushing = not force and lnk["direction"] == "both" and ver and ver != lnk["last_file_version"]
+        raw = project_files.read(project_id, path) if pushing else b""
+    return dict(lnk), ver, raw
 
 
 def _check_link_con(con: Any, project_id: str, path: str, link: dict[str, Any], api_key: str, *,
@@ -494,7 +494,7 @@ def _creators(entry: dict[str, Any], keep: list[dict[str, Any]], types: set[str]
     return new + [c for c in keep if c.get("creatorType") not in types]
 
 
-async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[str, Any], text: str, version: str,
+async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[str, Any], raw_bytes: bytes, version: str,
                 api_key: str, *, background: bool = False) -> int:
     """Write the local edits of a two-way linked file to Zotero; returns how many items changed there.
 
@@ -507,6 +507,10 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         return HTTPException(409, {"code": "push_blocked", "message": "Not synced to Zotero: " + "; ".join(problems[:5]), "version": version})
     if not link["items"]:
         raise blocked(["sync from Zotero once to build a baseline before pushing local edits"])
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise blocked(["the file is not valid UTF-8 - save it as UTF-8 first"]) from exc
     try:
         entries = [e for e in zotero_bib.parse(text, strict=True) if e["key"]]
     except ValueError as exc:  # read to the end of the file, the rest would look deleted
@@ -623,6 +627,11 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
             if "citationKey" not in template:
                 problems.append(f"@{ck}: Zotero cannot store this citation key")
             fields["citationKey"] = ck
+        elif fields and not data.get("citationKey"):  # pin unpinned key so Zotero's exporter keeps it after title/author/year edits
+            if "citationKey" in template:
+                fields["citationKey"] = ck
+            elif fields.keys() & {"title", "date", "creators"}:
+                problems.append(f"@{ck}: Zotero would regenerate this unpinned citation key - pin it in Zotero first")
         if fields:
             patches.append((ck, m, fields, e))
     for ck, m in removes:
@@ -683,7 +692,7 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
     return done
 
 
-async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, text: str, *,
+async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, raw_bytes: bytes, *,
                      force: bool, background: bool, seen: str = "") -> dict[str, Any]:
     owner = link["linked_by"]  # a link always syncs with the key of the member who made it, whoever starts the sync
     uid, _, api_key = await asyncio.to_thread(_load_creds, owner)
@@ -699,7 +708,7 @@ async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any]
         if link["direction"] != "both":
             raise HTTPException(409, {"code": LOCAL_CHANGES, "version": cur_ver,
                                       "message": "This file was edited locally since the last Zotero sync. Overwrite with Zotero?"})
-        pushed = await _push(project_id, path, owner, user, link, text, cur_ver, api_key, background=background)
+        pushed = await _push(project_id, path, owner, user, link, raw_bytes, cur_ver, api_key, background=background)
     since = 0 if (force or modified or not cur_ver or not link["items"]) else int(link["last_version"])
     exported = await zotero_client.export_biblatex(
         link["library_type"], link["library_id"], api_key, collection_key=link["collection_key"], since_version=since,
@@ -743,12 +752,12 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
     _busy.add((project_id, path))
     owner, link, started = (user if background else ""), None, db.now_iso()  # the background sync runs as the linker
     try:
-        state = await asyncio.to_thread(_link_state, project_id, path, user, background=background)
+        state = await asyncio.to_thread(_link_state, project_id, path, user, background=background, force=force)
         if state is None:
             return {"skipped": True}
-        link, cur_ver, text = state
+        link, cur_ver, raw_bytes = state
         owner = link["linked_by"]
-        return await _sync_once(project_id, path, user, link, cur_ver, text, force=force, background=background, seen=seen)
+        return await _sync_once(project_id, path, user, link, cur_ver, raw_bytes, force=force, background=background, seen=seen)
     except HTTPException as exc:
         detail = exc.detail
         if not owner or (isinstance(detail, dict) and detail.get("code") == "version_mismatch"):
@@ -913,7 +922,10 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
                         (project_id, cleaned_path),
                     ).fetchone()
                     if row:
-                        existing = project_files.read(project_id, cleaned_path).decode("utf-8", errors="replace")
+                        try:
+                            existing = project_files.read(project_id, cleaned_path).decode("utf-8")
+                        except UnicodeDecodeError as exc:
+                            raise HTTPException(409, f"{cleaned_path} is not valid UTF-8 - save it as UTF-8 before adding citations") from exc
                         try:
                             parsed = zotero_bib.parse(existing, strict=True, allow_macros=True)
                         except ValueError as exc:

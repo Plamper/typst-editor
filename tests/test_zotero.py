@@ -108,6 +108,9 @@ class _MockZotero:
 
     def render(self, data: dict[str, Any]) -> str:
         kind = {"journalArticle": "article", "book": "book"}.get(data["itemType"], "misc")
+        ck = data.get("citationKey") or (
+            f"{(data.get('creators') or [{}])[0].get('lastName', 'anon').lower()}_{data['title'].split()[0].lower()}_{data.get('date', '')}"
+        )
         lines = [f"  title = {{{data['title']}}}"]
         if data.get("creators"):
             lines.append("  author = {" + " and ".join("{" + x["name"] + "}" if "name" in x else f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
@@ -119,7 +122,7 @@ class _MockZotero:
             lines.append(f"  pages = {{{data['pages']}}}")
         if data.get("date"):
             lines.append(f"  date = {{{data['date']}}}")
-        return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
+        return f"@{kind}{{{ck},\n" + ",\n".join(lines) + "\n}"
 
     def live_handler(self, req: httpx.Request, parts: list[str], params: dict[str, str]) -> httpx.Response:
         col = parts[3] if len(parts) == 6 and parts[2] == "collections" and parts[4:] == ["items", "top"] else ""
@@ -1314,3 +1317,27 @@ def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_can
         "path": "rep.bib", "library_type": "user", "library_id": "1001", "version": rep_ver,
     }).status_code == 409
     assert not any(x["path"] == "rep.bib" for x in _links(c, pid))
+    monkeypatch.setattr(zotero_client, "export_biblatex", orig_export)
+
+    # 8. Editing title of an unpinned Zotero item pins its existing citationKey instead of letting Zotero regenerate it.
+    mock_zotero.live["UNPIN1"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "", "title": "Algebra Basics",
+        "creators": [{"creatorType": "author", "lastName": "Doe", "firstName": "Jane"}],
+        "date": "2020", "collections": ["UNPINCOL"], "deleted": 0}}
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "unpin.bib", "library_type": "group", "library_id": "777", "collection_key": "UNPINCOL",
+    }).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "unpin.bib", "direction": "both"}).status_code == 200
+    assert "@article{doe_algebra_2020," in c.get(f"/api/projects/{pid}/files/unpin.bib").text
+    _set_file(c, pid, "unpin.bib", lambda t: t.replace("Algebra Basics", "Geometry Basics"))
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "unpin.bib"}).status_code == 200
+    assert mock_zotero.live["UNPIN1"]["data"]["citationKey"] == "doe_algebra_2020"
+    assert "@article{doe_algebra_2020," in c.get(f"/api/projects/{pid}/files/unpin.bib").text
+
+    # 9. Non-UTF-8 (Latin-1) .bib target is rejected with 409 instead of being corrupted with U+FFFD.
+    latin1_bib = b"@article{cafe, title = {Caf\xe9}, year = {2020}}\n"
+    assert put_file(c, pid, "latin1.bib", latin1_bib, force=True).status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/cite", json={
+        "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "latin1.bib",
+    }).status_code == 409
+    assert c.get(f"/api/projects/{pid}/files/latin1.bib").content == latin1_bib
