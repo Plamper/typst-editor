@@ -15,7 +15,9 @@ async function bibliography(text, { folder = 'ch', staged = false, activeFile = 
     ytext: { toString: () => live.text, delete: (at, n) => edit(live, at, at + n, ''), insert: (at, s) => edit(live, at, at, s) },
     ydoc: { transact: fn => fn() }, cm: { dispatch: ({ changes: { from, to, insert } }) => edit(editor, from, to, insert) } })
   vm.runInContext(source.slice(source.indexOf('const bibStaged ='), source.indexOf('const FILE_TYPES = [')), c)
-  return target => ({ ok: c.mainBibliography(target), live: live.text, editor: editor.text })
+  const fn = target => ({ ok: c.mainBibliography(target), live: live.text, editor: editor.text })
+  fn.paths = () => [...vm.runInContext('docBibPaths()', c)]
+  return fn
 }
 
 test('a further .bib joins the one bibliography call instead of adding a second', async () => {
@@ -47,6 +49,11 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
   const nested = '#include "sub/a.typ"\n= Body'
   assert.deepEqual((await bibliography(nested, { files: { 'ch/sub/a.typ': '#include "b.typ"', 'ch/sub/b.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: nested, editor: nested })
   assert.deepEqual((await bibliography(nested, { files: {} }))('ch/x.bib'), { ok: false, live: nested, editor: nested }) // uncached include stays untouched
+  const pkg = '#import "@preview/foo:0.1.0": *\n= Body'
+  assert.deepEqual((await bibliography(pkg))('ch/x.bib'), { ok: false, live: pkg, editor: pkg }) // package import cannot be inspected
+  const dyn = '#include path\n#bibliography("a.bib")'
+  assert.deepEqual((await bibliography(dyn))('ch/x.bib'), { ok: false, live: dyn, editor: dyn }) // dynamic include blocks rewriting direct call too
+  assert.deepEqual((await bibliography('#bibliography(("a.bib", "b.bib"))')).paths(), ['ch/a.bib', 'ch/b.bib'])
   assert.equal((await bibliography('#bibliography("a.bib")', { staged: true, activeFile: 'ch/mod.typ' }))('ch/x.bib').ok, false)
   const draft = (await bibliography('#bibliography("a.bib")', { staged: true }))('ch/x.bib') // a proposal edits through the editor, never the live text
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })

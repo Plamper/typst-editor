@@ -115,6 +115,8 @@ class _MockZotero:
             lines.append(f"  journaltitle = {{{data['publicationTitle']}}}")
         if data.get("DOI"):
             lines.append(f"  doi = {{{data['DOI']}}}")
+        if data.get("pages"):
+            lines.append(f"  pages = {{{data['pages']}}}")
         if data.get("date"):
             lines.append(f"  date = {{{data['date']}}}")
         return f"@{kind}{{{data['citationKey']},\n" + ",\n".join(lines) + "\n}"
@@ -166,7 +168,7 @@ class _MockZotero:
             if parts[:2] == ["groups", "777"]:
                 return self.live_handler(req, parts, params)
             if path == "/items/new":
-                common = {"title": "", "creators": [], "date": "", "DOI": "", "citationKey": "", "collections": [], "tags": [], "relations": {}}
+                common = {"title": "", "creators": [], "date": "", "DOI": "", "pages": "", "citationKey": "", "collections": [], "tags": [], "relations": {}}
                 return httpx.Response(200, json={"itemType": params["itemType"], **common,
                                                  **({"publicationTitle": ""} if params["itemType"] == "journalArticle" else {})})
             if len(parts) == 3 and parts[0] == "users" and parts[2] == "groups":
@@ -1163,3 +1165,70 @@ def test_round2_blockers_malformed_rows_doi_swap_lossy_adopt_and_backoff(c, mock
         assert c.get("/api/zotero/libraries").status_code == 429
     finally:
         zotero_client._backoff_until = 0.0
+
+
+def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_cancel(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Round3", "= Intro"))
+
+    # 1. Exact swap of two entries sharing title+year+creators and differing only in pages blocks.
+    mock_zotero.live["PG0001"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "p1", "title": "Report", "pages": "1-10",
+        "creators": [{"creatorType": "author", "lastName": "Doe", "firstName": "Jane"}],
+        "date": "2024", "collections": ["PGCOL"], "deleted": 0}}
+    mock_zotero.live["PG0002"] = {"version": 3, "data": {
+        "itemType": "journalArticle", "citationKey": "p2", "title": "Report", "pages": "11-20",
+        "creators": [{"creatorType": "author", "lastName": "Doe", "firstName": "Jane"}],
+        "date": "2024", "collections": ["PGCOL"], "deleted": 0}}
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "pg.bib", "library_type": "group", "library_id": "777", "collection_key": "PGCOL",
+    }).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "pg.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "pg.bib"})  # noqa: E731
+    ver = mock_zotero.live_version
+    _set_file(c, pid, "pg.bib", lambda t: t.replace("@article{p1,", "@article{TMP,").replace("@article{p2,", "@article{p1,").replace("@article{TMP,", "@article{p2,"))
+    assert sync().status_code == 409 and mock_zotero.live_version == ver
+    assert mock_zotero.live["PG0001"]["data"]["pages"] == "1-10"
+    assert _force(c, pid, "pg.bib").status_code == 200
+
+    # 2. Lost-PATCH recovery rejects capitalization-protection braces {{Report}} vs {Report}.
+    mock_zotero.live_version += 1
+    mock_zotero.live["PG0001"]["version"] = mock_zotero.live_version
+    _set_file(c, pid, "pg.bib", lambda t: t.replace("title = {Report}", "title = {{Report}}", 1))
+    assert sync().status_code == 409
+    assert _force(c, pid, "pg.bib").status_code == 200
+
+    # 3. Literal organization {Doe} vs personal surname Doe never collide as the same work.
+    lit = zotero_bib.parse("@article{d, title={T}, author={{Doe}}, year={2024}}")[0]
+    assert not zotero_svc._same_work(lit, "@article{d, title={T}, author={Doe}, year={2024}}")
+
+    # 4. Strict parser rejects extra commas and export rejects non-string itemType.
+    with pytest.raises(ValueError):
+        zotero_bib.parse("@article{k,, title={Example},, year={2024}}", strict=True)
+    bad_type = httpx.Response(200, json=[{"key": "X1", "version": 1, "data": {"itemType": 123}, "biblatex": "@article{a, title={A}}"}],
+                              headers={"Last-Modified-Version": "99", "Total-Results": "1"})
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, transport=httpx.MockTransport(lambda req: bad_type)))
+    assert _force(c, pid, "pg.bib").status_code == 502
+
+    # 5. Revocation (unlink) while an outbound write is suspended cancels the write before it sends.
+    orig_transport = mock_zotero.build_transport()
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, headers={"Zotero-API-Version": "3", "Zotero-API-Key": key}, transport=orig_transport))
+    _set_file(c, pid, "pg.bib", lambda t: t.replace("pages = {1-10}", "pages = {1-99}"))
+    sent = False
+
+    async def suspended_patch(*args, before_send=None, **kwargs):
+        nonlocal sent
+        if before_send:
+            before_send()
+        # Simulate transport suspension during connection setup: unlink commits and aborts this task before bytes leave.
+        zotero_svc.unlink(pid, "alice", path="pg.bib")
+        await asyncio.sleep(0)
+        sent = True
+        return 999
+
+    monkeypatch.setattr(zotero_client, "patch_item", suspended_patch)
+    assert sync().status_code == 409
+    assert sent is False

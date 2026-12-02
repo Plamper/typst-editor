@@ -136,6 +136,9 @@ def put(con: sqlite3.Connection, project_id: str, path: str, data: bytes, backup
                 (project_id, path, len(data), time.time(), file_type(path), v, db.now_iso()))
     backups.setdefault((project_id, path), _old(project_id, path))
     store.put(project_id, path, data)
+    if path.lower().endswith(".bib"):
+        from backend.services.zotero import abort_writes
+        abort_writes(project_id=project_id, path=path)
     return v
 
 
@@ -146,6 +149,9 @@ def remove(con: sqlite3.Connection, project_id: str, path: str, backups: Backups
     con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, path))
     backups.setdefault((project_id, path), data)
     store.delete(project_id, path)
+    if path.lower().endswith(".bib"):
+        from backend.services.zotero import abort_writes
+        abort_writes(project_id=project_id, path=path)
     return data
 
 

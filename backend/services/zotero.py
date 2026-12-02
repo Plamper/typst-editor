@@ -5,15 +5,17 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Coroutine
+from typing import Any, TypeVar
 
 from fastapi import HTTPException
 
 from backend import db
 from backend.constants import MAX_BIB_TXT
 from backend.services import project_files, project_git, projects, quota, zotero_bib, zotero_client
+from backend.services.locks import _named_lock
 
 log = logging.getLogger("typst.zotero")
 
@@ -21,6 +23,57 @@ AUTO_SYNC_SECONDS = 300  # background sync of every .bib with auto sync on
 LOCAL_CHANGES = "local_changes"  # last_error of a pull-only link whose file was edited since its last sync
 _busy: set[tuple[str, str]] = set()  # (project, path) syncing right now: one sync per file at a time
 _auto_cursor: tuple[str, str] | None = None  # last (project, path) attempted in auto_sync_loop so 429 never starves later links
+_writes_guard = threading.Lock()
+_active_writes: list[dict[str, Any]] = []  # in-flight outbound Zotero writes; cancelled immediately on link/cred/perm revocation
+_T = TypeVar("_T")
+
+
+def _cred_lock(user: str) -> threading.Lock:
+    return _named_lock(f"zotero-cred:{user}")
+
+
+def abort_writes(*, project_id: str = "", path: str = "", user: str = "") -> None:
+    """Cancel any in-flight outbound Zotero write affected by a link, file, credential, or permission change."""
+    with _writes_guard:
+        for w in _active_writes:
+            hit_proj = bool(project_id) and w["project_id"] == project_id and (not path or w["path"] == path)
+            hit_user = bool(user) and (w["owner"] == user or w["actor"] == user) and (not project_id or w["project_id"] == project_id)
+            if hit_proj or hit_user:
+                w["aborted"] = True
+                try:
+                    w["loop"].call_soon_threadsafe(w["task"].cancel)
+                except RuntimeError:
+                    pass
+
+
+async def _run_guarded_write(project_id: str, path: str, owner: str, actor: str,
+                             coro_fn: Callable[[Callable[[], None]], Coroutine[Any, Any, _T]],
+                             check: Callable[[], None]) -> _T:
+    """Run one outbound Zotero write so a concurrent revocation cancels it before bytes leave (bytes already on the wire cannot be recalled)."""
+    loop = asyncio.get_running_loop()
+    entry: dict[str, Any] = {"project_id": project_id, "path": path, "owner": owner, "actor": actor, "loop": loop, "task": None, "aborted": False}
+
+    def _guard() -> None:
+        if entry["aborted"]:
+            raise HTTPException(409, "The Zotero link or credentials changed meanwhile - sync again")
+        check()
+        if entry["aborted"]:
+            raise HTTPException(409, "The Zotero link or credentials changed meanwhile - sync again")
+
+    task: asyncio.Task[_T] = asyncio.create_task(coro_fn(_guard))
+    entry["task"] = task
+    with _writes_guard:
+        _active_writes.append(entry)
+    try:
+        return await task
+    except asyncio.CancelledError as exc:
+        if entry["aborted"]:
+            raise HTTPException(409, "The Zotero link or credentials changed meanwhile - sync again") from exc
+        raise
+    finally:
+        with _writes_guard:
+            if entry in _active_writes:
+                _active_writes.remove(entry)
 
 
 def get_status(user: str) -> dict[str, Any]:
@@ -77,14 +130,16 @@ async def connect(user: str, api_key: str) -> dict[str, Any]:
     now = db.now_iso()
 
     def _save() -> None:
-        with db.tx() as con:
-            con.execute(
-                "INSERT INTO zotero_accounts(username,zotero_user_id,zotero_username,api_key_enc,connected_at,access,key_error) "
-                "VALUES (?,?,?,?,?,?,'') ON CONFLICT(username) DO UPDATE SET "
-                "zotero_user_id=excluded.zotero_user_id, zotero_username=excluded.zotero_username, "
-                "api_key_enc=excluded.api_key_enc, connected_at=excluded.connected_at, access=excluded.access, key_error=''",
-                (user, info["user_id"], info["username"], sealed, now, json.dumps(info["access"])),
-            )
+        with _cred_lock(user):
+            with db.tx() as con:
+                con.execute(
+                    "INSERT INTO zotero_accounts(username,zotero_user_id,zotero_username,api_key_enc,connected_at,access,key_error) "
+                    "VALUES (?,?,?,?,?,?,'') ON CONFLICT(username) DO UPDATE SET "
+                    "zotero_user_id=excluded.zotero_user_id, zotero_username=excluded.zotero_username, "
+                    "api_key_enc=excluded.api_key_enc, connected_at=excluded.connected_at, access=excluded.access, key_error=''",
+                    (user, info["user_id"], info["username"], sealed, now, json.dumps(info["access"])),
+                )
+            abort_writes(user=user)
 
     await asyncio.to_thread(_save)
     return {
@@ -98,8 +153,10 @@ async def connect(user: str, api_key: str) -> dict[str, Any]:
 
 
 def disconnect(user: str) -> dict[str, bool]:
-    with db.tx() as con:
-        con.execute("DELETE FROM zotero_accounts WHERE username=?", (user,))
+    with _cred_lock(user):
+        with db.tx() as con:
+            con.execute("DELETE FROM zotero_accounts WHERE username=?", (user,))
+        abort_writes(user=user)
     return {"ok": True}
 
 
@@ -313,7 +370,7 @@ def _check_link_con(con: Any, project_id: str, path: str, link: dict[str, Any], 
 
 def _check_link(project_id: str, path: str, link: dict[str, Any], api_key: str, *,
                 actor: str, push: bool = False, background: bool = False, file_ver: str | None = None) -> None:
-    with project_files.lock(project_id):
+    with project_files.lock(project_id), _cred_lock(link["linked_by"]):
         con = db.connect()
         try:
             con.execute("BEGIN")
@@ -365,19 +422,19 @@ def _title_year(entry: dict[str, Any]) -> tuple[str, str]:
     return re.sub(r"\W+", "", fields.get("title", "")).lower(), year.group(0) if year else ""
 
 
-def _creator_ids(entry: dict[str, Any]) -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
+def _creator_ids(entry: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
     for role in zotero_bib.CREATORS:
         if val := entry["fields"].get(role):
             for c in zotero_bib.names(val, role):
                 if "name" in c:
                     n = re.sub(r"\W+", "", c["name"]).lower()
                     if n:
-                        out.append((n, ""))
+                        out.append((role, "literal", n, ""))
                 else:
                     ln, fn = re.sub(r"\W+", "", c.get("lastName", "")).lower(), re.sub(r"\W+", "", c.get("firstName", "")).lower()
                     if ln or fn:
-                        out.append((ln, fn))
+                        out.append((role, "person", ln, fn))
     return out
 
 
@@ -469,10 +526,15 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         if base["key"] != ck:
             problems.append(f"@{ck} was changed in Zotero too")
             continue
-        if not _same_work(e, z["biblatex"]) and (
-            any(_same_work(other, z["biblatex"]) or _same_text(other, z["biblatex"]) for ock, other in local.items() if ock != ck)
-            or any(_same_work(e, oz["biblatex"]) or _same_text(e, oz["biblatex"]) for ok, oz in by_item.items() if ok != m["k"])
-        ):
+        swapped_exact = not _same_text(e, z["biblatex"]) and (
+            any(_same_text(other, z["biblatex"]) for ock, other in local.items() if ock != ck)
+            or any(_same_text(e, oz["biblatex"]) for ok, oz in by_item.items() if ok != m["k"])
+        )
+        swapped_work = not _same_work(e, z["biblatex"]) and (
+            any(_same_work(other, z["biblatex"]) for ock, other in local.items() if ock != ck)
+            or any(_same_work(e, oz["biblatex"]) for ok, oz in by_item.items() if ok != m["k"])
+        )
+        if swapped_exact or swapped_work:
             problems.append(f"@{ck} looks like a swapped or reused citation key - rename it in Zotero")
             continue
         if base["type"] != e["type"]:
@@ -484,7 +546,8 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
     for ck, z, e, was_mapped in adopt:
         base = zotero_bib.parse(z["biblatex"])[0]
         template = await zotero_client.item_template(zotero_bib.TYPES.get(base["type"], "document"), api_key)
-        (bz, bu), (ez, eu) = zotero_bib.to_zotero(base, template), zotero_bib.to_zotero(e, template)
+        # Compare raw values mapped by Zotero target field (allows lossless year/date and alias equivalence without stripping braces/LaTeX).
+        (bz, bu), (ez, eu) = zotero_bib.to_zotero(base, template, use_raw=True), zotero_bib.to_zotero(e, template, use_raw=True)
         a, b = zotero_bib.raw(base), zotero_bib.raw(e)
         people = lambda x: _creators(x, [], set(zotero_bib.CREATORS))  # noqa: E731
         has_lossy = any(zotero_bib.lossy(v) for k, v in e["fields"].items() if a.get(k) != b.get(k))
@@ -563,17 +626,23 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         raise blocked(problems)
 
     done = 0
-    # Final locked-snapshot check runs immediately before HTTP dispatch (requests already on the wire cannot be recalled).
-    guard = lambda: _check_link(project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)  # noqa: E731
+    # Final locked-snapshot check + revocation cancel fence around each outbound write (bytes already on the wire cannot be recalled).
+    check = lambda: _check_link(project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)  # noqa: E731
     for ck, m, fields, entry in patches:
-        item_version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields, before_send=guard)
+        def _do_patch(guard: Callable[[], None], k: str = m["k"], v: int = m["v"], f: dict[str, Any] = fields) -> Coroutine[Any, Any, int]:
+            return zotero_client.patch_item(lt, lid, api_key, k, v, f, before_send=guard)
+
+        item_version = await _run_guarded_write(project_id, path, owner, actor, _do_patch, check)
         mapping.pop(next((g for g, gm in mapping.items() if gm["k"] == m["k"]), ck), None)
         if entry is not None:
             mapping[ck] = {"k": m["k"], "v": item_version, "h": zotero_bib.digest(entry)}
         done += 1
         await asyncio.to_thread(_save_link, project_id, path, owner, link, items=json.dumps(mapping))
     for i in range(0, len(creates), 50):
-        made, refusal = await zotero_client.create_items(lt, lid, api_key, new_items[i:i + 50], before_send=guard)
+        def _do_create(guard: Callable[[], None], batch: list[dict[str, Any]] = new_items[i:i + 50]) -> Coroutine[Any, Any, tuple[list[dict[str, Any] | None], str]]:
+            return zotero_client.create_items(lt, lid, api_key, batch, before_send=guard)
+
+        made, refusal = await _run_guarded_write(project_id, path, owner, actor, _do_create, check)
         batch_done = 0
         for e, got in zip(creates[i:i + 50], made, strict=True):
             if got:
@@ -727,6 +796,8 @@ def update_link(project_id: str, user: str, *, path: str, auto_sync: bool | None
             con.execute("UPDATE zotero_links SET auto_sync=COALESCE(?, auto_sync), direction=COALESCE(?, direction) "
                         "WHERE project_id=? AND path=?",
                         (None if auto_sync is None else int(auto_sync), direction, project_id, cleaned_path))
+        if auto_sync is False or direction == "pull":
+            abort_writes(project_id=project_id, path=cleaned_path)
     projects.notify(project_id)
     return {"ok": True}
 
@@ -739,6 +810,7 @@ def unlink(project_id: str, user: str, *, path: str) -> dict[str, bool]:
             cur = con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, cleaned_path))
             if not cur.rowcount:
                 raise HTTPException(404, "This file is not linked to Zotero")
+        abort_writes(project_id=project_id, path=cleaned_path)
     projects.notify(project_id)
     return {"ok": True}
 

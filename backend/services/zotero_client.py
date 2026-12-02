@@ -307,9 +307,10 @@ async def export_biblatex(library_type: str, library_id: str, api_key: str, *,
                 if item_id in seen_ids:
                     raise HTTPException(502, "Duplicate item in Zotero export")
                 seen_ids.add(item_id)
-                item_type = str(row["data"].get("itemType") or "").strip()
-                if not item_type:
+                raw_type = row["data"].get("itemType")
+                if not isinstance(raw_type, str) or not raw_type.strip():
                     raise HTTPException(502, "Invalid export item from Zotero")
+                item_type = raw_type.strip()
                 if item_type in ("attachment", "note", "annotation"):
                     continue
                 chunk = str(row.get("biblatex") or "").strip()
@@ -406,15 +407,17 @@ async def search_items(library_type: str, library_id: str, api_key: str, query: 
         bib = str(row.get("biblatex") or "")
         m = BIB_KEY_RE.search(bib)
         raw_creators = data.get("creators")
-        creators_list: list[dict[str, str]] = [
-            {"name": str(c.get("name") or "").strip(), "last": str(c.get("lastName") or "").strip(), "first": str(c.get("firstName") or "").strip()}
-            for c in (raw_creators if isinstance(raw_creators, list) else []) if isinstance(c, dict)
+        creators_list: list[dict[str, Any]] = [
+            {"role": str(c.get("creatorType") or "author"), "literal": bool(c.get("name")),
+             "name": str(c.get("name") or "").strip(), "last": str(c.get("lastName") or "").strip(), "first": str(c.get("firstName") or "").strip()}
+            for c in (raw_creators if isinstance(raw_creators, list) else [])
+            if isinstance(c, dict) and str(c.get("creatorType") or "author") in zotero_bib.CREATORS
         ]
         if not creators_list and bib:
             parsed = zotero_bib.parse(bib)
             if parsed:
                 creators_list = [
-                    {"name": c.get("name", ""), "last": c.get("lastName", ""), "first": c.get("firstName", "")}
+                    {"role": role, "literal": "name" in c, "name": c.get("name", ""), "last": c.get("lastName", ""), "first": c.get("firstName", "")}
                     for role in zotero_bib.CREATORS if role in parsed[0]["fields"]
                     for c in zotero_bib.names(parsed[0]["fields"][role], role)
                 ]
@@ -458,11 +461,12 @@ def can_write(access: Any, library_type: str, library_id: str) -> bool:
 async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int | None = None,
                 context: str, before_send: Callable[[], None] | None = None) -> httpx.Response:
     _check_backoff()
-    if before_send is not None:  # run locked snapshot check right before dispatch (once on the wire, an HTTP write cannot be recalled)
-        before_send()
     headers = {"If-Unmodified-Since-Version": str(version)} if version is not None else {}
+    req = client.build_request(method, path, json=body, headers=headers)
+    if before_send is not None:  # run locked snapshot check immediately before dispatch (once on the wire, an HTTP write cannot be recalled)
+        before_send()
     try:
-        resp = await client.request(method, path, json=body, headers=headers)
+        resp = await client.send(req)
     except httpx.TimeoutException as exc:
         raise HTTPException(504, "Zotero timed out - try again") from exc
     except httpx.HTTPError as exc:

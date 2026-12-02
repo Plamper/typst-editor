@@ -482,9 +482,9 @@ function hasImportedBib(s, folder = docFolder, seen = new Set()) { // true if an
     if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
     let src = n.node.firstChild
     while (src && /^(Import|Include|Space|LineComment|BlockComment)$/.test(src.name)) src = src.nextSibling
-    if (!src || src.name !== 'Str') { found = true; return false } // dynamic include/import: leave to the user
+    if (!src || src.name !== 'Str') { found = true; return false } // dynamic include/import: cannot verify
     const target = s.slice(src.from + 1, src.to - 1)
-    if (!target || target.startsWith('@')) return
+    if (!target || target.startsWith('@')) { found = true; return false } // package import/include: cannot inspect
     const p = bibRef(target, folder)
     if (seen.has(p)) return
     seen.add(p)
@@ -495,13 +495,13 @@ function hasImportedBib(s, folder = docFolder, seen = new Set()) { // true if an
   } })
   return found
 }
-const docBibPaths = (text = mainText()) => (bibCall(text) || { refs: [] }).refs.map(bibRef) // project paths the bibliography reads
+const docBibPaths = (text = mainText()) => (bibCall(text) || { refs: [] }).refs.map(r => bibRef(r)) // project paths the bibliography reads
 function mainBibliography(path) { // Typst allows one bibliography per document: a further .bib joins its list; false = left to the user
   const staged = bibStaged()
   if (staged ? !!activeFile : (!ytext || docRole === 'reviewer')) return false
   const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
-  if (c === false || (!c && hasImportedBib(s))) return false
   if (c && c.refs.some(r => bibRef(r) === path)) return true
+  if (c === false || hasImportedBib(s)) return false
   const [from, to, insert] = !c ? [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
     : c.arg.name === 'Str' ? [c.arg.from, c.arg.to, `(${s.slice(c.arg.from, c.arg.to)}, "${ref}")`] : [c.last.to, c.last.to, `, "${ref}"`]
   if (staged) cm.dispatch({ changes: { from, to, insert } })

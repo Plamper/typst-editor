@@ -488,24 +488,49 @@ function defaultCiteBibPath() { // a .bib the document already reads, else any p
 
 const zoteroNormDoi = d => String(d || '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').trim().toLowerCase()
 const zoteroNorm = x => String(x || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
-const zoteroBibCreators = raw => String(raw || '').split(/\s+and\s+/i).map(p => p.trim()).filter(Boolean).map(p => {
-  if (p.startsWith('{') && p.endsWith('}')) return [zoteroNorm(p), '']
-  const s = p.replace(/[{}]/g, '').trim(), parts = s.split(',').map(x => x.trim()).filter(Boolean)
-  if (parts.length > 1) return [zoteroNorm(parts.slice(0, -1).join(' ')), zoteroNorm(parts.at(-1))]
+const zoteroSplitTop = (raw, sep) => {
+  const out = [], s = String(raw || '').replace(/\s+/g, ' ').trim()
+  let depth = 0, cur = ''
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (c === '\\' && i + 1 < s.length) { cur += s.slice(i, i + 2); i++; continue }
+    if (c === '{') depth++; else if (c === '}') depth--
+    if (depth === 0 && s.slice(i, i + sep.length).toLowerCase() === sep) { out.push(cur.trim()); cur = ''; i += sep.length - 1; continue }
+    cur += c
+  }
+  if (cur.trim()) out.push(cur.trim())
+  return out.filter(Boolean)
+}
+const zoteroOuterBraced = p => {
+  if (!p.startsWith('{') || !p.endsWith('}')) return false
+  let depth = 0
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '\\') { i++; continue }
+    if (p[i] === '{') depth++; else if (p[i] === '}') depth--
+    if (depth === 0 && i < p.length - 1) return false
+  }
+  return depth === 0
+}
+const zoteroBibCreators = (raw, role = 'author') => zoteroSplitTop(raw, ' and ').map(p => {
+  if (zoteroOuterBraced(p)) return [role, 'literal', zoteroNorm(p), '']
+  const s = p.replace(/[{}]/g, '').trim(), parts = zoteroSplitTop(s, ',')
+  if (parts.length > 1) return [role, 'person', zoteroNorm(parts.slice(0, -1).join(' ')), zoteroNorm(parts.at(-1))]
   const w = s.split(/\s+/).filter(Boolean)
-  return [zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
-}).filter(([l, f]) => l || f)
-const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full creator match
+  return [role, 'person', zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
+}).filter(([, , l, f]) => l || f)
+const zoteroEntryCreators = e => ['author', 'editor', 'translator'].flatMap(r => zoteroBibCreators(bibField(e, r)?.value || '', r))
+const zoteroHitCreators = hit => Array.isArray(hit.creators)
+  ? hit.creators.map(c => c.literal ? [c.role || 'author', 'literal', zoteroNorm(c.name), ''] : [c.role || 'author', 'person', zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([, , l, f]) => l || f)
+  : zoteroBibCreators(hit.author)
+const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full role+kind+name creators
   const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
   if (da && db) return da === db
   const year = x => String(x || '').match(/\d{4}/)?.[0] || ''
   const ta = zoteroNorm(entry.title), tb = zoteroNorm(hit.title), ya = year(entry.year), yb = year(hit.year)
   if (!ta || ta !== tb || !ya || ya !== yb) return false
-  const ca = zoteroBibCreators(entry.author)
-  const cb = Array.isArray(hit.creators)
-    ? hit.creators.map(c => c.name ? [zoteroNorm(c.name), ''] : [zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([l, f]) => l || f)
-    : zoteroBibCreators(hit.author)
-  return ca.length > 0 && ca.length === cb.length && ca.every(([l, f], i) => l === cb[i][0] && f === cb[i][1])
+  const ca = Array.isArray(entry.creators) ? entry.creators : zoteroBibCreators(entry.author)
+  const cb = zoteroHitCreators(hit)
+  return ca.length > 0 && ca.length === cb.length && ca.every((x, i) => x[0] === cb[i][0] && x[1] === cb[i][1] && x[2] === cb[i][2] && x[3] === cb[i][3])
 }
 
 function collectLocalCiteEntries() {
@@ -516,6 +541,7 @@ function collectLocalCiteEntries() {
         key: e.key,
         title: bibField(e, 'title')?.value || '',
         author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '',
+        creators: zoteroEntryCreators(e),
         year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '',
         doi: bibField(e, 'doi')?.value || '',
         path: f.path,
@@ -560,11 +586,15 @@ async function openCitePicker() {
   let dismissed = false
   const dlg = openZoteroModal(t('zotero.citeTitle'), body, { wide: true, onClose: () => { dismissed = true } })
 
-  const insertKey = (key, bibPath, done = '') => { // one message: the success, or what is left to do by hand
+  const insertKey = async (key, bibPath, done = '') => { // leave unverified documents untouched unless the user opts to insert anyway
     if (!isStillCurrent()) return
     const listed = mainBibliography(bibPath)
+    if (!listed) {
+      const ok = await ask(t('zotero.addBibliography', { path: refTo(bibPath, docFolder) }), { noInput: true, ok: t('zotero.insertAnyway') })
+      if (!ok || !isStillCurrent()) return
+    }
     addTpl('@' + key)
-    if (!listed || done) toast(listed ? done : t('zotero.addBibliography', { path: refTo(bibPath, docFolder) }), null, null, listed ? 3500 : 6000)
+    if (listed && done) toast(done, null, null, 3500)
   }
 
   const state = { libVal: 'all:', bibPath: defaultCiteBibPath(), query: '' }
@@ -598,7 +628,7 @@ async function openCitePicker() {
         if (item.title) b.appendChild(el('div', 'citeTitle', item.title))
         const sub = [item.author, item.year].filter(Boolean).join(' · ')
         if (sub) b.appendChild(el('div', 'citeMeta', sub))
-        b.onclick = () => { dlg.close(); insertKey(item.key, item.path) }
+        b.onclick = () => { if (state.picking) return; dlg.close(); insertKey(item.key, item.path) }
         list.appendChild(b)
       }
     }
@@ -817,8 +847,9 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         const before = getT(), existing = parseBib(before).find(e => e.key === res.key)
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
-          const meta = e => ({ title: bibField(e, 'title')?.value || '', author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '', year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })
-          if (!incoming || !zoteroSameWork(meta(existing), meta(incoming))) {
+          const meta = e => ({ title: bibField(e, 'title')?.value || '', creators: zoteroEntryCreators(e), year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })
+          const incMeta = incoming && meta(incoming)
+          if (!incMeta || !zoteroSameWork(meta(existing), { ...incMeta, creators: incMeta.creators.map(([role, kind, last, first]) => ({ role, literal: kind === 'literal', name: last, last, first })) })) {
             toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error')
             return
           }

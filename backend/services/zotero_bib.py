@@ -123,7 +123,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         fields: dict[str, str] = {}
         j = 0
         while (eq := rest.find("=", j)) >= 0:
-            name = rest[j:eq].strip().strip(",").strip().lower()
+            raw_name = rest[j:eq].strip()
+            name = (raw_name if strict else raw_name.strip(",").strip()).lower()
             if strict and not _FIELD_NAME.fullmatch(name):
                 raise ValueError((name or "=")[:30])
             j, parts = eq + 1, []
@@ -161,9 +162,10 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                 raise ValueError(f"{name} = … {rest[j:j + 30].strip()}")
             nxt = rest.find(",", j)
             if nxt < 0:
+                j = len(rest)
                 break
             j = nxt + 1
-        if strict and rest[j:].strip(" \t\r\n,") and "=" not in rest[j:]:  # "date" without "= value" at the end
+        if strict and rest[j:].strip():  # trailing text, extra comma, or "date" without "= value"
             raise ValueError(rest[j:].strip()[:30])
         out.append({"type": kind, "key": key, "fields": fields})
     return out
@@ -235,11 +237,14 @@ def digest(entry: dict[str, Any]) -> str:
     return hashlib.sha1(json.dumps([entry["type"], entry["key"], sorted(raw(entry).items())]).encode()).hexdigest()[:16]
 
 
-def to_zotero(entry: dict[str, Any], template: dict[str, Any], changed: set[str] | None = None) -> tuple[dict[str, Any], list[str]]:
-    """Zotero fields for an entry (all fields, or only `changed`) and the BibLaTeX fields Zotero has no place for."""
+def to_zotero(entry: dict[str, Any], template: dict[str, Any], changed: set[str] | None = None, *,
+              use_raw: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Zotero fields for an entry (all fields, or only `changed`) and the BibLaTeX fields Zotero has no place for.
+
+    use_raw: map raw written values by Zotero target field (allows alias/year-date equivalence without dropping braces/LaTeX)."""
     data: dict[str, Any] = {}
     unknown: list[str] = []
-    values = plain(entry)
+    values = raw(entry) if use_raw else plain(entry)
     for name in sorted(changed if changed is not None else values):
         if name in CREATORS:
             continue
