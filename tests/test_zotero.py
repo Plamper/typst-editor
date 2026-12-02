@@ -110,7 +110,7 @@ class _MockZotero:
         kind = {"journalArticle": "article", "book": "book"}.get(data["itemType"], "misc")
         lines = [f"  title = {{{data['title']}}}"]
         if data.get("creators"):
-            lines.append("  author = {" + " and ".join(f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
+            lines.append("  author = {" + " and ".join("{" + x["name"] + "}" if "name" in x else f"{x['lastName']}, {x['firstName']}" for x in data["creators"]) + "}")
         if data.get("publicationTitle"):
             lines.append(f"  journaltitle = {{{data['publicationTitle']}}}")
         if data.get("date"):
@@ -579,7 +579,7 @@ def test_bib_parser_reads_what_zotero_and_people_write():
     ]
     reformatted = zotero_bib.parse("@article{knuth1984, year={1984}, journaltitle={Comp. J. 2}, author={Knuth, Donald E. and {Lab Group} and Ada Lovelace},"
                                    " title={The Art of {\\TeX} \\& Müller}}")
-    assert zotero_bib.digest(reformatted[0]) == zotero_bib.digest(entries[0])  # formatting is not a change
+    assert zotero_bib.plain(reformatted[0]) == zotero_bib.plain(entries[0])  # same meaning, other spelling
     fields, unknown = zotero_bib.to_zotero(entries[0], {"title": "", "date": "", "publicationTitle": ""})
     assert fields == {"title": "The Art of TeX & Müller", "date": "1984", "publicationTitle": "Comp. J. 2"} and unknown == []
 
@@ -843,7 +843,8 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
     for slip in (lambda t: t.replace("title = {LaTeX},", "title = #,"), lambda t: t.replace("{Lamport, Leslie},", "{Lamport, Leslie}"),
                  lambda t: t.replace("date = {1994}", "date = 1994").replace("title = {LaTeX},", "title = {LaTeX}"),
-                 lambda t: t.replace("date = {1994}", "date = {1994} #"), lambda t: t.replace("title = {LaTeX}", "title = paper")):
+                 lambda t: t.replace("date = {1994}", "date = {1994} #"), lambda t: t.replace("title = {LaTeX}", "title = paper"),
+                 lambda t: t.replace("date = {1994}", "date"), lambda t: "@string{jan = {January}}\n" + t.replace("title = {LaTeX}", "title = jan")):
         _set_file(c, pid, "live.bib", slip)
         assert sync().status_code == 409
         assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX" and mock_zotero.live["LIVE0002"]["data"]["date"] == "1994"
@@ -867,3 +868,8 @@ def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zot
     assert "Roe, Rick" in c.get(f"/api/projects/{pid}/files/live.bib").text
     _set_file(c, pid, "live.bib", lambda t: t.replace("{Roe, Rick}", "{Doe, Jane}"))
     assert sync().status_code == 200  # matching again: adopted without a write
+
+    # {{Knuth, Donald}} is an institution-style literal name, not the person Knuth: that is a change.
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Knuth, Donald}", "{{Knuth, Donald}}"))
+    assert sync().status_code == 200
+    assert mock_zotero.live["LIVE0001"]["data"]["creators"] == [{"creatorType": "author", "name": "Knuth, Donald"}]

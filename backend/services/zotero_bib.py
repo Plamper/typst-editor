@@ -77,6 +77,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         kind, end = m.group(1).lower(), close(text, m.end() - 1, m.group(2))
         body = text[m.end():end - 1]
         i = end
+        if kind == "string" and strict:  # macros are not resolved: a title "jan" could mean a defined text
+            raise ValueError("@string macros are not supported")
         if kind in _SKIP:
             continue
         key, _, rest = body.partition(",")
@@ -119,6 +121,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
             if nxt < 0:
                 break
             j = nxt + 1
+        if strict and rest[j:].strip(" \t\r\n,") and "=" not in rest[j:]:  # "date" without "= value" at the end
+            raise ValueError(rest[j:].strip()[:30])
         out.append({"type": kind, "key": key.strip(), "fields": fields})
     return out
 
@@ -167,9 +171,14 @@ def plain(entry: dict[str, Any]) -> dict[str, str]:
     return {k: decode(v) for k, v in entry["fields"].items()}
 
 
+def raw(entry: dict[str, Any]) -> dict[str, str]:
+    """Field values as written, spacing aside: {Doe, Jane} and {{Doe, Jane}} are different people."""
+    return {k: " ".join(v.split()) for k, v in entry["fields"].items()}
+
+
 def digest(entry: dict[str, Any]) -> str:
-    """Fingerprint of an entry's meaning (formatting and field order do not count)."""
-    return hashlib.sha1(json.dumps([entry["type"], entry["key"], sorted(plain(entry).items())]).encode()).hexdigest()[:16]
+    """Fingerprint of an entry (whitespace and field order do not count)."""
+    return hashlib.sha1(json.dumps([entry["type"], entry["key"], sorted(raw(entry).items())]).encode()).hexdigest()[:16]
 
 
 def to_zotero(entry: dict[str, Any], template: dict[str, Any], changed: set[str] | None = None) -> tuple[dict[str, Any], list[str]]:

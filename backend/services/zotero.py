@@ -264,11 +264,11 @@ def _save_link(project_id: str, path: str, user: str, link: dict[str, Any] | Non
         con.execute("UPDATE zotero_accounts SET key_error='' WHERE username=?", (user,))
 
 
-def _set_error(project_id: str, path: str, user: str, error: str, key_error: bool, link: dict[str, Any] | None) -> bool:
+def _set_error(project_id: str, path: str, user: str, error: str, key_error: bool, link: dict[str, Any] | None, started: str) -> bool:
     """Record a failed sync on the link it ran for (not on one recreated meanwhile); True when members should repaint."""
     with db.tx() as con:
-        if key_error:
-            con.execute("UPDATE zotero_accounts SET key_error=? WHERE username=?", (error, user))
+        if key_error:  # a key connected after this sync started is not the one Zotero refused
+            con.execute("UPDATE zotero_accounts SET key_error=? WHERE username=? AND connected_at<?", (error, user, started))
         row = con.execute("SELECT last_error, last_synced_at, library_id, collection_key FROM zotero_links WHERE project_id=? AND path=?",
                           (project_id, path)).fetchone()
         if not row or row[0] == error or (link and tuple(row)[1:] != (link["last_synced_at"], link["library_id"], link["collection_key"])):
@@ -355,7 +355,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
         if base["type"] != e["type"]:
             problems.append(f"@{ck}: Zotero cannot change the entry type")
             continue
-        a, b = zotero_bib.plain(base), zotero_bib.plain(e)
+        a, b = zotero_bib.raw(base), zotero_bib.raw(e)
         if changed := {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}:
             edits.append((ck, m, e, changed, base))
     removes = []
@@ -371,8 +371,10 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
     for ck, z, e in adopt:
         base = zotero_bib.parse(z["biblatex"])[0]
         template = await zotero_client.item_template(zotero_bib.TYPES.get(base["type"], "document"), api_key)
+        (bz, bu), (ez, eu) = zotero_bib.to_zotero(base, template), zotero_bib.to_zotero(e, template)
+        a, b = zotero_bib.raw(base), zotero_bib.raw(e)
         people = lambda x: _creators(x, [], set(zotero_bib.CREATORS))  # noqa: E731
-        if base["type"] != e["type"] or zotero_bib.to_zotero(base, template) != zotero_bib.to_zotero(e, template) or people(base) != people(e):
+        if base["type"] != e["type"] or bz != ez or people(base) != people(e) or any(a.get(n) != b.get(n) for n in {*bu, *eu}):
             problems.append(f"@{ck} differs from the Zotero entry with that key: edit it there or replace this file with Zotero")
         else:
             mapping[ck] = {"k": z["key"], "v": z["version"], "h": zotero_bib.digest(e)}
@@ -458,7 +460,7 @@ async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any]
     )
     now = db.now_iso()
     if exported["unchanged"]:
-        await asyncio.to_thread(_save_link, project_id, path, owner, last_synced_at=now)
+        await asyncio.to_thread(_save_link, project_id, path, owner, link, last_synced_at=now)
         if not background or link["last_error"]:
             await asyncio.to_thread(projects.notify, project_id)
         return {"unchanged": True, "path": path, "version": cur_ver, "item_count": 0, "pushed": 0, "last_synced_at": now}
@@ -482,7 +484,7 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
             return {"skipped": True}
         raise HTTPException(409, "A Zotero sync of this file is already running")
     _busy.add((project_id, path))
-    owner, link = (user if background else ""), None  # the background sync runs as the member who linked the file
+    owner, link, started = (user if background else ""), None, db.now_iso()  # the background sync runs as the linker
     try:
         link, cur_ver, text = await asyncio.to_thread(_link_state, project_id, path, user)
         owner = link["linked_by"]
@@ -493,7 +495,7 @@ async def _sync(project_id: str, path: str, user: str, *, force: bool = False, b
         detail = exc.detail
         error = detail.get("code") if isinstance(detail, dict) and detail.get("code") == LOCAL_CHANGES else (
             str(detail.get("message")) if isinstance(detail, dict) else str(detail))
-        if await asyncio.to_thread(_set_error, project_id, path, owner, error, isinstance(exc, zotero_client.KeyRejected), link):
+        if await asyncio.to_thread(_set_error, project_id, path, owner, error, isinstance(exc, zotero_client.KeyRejected), link, started):
             await asyncio.to_thread(projects.notify, project_id)
         raise
     finally:
