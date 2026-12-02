@@ -1,10 +1,10 @@
-fastapi==0.162.0
+fastapi==0.165.0
 uvicorn==0.54.0
-websockets==17.3  # via uvicorn WS
-pycrdt==0.14.10
-python-multipart==0.0.32
-fastmcp==4.1.4
+websockets==17.4  # via uvicorn WS
+pycrdt==0.14.13
+python-multipart==0.0.34
+fastmcp==4.2.6
 pillow==13.0.0
-httpx==0.28.1
-PyJWT==2.15.0
-cryptography==50.0.0
+httpx==0.29.0
+PyJWT==2.15.1
+cryptography==50.0.2

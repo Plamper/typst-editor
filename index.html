@@ -403,6 +403,7 @@ aside .project-single b::before { display: none; }
 aside .project .mini { flex: 0 0 22px; width: 22px; padding: 2px; white-space: nowrap; }
 
 .project-group { min-width: 0; margin-bottom: 2px; border-radius: var(--r-sm); }
+aside .project-group.has-proposal { padding: 3px; border: 1px solid rgba(145,90,225,.48); background: rgba(145,90,225,.045); }
 /* Drop feedback: a quiet neutral fill, no borders or bars (the drag cursor shows the action) */
 .sidebar-drop.drop-target, #ownH.drop-target, #own.drop-target { background: var(--press); border-radius: var(--r-sm); }
 #trashDrop.drop-target { background: var(--danger-soft); }
@@ -533,9 +534,11 @@ header button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px
 @media (max-width: 1400px) { #docHead #role { display: none; } }
 
 #histBtn.type-hidden { display: none !important; }
-#inboxBtn { position: relative; border: 1px solid var(--line-2); box-shadow: var(--sh-1); background: var(--card); color: var(--text); }
+#inboxBtn { position: relative; width: 38px; min-width: 38px; height: 38px; padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--sh-1); background: var(--card); color: var(--text); }
+#inboxBtn svg { width: 18px; height: 18px; }
 #inboxBtn:active { background: var(--press); }
 #inboxN { position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
+@media (max-width: 720px) { #inboxBtn { width: 40px; min-width: 40px; height: 40px; } }
 /* ==========================================================================
    Format toolbar, media, tabs, find
    ========================================================================== */
@@ -877,6 +880,7 @@ header button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px
 #tabs .package-deleted .tn { text-decoration: line-through; }
 #tabs .package-deleted .tn::before { content: '− '; }
 .package-caption { display: block; padding: 8px 14px; font-size: 12px; color: #9560d5; overflow-wrap: anywhere; }
+aside #own > .package-caption, aside #shared > .package-caption { padding: 6px 2px 3px; font-size: 11.5px; }
 .package-file .t, .package-modified .t { color: #9560d5; }
 aside .doc .package-accept-action { visibility: visible; }
 .package-tools button.on { background: rgba(145,90,225,.2); color: #9560d5; }
@@ -18144,12 +18148,14 @@ function paintSessionSelection() {
 function paintSessionSidebar() {
   const s = window.changeSession
   document.querySelectorAll('.package-files').forEach(node => node.remove())
+  document.querySelectorAll('.package-caption').forEach(node => node.remove())
+  document.querySelectorAll('.project-group.has-proposal').forEach(node => node.classList.remove('has-proposal'))
   document.querySelectorAll('.package-accept-action, .package-discard-action').forEach(node => node.remove())
   document.querySelectorAll('.project-group .package-modified, .project-group .package-deleted').forEach(node => node.classList.remove('package-modified', 'package-deleted'))
   if (!s) return
   const canDiscard = !s.package || s.package.author === user || ['owner', 'editor'].includes(docRole)
   const group = el('div', 'package-files')
-  group.append(el('b', 'package-caption', s.package?.title || t('packages.draft')))
+  const caption = el('b', 'package-caption', s.package?.title || t('packages.draft'))
   sessionFiles(s).forEach(file => {
     const existing = [...document.querySelectorAll('[data-package-key]')].find(row => row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === sessionKey(file))
     if (existing) {
@@ -18181,7 +18187,9 @@ function paintSessionSidebar() {
   // kept drafts belong to the project they were made in (never the top root): attach under that project's group, own or shared
   const home = [...document.querySelectorAll('#own .project-group, #shared .project-group')].find(g => g.dataset.projectId === s.project)
   if (home) {
-    const head = home.querySelector('.fhd')
+    const head = home.querySelector('.fhd.project')
+    home.classList.add('has-proposal')
+    home.parentNode.insertBefore(caption, home)
     home.insertBefore(group, head?.nextSibling || null) // visible even while the group is collapsed
     paintSessionSelection()
     return

@@ -189,6 +189,7 @@ aside .project-single b::before { display: none; }
 aside .project .mini { flex: 0 0 22px; width: 22px; padding: 2px; white-space: nowrap; }
 
 .project-group { min-width: 0; margin-bottom: 2px; border-radius: var(--r-sm); }
+aside .project-group.has-proposal { padding: 3px; border: 1px solid rgba(145,90,225,.48); background: rgba(145,90,225,.045); }
 /* Drop feedback: a quiet neutral fill, no borders or bars (the drag cursor shows the action) */
 .sidebar-drop.drop-target, #ownH.drop-target, #own.drop-target { background: var(--press); border-radius: var(--r-sm); }
 #trashDrop.drop-target { background: var(--danger-soft); }
