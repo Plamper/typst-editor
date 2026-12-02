@@ -251,11 +251,16 @@ def _check_link(project_id: str, path: str, link: dict[str, Any], api_key: str, 
         con.close()
 
 
-def _save_link(project_id: str, path: str, user: str, **cols: Any) -> None:
-    """Update link columns after a successful step; a working sync also clears the error states."""
+def _save_link(project_id: str, path: str, user: str, link: dict[str, Any] | None = None, **cols: Any) -> None:
+    """Update link columns after a successful step; a working sync also clears the error states.
+
+    link: only if the row is still that link (a relink meanwhile keeps its own baseline)."""
+    same = ("linked_by", "library_type", "library_id", "collection_key", "last_synced_at") if link else ()
     with db.tx() as con:
         sets = ", ".join(f"{k}=?" for k in cols)
-        con.execute(f"UPDATE zotero_links SET {sets}, last_error='' WHERE project_id=? AND path=?", (*cols.values(), project_id, path))
+        cond = "".join(f" AND {k}=?" for k in same)
+        con.execute(f"UPDATE zotero_links SET {sets}, last_error='' WHERE project_id=? AND path=?{cond}",
+                    (*cols.values(), project_id, path, *(link[k] for k in same if link)))
         con.execute("UPDATE zotero_accounts SET key_error='' WHERE username=?", (user,))
 
 
@@ -327,9 +332,18 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
         if m and zotero_bib.digest(e) == m["h"]:
             continue
         if not m:
-            if ck in now["items"]:  # added in Zotero meanwhile: fine if it is this work, else neither side may win silently
-                if not _same_work(e, now["items"][ck]["biblatex"]):  # title and year: Zotero rewrites year as date
+            if ck in now["items"]:  # in Zotero but not mapped: created by a sync whose answer got lost, or added there meanwhile
+                z = now["items"][ck]
+                if not _same_work(e, z["biblatex"]):  # title and year: Zotero rewrites year as date
                     problems.append(f"@{ck} exists in Zotero as a different work")
+                    continue
+                m = mapping[ck] = {"k": z["key"], "v": z["version"], "h": ""}  # adopt it; fields that differ go there as edits
+                base = zotero_bib.parse(z["biblatex"])[0]
+                a, b = zotero_bib.plain(base), zotero_bib.plain(e)
+                if base["type"] != e["type"]:
+                    problems.append(f"@{ck}: Zotero cannot change the entry type")
+                elif changed := {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}:
+                    edits.append((ck, m, e, changed, base))
                 continue
             old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same(e, by_item[gm["k"]]["biblatex"])), None)
             if old:
@@ -414,7 +428,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
                 raise HTTPException(422, f"Zotero rejected a new entry: {refusal}")
     finally:
         if done:
-            await asyncio.to_thread(_save_link, project_id, path, user, items=json.dumps(mapping))
+            await asyncio.to_thread(_save_link, project_id, path, user, link, items=json.dumps(mapping))
     return done
 
 

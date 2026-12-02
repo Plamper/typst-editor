@@ -98,6 +98,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                     k = j
                     while k < len(rest) and rest[k] not in ",#}":
                         k += 1
+                    if strict and not rest[j:k].strip():  # "title = #," or a dangling '#': no value is meant here
+                        raise ValueError(f"{name} = {rest[j:k + 1].strip()}")
                     parts.append(rest[j:k].strip())
                 j = k
                 while j < len(rest) and rest[j].isspace():
@@ -108,6 +110,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
                 break
             if name:
                 fields[name] = "".join(parts)
+            if strict and rest[j:].strip() and rest[j] != ",":  # a missing comma would swallow the next field
+                raise ValueError(f"{name} = … {rest[j:j + 30].strip()}")
             nxt = rest.find(",", j)
             if nxt < 0:
                 break

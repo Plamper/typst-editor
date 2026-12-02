@@ -832,3 +832,32 @@ def test_replacing_a_file_by_import_or_a_rename_proposal_needs_consent(c, mock_z
     renamed = c.post(f"/api/projects/{pid}/proposals", json={"title": "Sneaky", "files": [
         {"kind": "file", "path": "refs.bib", "action": "rename", "target": "other.bib", "base": base, "content": base + "% edit\n"}]})
     assert renamed.status_code == 409
+
+
+def test_more_slips_block_and_a_lost_create_answer_keeps_later_edits(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Slips 2", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
+    for slip in (lambda t: t.replace("title = {LaTeX},", "title = #,"), lambda t: t.replace("{Lamport, Leslie},", "{Lamport, Leslie}")):
+        _set_file(c, pid, "live.bib", slip)
+        assert sync().status_code == 409
+        assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX" and mock_zotero.live["LIVE0002"]["data"]["date"] == "1994"
+        assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+
+    create = zotero_client.create_items
+
+    async def answer_lost(*args, **kwargs):
+        await create(*args, **kwargs)
+        raise HTTPException(504, "Zotero timed out - try again")
+
+    monkeypatch.setattr(zotero_client, "create_items", answer_lost)
+    _set_file(c, pid, "live.bib", lambda t: t + "\n@book{new2024,\n  title = {Fresh},\n  author = {Doe, Jane},\n  year = {2024}\n}\n")
+    assert sync().status_code == 504
+    monkeypatch.setattr(zotero_client, "create_items", create)
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Doe, Jane}", "{Roe, Rick}"))
+    assert sync().status_code == 200
+    made = [v["data"] for v in mock_zotero.live.values() if v["data"]["citationKey"] == "new2024"]
+    assert len(made) == 1 and made[0]["creators"][0]["lastName"] == "Roe"  # adopted, not created twice, the later edit kept
