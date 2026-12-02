@@ -907,6 +907,35 @@ def test_creator_edits_reach_zotero_as_people_or_literal_names(c, mock_zotero):
     assert mock_zotero.live["LIVE0001"]["data"]["creators"] == [{"creatorType": "author", "name": "Knuth, Donald"}]
 
 
+@pytest.mark.parametrize(("name", "first", "last"), [
+    ("Ludwig van Beethoven", "Ludwig", "van Beethoven"),
+    ("Charles de la Vallee Poussin", "Charles", "de la Vallee Poussin"),
+    ("van Beethoven", "", "van Beethoven"),
+    ("Ada Lovelace", "Ada", "Lovelace"),
+    ("Jean Van Damme", "Jean Van", "Damme"),
+    ("Plato", "", "Plato"),
+])
+def test_bib_names_preserve_family_particles(name, first, last):
+    assert zotero_bib.names(name, "author") == [{"creatorType": "author", "firstName": first, "lastName": last}]
+
+
+def test_two_way_sync_preserves_family_particles(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Name particles", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    _set_file(c, pid, "live.bib", lambda t: t.replace("author = {Knuth, Donald}", "author = {Ludwig van Beethoven}")
+              + "\n@book{new2024, title={New work}, author={Ludwig van Beethoven}, year={2024}}\n")
+    result = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})
+    assert result.status_code == 200, result.text
+    assert result.json()["pushed"] == 2
+    for key in ("LIVE0001", "LIVE0003"):
+        assert mock_zotero.live[key]["data"]["creators"] == [{"creatorType": "author", "firstName": "Ludwig", "lastName": "van Beethoven"}]
+    assert c.get(f"/api/projects/{pid}/files/live.bib").text.count("author = {van Beethoven, Ludwig}") == 2
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"}).json()["unchanged"] is True
+
+
 def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
     register_user(c, "alice")
     # Non-ASCII API key returns 400 instead of 500.

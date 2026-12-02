@@ -259,8 +259,10 @@ def names(value: str, creator_type: str) -> list[dict[str, str]]:
             last = decode(parts[0]) if len(parts) == 2 else ", ".join(decode(p) for p in parts[:-1])
             out.append({"creatorType": creator_type, "lastName": last, "firstName": decode(parts[-1])})
         else:
-            words = decode(raw).rsplit(" ", 1)
-            out.append({"creatorType": creator_type, "lastName": words[-1], "firstName": words[0] if len(words) > 1 else ""})
+            words = decode(raw).split()
+            # In BibTeX's First von Last form, lowercase particles belong to the family name.
+            family = next((i for i, word in enumerate(words[:-1]) if word[0].islower()), max(0, len(words) - 1))
+            out.append({"creatorType": creator_type, "lastName": " ".join(words[family:]), "firstName": " ".join(words[:family])})
     return out
 
 
