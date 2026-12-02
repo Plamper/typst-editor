@@ -17039,25 +17039,23 @@ async function openZoteroImport(project, folder = '', draft = null) {
   const lib = libs[+libSel.value], col = cols.find(c => c.key === colSel.value)
   let target = fileInp.value.trim().replace(/^\/+/, '') || defaultPath
   if (!target.toLowerCase().endsWith('.bib')) target += '.bib'
-  const link = (overwrite, version = '') => api('POST', `/api/projects/${project.id}/zotero/link`, {
+  const link = (version = '') => api('POST', `/api/projects/${project.id}/zotero/link`, {
     path: target,
     library_type: lib.type,
     library_id: lib.id,
     library_name: lib.type === 'user' ? t('zotero.myLibrary') : lib.name,
     collection_key: col ? col.key : '',
     collection_name: col ? col.name : '',
-    overwrite,
     version,
   })
   if (docProject === project.id && activeFile === target && tabDirty && !await flushTab()) return
   toast(t('zotero.importing'))
   let res
   try {
-    try { res = await link(false) } catch (e) {
-      if (e.status !== 409) throw e
-      const seen = (docProject === project.id && lastFiles.find(f => f.path === target)?.version) || project.files?.find(f => f.path === target)?.version || ''
+    try { res = await link() } catch (e) {
+      if (e.detail?.code !== 'file_exists') throw e
       if (!await ask(t('zotero.overwriteConfirm', { path: target }), { noInput: true, ok: t('zotero.overwrite') })) return
-      res = await link(true, seen)
+      res = await link(e.detail.version) // the server replaces only this version: a save since then asks again
     }
   } catch (e) {
     toast(e.message)

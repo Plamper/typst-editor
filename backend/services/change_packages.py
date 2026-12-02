@@ -92,7 +92,8 @@ def _text_max(file: dict) -> int:
 
 def check_mirror(con, project: str, file: dict) -> None:
     """A pull-only Zotero mirror takes its text from Zotero: a proposed edit would only pause its sync."""
-    if file["kind"] == "file" and (file["action"] == "modify" or file.get("changes")) and con.execute(
+    edits = file["action"] == "modify" or file.get("changes") or file["action"] == "rename" and file.get("content") != file.get("base")
+    if file["kind"] == "file" and edits and con.execute(
             "SELECT 1 FROM zotero_links WHERE project_id=? AND path=? AND direction='pull'", (project, file["path"])).fetchone():
         raise HTTPException(409, f"{file['path']} mirrors a Zotero library and cannot be changed by a proposal")
 

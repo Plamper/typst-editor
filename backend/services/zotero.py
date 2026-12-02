@@ -140,6 +140,15 @@ def _require_bib_path(path: str) -> str:
     return cleaned
 
 
+def _file_version(project_id: str, path: str) -> str:
+    con = db.connect()
+    try:
+        row = con.execute("SELECT version FROM project_files WHERE project_id=? AND path=?", (project_id, path)).fetchone()
+    finally:
+        con.close()
+    return row["version"] if row else ""
+
+
 def _require_project_edit(project_id: str, user: str) -> None:
     con = db.connect()
     try:
@@ -159,9 +168,12 @@ def _mapping(exported: dict[str, Any]) -> str:
 
 async def link_and_sync(project_id: str, user: str, *, path: str, library_type: str, library_id: str,
                         library_name: str = "", collection_key: str = "", collection_name: str = "",
-                        overwrite: bool = False, version: str = "") -> dict[str, Any]:
+                        version: str = "") -> dict[str, Any]:
     cleaned_path = _require_bib_path(path)
     await asyncio.to_thread(_require_project_edit, project_id, user)
+    existing = await asyncio.to_thread(_file_version, project_id, cleaned_path)
+    if existing and existing != version:  # replacing needs the version the user saw: a save since then asks again
+        raise HTTPException(409, {"code": "file_exists", "version": existing, "message": f"{cleaned_path} already exists"})
     uid, uname, api_key = await asyncio.to_thread(_load_creds, user)
     if library_type == "user" and library_id != uid:
         raise HTTPException(403, "Cannot link another user's personal Zotero library")
@@ -176,8 +188,7 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
     if len(payload) > MAX_BIB_TXT:
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
 
-    # overwrite with a version replaces only the file the user confirmed; a save since then wins with a 409
-    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, version_=version or None, force=overwrite and not version)
+    written = await asyncio.to_thread(project_files.write, project_id, cleaned_path, payload, user, version_=existing or None)
 
     def _record_link() -> None:
         with db.tx() as con:
@@ -221,14 +232,17 @@ def _link_state(project_id: str, path: str, user: str) -> tuple[dict[str, Any], 
     return dict(lnk), ver, project_files.read(project_id, path).decode("utf-8", errors="replace") if pushing else ""
 
 
-def _check_link(project_id: str, path: str, link: dict[str, Any]) -> None:
-    """The link still exists as loaded and its member may still edit: their key only serves projects they work in."""
+def _check_link(project_id: str, path: str, link: dict[str, Any], api_key: str, push: bool = False) -> None:
+    """The link, its member's key and their editor rights are all still as loaded: checked before every write."""
+    cols = ("linked_by", "library_type", "library_id", "collection_key", "last_synced_at")
     con = db.connect()
     try:
-        now = con.execute("SELECT linked_by, library_type, library_id, collection_key FROM zotero_links WHERE project_id=? AND path=?",
-                          (project_id, path)).fetchone()
-        if not now or tuple(now) != (link["linked_by"], link["library_type"], link["library_id"], link["collection_key"]):
+        now = con.execute(f"SELECT {','.join(cols)}, direction FROM zotero_links WHERE project_id=? AND path=?", (project_id, path)).fetchone()
+        if not now or tuple(now)[:-1] != tuple(link[c] for c in cols) or (push and now["direction"] != "both"):
             raise HTTPException(409, "The Zotero link of this file changed meanwhile - sync again")
+        acc = con.execute("SELECT api_key_enc FROM zotero_accounts WHERE username=?", (link["linked_by"],)).fetchone()
+        if not acc or project_git.unseal(acc["api_key_enc"]) != api_key:
+            raise HTTPException(409, f"{link['linked_by']} disconnected or replaced their Zotero key meanwhile - sync again")
         member = con.execute("SELECT 1 FROM projects WHERE id=? AND owner=? UNION SELECT 1 FROM project_members "
                              "WHERE project_id=? AND username=? AND role='editor'", (project_id, link["linked_by"], project_id, link["linked_by"])).fetchone()
         if not member:
@@ -314,7 +328,7 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
             continue
         if not m:
             if ck in now["items"]:  # added in Zotero meanwhile: fine if it is this work, else neither side may win silently
-                if not _same(e, now["items"][ck]["biblatex"]):
+                if not _same_work(e, now["items"][ck]["biblatex"]):  # title and year: Zotero rewrites year as date
                     problems.append(f"@{ck} exists in Zotero as a different work")
                 continue
             old = next((g for g, gm in gone.items() if gm["k"] in by_item and _same(e, by_item[gm["k"]]["biblatex"])), None)
@@ -379,17 +393,18 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
         new_items.append(item)
     if problems:
         raise blocked(problems)
-    await asyncio.to_thread(_check_link, project_id, path, link)  # unlinked or the linker removed while we compared
 
     done = 0
     try:  # every finished write lands in the mapping: a later failure must not turn our own edits into conflicts
         for ck, m, fields, entry in patches:
+            await asyncio.to_thread(_check_link, project_id, path, link, api_key, True)  # disconnect, unlink or removal stops the rest
             item_version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields)
             mapping.pop(next((g for g, gm in mapping.items() if gm["k"] == m["k"]), ck), None)
             if entry is not None:
                 mapping[ck] = {"k": m["k"], "v": item_version, "h": zotero_bib.digest(entry)}
             done += 1
         for i in range(0, len(creates), 50):
+            await asyncio.to_thread(_check_link, project_id, path, link, api_key, True)
             made, refusal = await zotero_client.create_items(lt, lid, api_key, new_items[i:i + 50])
             for e, got in zip(creates[i:i + 50], made, strict=True):
                 if got:
@@ -406,8 +421,8 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
 async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, text: str, *,
                      force: bool, background: bool, seen: str = "") -> dict[str, Any]:
     owner = link["linked_by"]  # a link always syncs with the key of the member who made it, whoever starts the sync
-    await asyncio.to_thread(_check_link, project_id, path, link)
     uid, _, api_key = await asyncio.to_thread(_load_creds, owner)
+    await asyncio.to_thread(_check_link, project_id, path, link, api_key)
     if link["library_type"] == "user" and link["library_id"] != uid:
         raise HTTPException(403, f"The Zotero account of {owner} changed - link the file again")
     if force and seen and seen != cur_ver:  # the user agreed to replace an older state of the file
@@ -434,7 +449,7 @@ async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any]
     if len(payload) > MAX_BIB_TXT:
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
     # The export took a network round trip: a save or rename meanwhile wins with a 409, never a silent overwrite.
-    await asyncio.to_thread(_check_link, project_id, path, link)
+    await asyncio.to_thread(_check_link, project_id, path, link, api_key)
     written = await asyncio.to_thread(project_files.write, project_id, path, payload, user, version_=cur_ver or None)
     await asyncio.to_thread(_save_link, project_id, path, owner, last_version=int(exported["version"]), last_synced_at=now,
                             last_file_version=written["version"], items=_mapping(exported))

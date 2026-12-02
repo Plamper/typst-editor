@@ -24,8 +24,7 @@ class ZoteroLinkCreate(BaseModel):
     library_name: str = Field(default="", max_length=120)
     collection_key: str = Field(default="", max_length=32)
     collection_name: str = Field(default="", max_length=120)
-    overwrite: bool = False
-    version: str = Field(default="", max_length=64)  # with overwrite: the file version the user agreed to replace
+    version: str = Field(default="", max_length=64)  # replace an existing file: the version the user agreed to replace
 
 
 class ZoteroSyncReq(BaseModel):
@@ -119,7 +118,6 @@ async def project_zotero_link(project_id: str, b: ZoteroLinkCreate,
         library_name=b.library_name,
         collection_key=b.collection_key,
         collection_name=b.collection_name,
-        overwrite=b.overwrite,
         version=b.version,
     )
 

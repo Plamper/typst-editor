@@ -84,6 +84,8 @@ def parse(text: str, strict: bool = False) -> list[dict[str, Any]]:
         while (eq := rest.find("=", j)) >= 0:
             name = rest[j:eq].strip().strip(",").strip().lower()
             j, parts = eq + 1, []
+            if strict and not rest[j:].lstrip()[:1].strip(",}"):  # "title =" with no value: a slip, not a deliberate clear
+                raise ValueError(f"{name} =")
             while True:
                 while j < len(rest) and rest[j].isspace():
                     j += 1

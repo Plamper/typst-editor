@@ -784,3 +784,51 @@ def test_a_removed_linker_lends_no_key_and_a_rename_by_proposal_keeps_the_link(c
         {"kind": "file", "path": "refs.bib", "action": "rename", "target": "sources.bib", "base": base, "content": base}]}).json()
     assert c.post(f"/api/projects/{pid}/proposals/{package['id']}/accept", json={"revision": package["revision"]}).status_code == 200
     assert [x["path"] for x in _links(c, pid) if x["linked_by"] == "alice"] == ["sources.bib"]
+
+
+def test_slips_and_a_disconnect_mid_push_write_nothing_more(c, mock_zotero, monkeypatch):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Slips", "= Intro"))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "library_type": "group", "library_id": "777"}).status_code == 200
+    assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both"}).status_code == 200
+    sync = lambda: c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib"})  # noqa: E731
+
+    _set_file(c, pid, "live.bib", lambda t: t.replace("title = {LaTeX}", "title ="))
+    r = sync()
+    assert r.status_code == 409 and "title =" in r.json()["detail"]["message"]
+    assert mock_zotero.live["LIVE0002"]["data"]["title"] == "LaTeX"
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "live.bib", "force": True}).status_code == 200
+
+    _set_file(c, pid, "live.bib", lambda t: t.replace("{Literate Programming}", "{Literate Programming 2}").replace("{LaTeX}", "{LaTeX 2}"))
+    patch = zotero_client.patch_item
+
+    async def disconnect_after_first(*args, **kwargs):
+        version = await patch(*args, **kwargs)
+        db.connect().execute("DELETE FROM zotero_accounts WHERE username='alice'").connection.commit()
+        return version
+
+    monkeypatch.setattr(zotero_client, "patch_item", disconnect_after_first)
+    assert sync().status_code == 409
+    titles = [mock_zotero.live[k]["data"]["title"] for k in ("LIVE0001", "LIVE0002")]
+    assert titles.count("Literate Programming 2") + titles.count("LaTeX 2") == 1  # the second write never left
+
+
+def test_replacing_a_file_by_import_or_a_rename_proposal_needs_consent(c, mock_zotero):
+    register_user(c, "alice")
+    assert c.post("/api/zotero/connect", json={"api_key": "alice-key"}).status_code == 200
+    pid = project_of(c, make_doc(c, "Consent", "= Intro"))
+    assert put_file(c, pid, "refs.bib", b"@misc{mine, title={Mine}}\n").status_code == 200
+    body = {"path": "refs.bib", "library_type": "user", "library_id": "1001"}
+    first = c.post(f"/api/projects/{pid}/zotero/link", json=body)
+    assert first.status_code == 409 and first.json()["detail"]["code"] == "file_exists"
+    seen = first.json()["detail"]["version"]
+    assert put_file(c, pid, "refs.bib", b"@misc{mine, title={Typed meanwhile}}\n", version=seen).status_code == 200
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={**body, "version": seen}).status_code == 409  # asks again
+    again = c.post(f"/api/projects/{pid}/zotero/link", json=body).json()["detail"]["version"]
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={**body, "version": again}).status_code == 200
+
+    base = c.get(f"/api/projects/{pid}/files/refs.bib").text
+    renamed = c.post(f"/api/projects/{pid}/proposals", json={"title": "Sneaky", "files": [
+        {"kind": "file", "path": "refs.bib", "action": "rename", "target": "other.bib", "base": base, "content": base + "% edit\n"}]})
+    assert renamed.status_code == 409
