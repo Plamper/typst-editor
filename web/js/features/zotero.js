@@ -857,6 +857,7 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (matches.length > 1) { toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error'); return }
         const existing = matches[0]
         if (existing) {
+          if (existing.fields.some(f => !f.simple)) { toast(t('zotero.keyTaken', { key: res.key, path: bibPath }), null, null, 5000, 'error'); return }
           const incoming = parseBib(res.biblatex)[0]
           const sameRaw = incoming && existing.type.toLowerCase() === incoming.type.toLowerCase() &&
             existing.fields.length === incoming.fields.length &&

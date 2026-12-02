@@ -1397,3 +1397,11 @@ def test_cite_cross_file_hayagriva_duplicate_and_webpage_reuse(c, mock_zotero):
 
     # YAML 1.1 boolean-like Hayagriva keys (e.g. `on`) stay strings and block collisions.
     assert zotero_svc._yaml_has_bib_key("on:\n  type: article\n  title: On Something\n", "on") is True
+
+    # A local .bib entry using a @string macro cannot be reused as the same work when its literal name matches Zotero's title.
+    mock_zotero.item_bib["user:1001:NEWS1"] = "@article{news2024,\n  title = {Newsletter},\n  author = {Doe, Jane},\n  year = {2024}\n}"
+    macro_conflict = b"@string{newsletter = {Completely Different Work}}\n@article{news2024, title = newsletter, author = {Doe, Jane}, year = {2024}}\n"
+    assert put_file(c, pid2, "macro_col.bib", macro_conflict, force=True).status_code == 200
+    assert c.post(f"/api/projects/{pid2}/zotero/cite", json={
+        "library_type": "user", "library_id": "1001", "item_key": "NEWS1", "bib_path": "macro_col.bib",
+    }).status_code == 409

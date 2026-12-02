@@ -975,11 +975,12 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
                         else:
                             continue
                         if low.endswith(".bib"):
-                            matches = [e for e in zotero_bib.parse(scan_raw.decode("utf-8", errors="replace")) if e["key"] == citekey]
+                            macro_keys: set[str] = set()
+                            matches = [e for e in zotero_bib.parse(scan_raw.decode("utf-8", errors="replace"), macro_keys=macro_keys) if e["key"] == citekey]
                             if len(matches) > 1:
                                 raise HTTPException(409, f"@{citekey} appears multiple times in {op} - remove the duplicate first")
                             if len(matches) == 1:
-                                if not _same_work(matches[0], entry_text):
+                                if citekey in macro_keys or not _same_work(matches[0], entry_text):
                                     raise HTTPException(409, f"@{citekey} in {op} is a different work - rename one of the two citation keys first")
                                 reusable.append((op, ov, scan_raw))
                         elif low.endswith((".yaml", ".yml")):

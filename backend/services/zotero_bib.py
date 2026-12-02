@@ -79,11 +79,13 @@ def _close(text: str, i: int, opener: str) -> int:
     return -1 if depth or bdepth or in_quote else j
 
 
-def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> list[dict[str, Any]]:
+def parse(text: str, strict: bool = False, *, allow_macros: bool = False,
+          macro_keys: set[str] | None = None) -> list[dict[str, Any]]:
     """Entries as {type, key, fields} with raw field values (outer delimiters removed, '#' parts joined).
 
     strict: an unclosed entry, stray text or malformed field raises ValueError instead of being skipped.
-    allow_macros: with strict, still permit @string definitions and bare macro identifiers (for unlinked .bib files)."""
+    allow_macros: with strict, still permit @string definitions and bare macro identifiers (for unlinked .bib files).
+    macro_keys: if given, collects citation keys whose entries use any bare non-numeric macro token."""
     def close(t: str, at: int, opener: str) -> int:
         end = _close(t, at, opener)
         if end < 0 and strict:
@@ -94,10 +96,11 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
     entry_re = re.compile(r"@([A-Za-z]+)\s*([{(])")
     i, n, saw_header = 0, len(text), False
 
-    def _read_value(src: str, pos: int, name: str) -> tuple[str, int]:
+    def _read_value(src: str, pos: int, name: str) -> tuple[str, int, bool]:
         if strict and not src[pos:].lstrip()[:1].strip(",}"):  # "title =" with no value: a slip, not a deliberate clear
             raise ValueError(f"{name} =")
         parts: list[str] = []
+        used_macro = False
         while True:
             while pos < len(src) and src[pos].isspace():
                 pos += 1
@@ -114,6 +117,8 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
                 valid_bare = bool(bare.isdigit() or (name == "month" and _MONTH.fullmatch(bare)) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
                 if strict and not valid_bare:
                     raise ValueError(f"{name} = {src[pos:k + 1].strip()[:30]}")
+                if bare and not bare.isdigit():
+                    used_macro = True
                 parts.append(bare)
             pos = k
             while pos < len(src) and src[pos].isspace():
@@ -124,7 +129,7 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
                     raise ValueError(f"{name} = … #")
                 continue
             break
-        return "".join(parts), pos
+        return "".join(parts), pos, used_macro
 
     while i < n:
         while i < n and text[i].isspace():
@@ -160,7 +165,7 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
                 sname = body[:eq].strip().lower() if eq >= 0 else ""
                 if eq < 0 or not _FIELD_NAME.fullmatch(sname):
                     raise ValueError(f"@string{{{body.strip()[:30]}}}")
-                _, pos = _read_value(body, eq + 1, sname)
+                _, pos, _ = _read_value(body, eq + 1, sname)
                 if body[pos:].strip():
                     raise ValueError(f"@string{{{body.strip()[:30]}}}")
             continue
@@ -169,13 +174,14 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
         if strict and (not key or _BAD_KEY.search(key)):
             raise ValueError((key or f"@{kind}{{")[:30])
         fields: dict[str, str] = {}
-        j = 0
+        j, entry_macro = 0, False
         while (eq := rest.find("=", j)) >= 0:
             raw_name = rest[j:eq].strip()
             name = (raw_name if strict else raw_name.strip(",").strip()).lower()
             if strict and not _FIELD_NAME.fullmatch(name):
                 raise ValueError((name or "=")[:30])
-            val, j = _read_value(rest, eq + 1, name)
+            val, j, used_macro = _read_value(rest, eq + 1, name)
+            entry_macro = entry_macro or used_macro
             if name:
                 if strict and name in fields:  # which of two values is meant is unclear
                     raise ValueError(f"{name} twice")
@@ -189,6 +195,8 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
             j = nxt + 1
         if strict and rest[j:].strip():  # trailing text, extra comma, or "date" without "= value"
             raise ValueError(rest[j:].strip()[:30])
+        if entry_macro and macro_keys is not None and key:
+            macro_keys.add(key)
         out.append({"type": kind, "key": key, "fields": fields})
     return out
 
