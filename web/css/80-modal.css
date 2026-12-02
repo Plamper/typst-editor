@@ -97,7 +97,11 @@
 .zoteroCard.wide { width: min(580px, 95vw); }
 .mTop .zoteroClose { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--sub); box-shadow: none; min-height: 28px; width: 28px; padding: 0; }
 .mTop .zoteroClose:not(:disabled):hover { background: var(--hover); color: var(--text); }
-.zoteroErr { padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-size: 12.5px; }
+.zoteroErr { display: block; color: var(--danger); font-size: 12.5px; line-height: 1.45; }
+.zoteroErr::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: currentColor; }
+.zoteroErrRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 8px 0 0; border-top: 1px solid var(--line); }
+#mExtra .zoteroFix { flex: none; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--card); box-shadow: none; color: var(--text); font-size: 12.5px; font-weight: 500; }
+#mExtra .zoteroFix:hover { background: var(--hover); }
 .zoteroStatusRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .zoteroStatusMeta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .zoteroStatusMeta b { font-size: 13.5px; color: var(--text); }
@@ -122,11 +126,13 @@
 .citeEmpty { padding: 20px 12px; text-align: center; color: var(--sub); font-size: 13px; }
 .citeDisconnected { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--sub); }
 .citeDisconnected p { margin: 0; }
-.zoteroBadge { display: inline-flex; align-items: center; flex: none; color: var(--faint); margin-right: 2px; }
+.zoteroBadge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; min-height: 0; margin-right: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; box-shadow: none; color: var(--faint); cursor: pointer; }
+.zoteroBadge:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.zoteroBadge:disabled { cursor: default; opacity: 1; }
 .zoteroBadge svg { width: 12px; height: 12px; }
 .zoteroMark { stroke: var(--zotero); stroke-width: 1.7; }
 @keyframes zoteroSpin { to { transform: rotate(360deg); } }
-.fileTools button.spinning .zoteroSpin { transform-origin: 8px 8px; animation: zoteroSpin 1s linear infinite; }
+.fileTools button.spinning .zoteroSpin, .zoteroBadge.spinning .zoteroSpin { transform-origin: 8px 8px; animation: zoteroSpin 1s linear infinite; }
 #nav .zoteroBadge.warn, #tools .fileTools button.warn { color: var(--danger); }
 .zoteroSyncStatus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 14px; font-size: 13px; color: var(--sub); }
 #mExtra .zoteroSyncStatus + .vsSwitch { margin-bottom: 14px; }

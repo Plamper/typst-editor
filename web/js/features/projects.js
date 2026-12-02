@@ -289,10 +289,10 @@ function paintProjects(box, shared) {
       const zlink = fileMeta?.zotero || null
       const row = el('div', 'doc sub' + (docProject === p.id && activeFile === name ? ' cur' : '')); row.appendChild(searchTextEl('t', searching ? name : item.label)); row.title = zlink ? `${name} — ${window.zoteroLinkTitle?.(zlink) || ''}` : name
       if (zlink) {
-        const badge = el('span', 'zoteroBadge' + (zlink.last_error ? ' warn' : ''))
-        badge.innerHTML = svgI(TOOL_ICONS.sync)
-        badge.title = window.zoteroLinkTitle?.(zlink) || ''
-        badge.setAttribute('aria-hidden', 'true')
+        const badge = el('button', 'zoteroBadge' + (zlink.last_error ? ' warn' : '')), canSync = projectEditable(p) && !window.changeSession
+        badge.type = 'button'; badge.innerHTML = svgI(TOOL_ICONS.sync); badge.disabled = !canSync
+        badge.title = (canSync ? t('zotero.syncNow') + ' · ' : '') + (window.zoteroLinkTitle?.(zlink) || ''); badge.setAttribute('aria-label', badge.title)
+        badge.onclick = e => { e.stopPropagation(); badge.classList.add('spinning'); window.syncZoteroFile?.(p.id, name) } // the repaint after the sync stops the spin
         row.appendChild(badge)
       }
       row.style.setProperty('--lv', level)
@@ -881,9 +881,7 @@ function entryMenuItems(p, entry, actions) {
   const writable = projectEditable(p) && !session
   const zlink = entry.kind === 'file' ? (p.files || []).find(f => f.path === entry.name)?.zotero : null
   return [
-    writable && zlink && window.zoteroCanSync?.(zlink) && { label: t(zlink.direction === 'both' ? 'zotero.syncBoth' : 'zotero.syncAction'), title: t(zlink.direction === 'both' ? 'zotero.syncBothHint' : 'zotero.syncHint'), run: () => window.syncZoteroFile?.(p.id, entry.name) },
-    writable && zlink && { label: t('zotero.syncSettings'), title: t('zotero.syncSettingsHint'), run: () => window.openZoteroSyncSettings?.(p.id, entry.name) },
-    writable && zlink && { label: t('zotero.unlinkAction'), title: t('zotero.unlinkHint'), run: () => window.unlinkZoteroFile?.(p.id, entry.name) },
+    writable && zlink && { label: t('zotero.title'), submenu: () => window.zoteroMenuItems?.(p.id, entry.name) || [] },
     rename && menuButtonItem(rename, what),
     writable && convertMenuItem(p, entry),
     writable && sidebarMenuItem('duplicate', () => transferEntryTo(p, entry, p, entryFolder(entry), false, { askName: false, duplicate: true }), { what }),

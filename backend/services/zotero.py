@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import HTTPException
@@ -244,6 +245,21 @@ def _same(entry: dict[str, Any], biblatex: str) -> bool:
     return bool(other) and other[0]["type"] == entry["type"] and zotero_bib.plain(other[0]) == zotero_bib.plain(entry)
 
 
+def _title_year(entry: dict[str, Any]) -> tuple[str, str]:
+    fields = zotero_bib.plain(entry)
+    year = re.search(r"\d{4}", fields.get("date") or fields.get("year") or "")
+    return re.sub(r"\W+", "", fields.get("title", "")).lower(), year.group(0) if year else ""
+
+
+def _same_work(entry: dict[str, Any], biblatex: str) -> bool:
+    """Same title and year as the Zotero item: the closest identity check two BibLaTeX texts allow."""
+    other = zotero_bib.parse(biblatex)
+    if not other:
+        return False
+    (ta, ya), (tb, yb) = _title_year(entry), _title_year(other[0])
+    return ta == tb and (not ya or not yb or ya == yb)
+
+
 def _creators(entry: dict[str, Any], keep: list[dict[str, Any]], types: set[str]) -> list[dict[str, Any]]:
     """Creators of the changed types from the entry, the others as Zotero has them."""
     fields = entry["fields"]
@@ -251,7 +267,7 @@ def _creators(entry: dict[str, Any], keep: list[dict[str, Any]], types: set[str]
     return new + [c for c in keep if c.get("creatorType") not in types]
 
 
-async def _push(project_id: str, path: str, user: str, link: dict[str, Any], text: str, api_key: str) -> int:
+async def _push(project_id: str, path: str, user: str, link: dict[str, Any], text: str, version: str, api_key: str) -> int:
     """Write the local edits of a two-way linked file to Zotero; returns how many items changed there.
 
     Everything is checked before the first write: an edit Zotero cannot hold, or an item changed on both sides,
@@ -331,15 +347,15 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
             item["citationKey"] = e["key"]
         new_items.append(item)
     if problems:
-        raise HTTPException(409, {"code": "push_blocked", "message": "Not synced to Zotero: " + "; ".join(problems[:5])})
+        raise HTTPException(409, {"code": "push_blocked", "message": "Not synced to Zotero: " + "; ".join(problems[:5]), "version": version})
 
     done = 0
     try:  # every finished write lands in the mapping: a later failure must not turn our own edits into conflicts
         for ck, m, fields, entry in patches:
-            version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields)
+            item_version = await zotero_client.patch_item(lt, lid, api_key, m["k"], m["v"], fields)
             mapping.pop(next((g for g, gm in mapping.items() if gm["k"] == m["k"]), ck), None)
             if entry is not None:
-                mapping[ck] = {"k": m["k"], "v": version, "h": zotero_bib.digest(entry)}
+                mapping[ck] = {"k": m["k"], "v": item_version, "h": zotero_bib.digest(entry)}
             done += 1
         for i in range(0, len(creates), 50):
             made, refusal = await zotero_client.create_items(lt, lid, api_key, new_items[i:i + 50])
@@ -356,24 +372,27 @@ async def _push(project_id: str, path: str, user: str, link: dict[str, Any], tex
 
 
 async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any], cur_ver: str, text: str, *,
-                     force: bool, background: bool) -> dict[str, Any]:
-    uid, _, api_key = await asyncio.to_thread(_load_creds, user)
+                     force: bool, background: bool, seen: str = "") -> dict[str, Any]:
+    owner = link["linked_by"]  # a link always syncs with the key of the member who made it, whoever starts the sync
+    uid, _, api_key = await asyncio.to_thread(_load_creds, owner)
     if link["library_type"] == "user" and link["library_id"] != uid:
-        raise HTTPException(403, f"Only {link['linked_by']} can sync their personal Zotero library")
+        raise HTTPException(403, f"The Zotero account of {owner} changed - link the file again")
+    if force and seen and seen != cur_ver:  # the user agreed to replace an older state of the file
+        raise HTTPException(409, "The file changed again meanwhile - check it before replacing it with Zotero")
     modified = bool(cur_ver and link["last_file_version"] and cur_ver != link["last_file_version"])
     pushed = 0
     if modified and not force:
         if link["direction"] != "both":
-            raise HTTPException(409, {"code": LOCAL_CHANGES,
+            raise HTTPException(409, {"code": LOCAL_CHANGES, "version": cur_ver,
                                       "message": "This file was edited locally since the last Zotero sync. Overwrite with Zotero?"})
-        pushed = await _push(project_id, path, user, link, text, api_key)
+        pushed = await _push(project_id, path, owner, link, text, cur_ver, api_key)
     since = 0 if (force or modified or not cur_ver) else int(link["last_version"])
     exported = await zotero_client.export_biblatex(
         link["library_type"], link["library_id"], api_key, collection_key=link["collection_key"], since_version=since,
     )
     now = db.now_iso()
     if exported["unchanged"]:
-        await asyncio.to_thread(_save_link, project_id, path, user, last_synced_at=now)
+        await asyncio.to_thread(_save_link, project_id, path, owner, last_synced_at=now)
         if not background or link["last_error"]:
             await asyncio.to_thread(projects.notify, project_id)
         return {"unchanged": True, "path": path, "version": cur_ver, "item_count": 0, "pushed": 0, "last_synced_at": now}
@@ -383,39 +402,39 @@ async def _sync_once(project_id: str, path: str, user: str, link: dict[str, Any]
         raise HTTPException(413, "Zotero BibLaTeX export exceeds the 2 MB .bib file limit")
     # The export took a network round trip: a save or rename meanwhile wins with a 409, never a silent overwrite.
     written = await asyncio.to_thread(project_files.write, project_id, path, payload, user, version_=cur_ver or None)
-    await asyncio.to_thread(_save_link, project_id, path, user, last_version=int(exported["version"]), last_synced_at=now,
+    await asyncio.to_thread(_save_link, project_id, path, owner, last_version=int(exported["version"]), last_synced_at=now,
                             last_file_version=written["version"], items=_mapping(exported))
     await asyncio.to_thread(projects.notify, project_id)
     return {"unchanged": False, "path": path, "version": written["version"], "item_count": exported["item_count"],
             "pushed": pushed, "last_synced_at": now}
 
 
-async def _sync(project_id: str, path: str, user: str, *, force: bool = False, background: bool = False) -> dict[str, Any]:
+async def _sync(project_id: str, path: str, user: str, *, force: bool = False, background: bool = False, seen: str = "") -> dict[str, Any]:
     if (project_id, path) in _busy:
         if background:
             return {"skipped": True}
         raise HTTPException(409, "A Zotero sync of this file is already running")
     _busy.add((project_id, path))
-    linker = background  # the background sync runs as the member who linked the file
+    owner = user if background else ""  # the background sync runs as the member who linked the file
     try:
         link, cur_ver, text = await asyncio.to_thread(_link_state, project_id, path, user)
-        linker = link["linked_by"] == user
-        return await _sync_once(project_id, path, user, link, cur_ver, text, force=force, background=background)
+        owner = link["linked_by"]
+        return await _sync_once(project_id, path, user, link, cur_ver, text, force=force, background=background, seen=seen)
     except HTTPException as exc:
-        if not linker and exc.status_code not in (409, 413, 422):
-            raise  # another member's missing key or rights are theirs to see, not the file's state
+        if not owner:
+            raise  # the member starting it may not edit the project: not the file's state
         detail = exc.detail
         error = detail.get("code") if isinstance(detail, dict) and detail.get("code") == LOCAL_CHANGES else (
             str(detail.get("message")) if isinstance(detail, dict) else str(detail))
-        if await asyncio.to_thread(_set_error, project_id, path, user, error, exc.status_code == 401):
+        if await asyncio.to_thread(_set_error, project_id, path, owner, error, exc.status_code == 401):
             await asyncio.to_thread(projects.notify, project_id)
         raise
     finally:
         _busy.discard((project_id, path))
 
 
-async def sync_link(project_id: str, user: str, *, path: str, force: bool = False) -> dict[str, Any]:
-    return await _sync(project_id, _require_bib_path(path), user, force=force)
+async def sync_link(project_id: str, user: str, *, path: str, force: bool = False, version: str = "") -> dict[str, Any]:
+    return await _sync(project_id, _require_bib_path(path), user, force=force, seen=version)
 
 
 def _auto_links() -> list[tuple[str, str, str]]:
@@ -546,8 +565,10 @@ async def cite_into_project(project_id: str, user: str, *, library_type: str, li
                     ).fetchone()
                     if row:
                         existing = project_files.read(project_id, cleaned_path).decode("utf-8", errors="replace")
-                        existing_keys = set(zotero_client.BIB_KEY_RE.findall(existing))
-                        if citekey in existing_keys:
+                        same_key = next((e for e in zotero_bib.parse(existing) if e["key"] == citekey), None)
+                        if same_key and not _same_work(same_key, entry_text):
+                            raise HTTPException(409, f"@{citekey} in {cleaned_path} is a different work - rename one of the two citation keys first")
+                        if same_key:
                             return {
                                 "key": citekey,
                                 "bib_path": cleaned_path,

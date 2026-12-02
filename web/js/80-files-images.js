@@ -449,21 +449,27 @@ function mainAppend(line) { // add a line at the end of the document text throug
   const s = ytext.toString()
   ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
 }
-const BIB_ANY = /(?<![\w.-])#?bibliography\(/g, BIB_ARG = /\s*(\((?:\s*"[^"]*"\s*,?)*\s*\)|"[^"]*")(?=\s*[,)])/y
 const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
 const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
-const inComment = (s, i) => s.slice(s.lastIndexOf('\n', i) + 1, i).includes('//') || s.lastIndexOf('/*', i) > s.lastIndexOf('*/', i)
 const bibRef = r => (r.startsWith('/') ? r : (docFolder ? docFolder + '/' : '') + r).split('/') // a quoted path as project path
   .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
-function bibCall(s) { // the document's bibliography call: its sources argument, null = none, false = one this editor cannot extend
-  for (const m of s.matchAll(BIB_ANY)) {
-    if (inComment(s, m.index)) continue
-    BIB_ARG.lastIndex = m.index + m[0].length
-    const a = BIB_ARG.exec(s)
-    if (!a) return false
-    return { at: a.index + a[0].length - a[1].length, arg: a[1], refs: [...a[1].matchAll(/"([^"]*)"/g)].map(x => x[1]) }
-  }
-  return null
+const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
+function bibCall(s) { // the document's bibliography call (comments and raw text never count): null = none, false = one this editor cannot extend
+  let found = null
+  typstParser.parse(s).iterate({ enter(n) {
+    if (found !== null) return false
+    const callee = n.name === 'FuncCall' && n.node.firstChild
+    if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
+    found = false
+    let arg = callee.nextSibling?.firstChild
+    while (arg && (BIB_GAP.test(arg.name) || arg.name === 'Named')) arg = arg.nextSibling
+    const strs = arg && arg.name !== 'Array' ? [arg] : []
+    for (let x = arg?.name === 'Array' ? arg.firstChild : null; x; x = x.nextSibling) if (!BIB_GAP.test(x.name)) strs.push(x)
+    if (!strs.length || strs.some(x => x.name !== 'Str')) return false // an expression ("a" + ".bib"), a variable: the user extends it
+    found = { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
+    return false
+  } })
+  return found
 }
 const docBibPaths = (text = mainText()) => (bibCall(text) || { refs: [] }).refs.map(bibRef) // project paths the bibliography reads
 function mainBibliography(path) { // Typst allows one bibliography per document: a further .bib joins its list; false = left to the user
@@ -472,8 +478,8 @@ function mainBibliography(path) { // Typst allows one bibliography per document:
   const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
   if (c === false) return false
   if (c && c.refs.some(r => bibRef(r) === path)) return true
-  const [from, to, insert] = c ? [c.at, c.at + c.arg.length, '(' + [...c.refs, ref].map(r => `"${r}"`).join(', ') + ')']
-    : [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
+  const [from, to, insert] = !c ? [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
+    : c.arg.name === 'Str' ? [c.arg.from, c.arg.to, `(${s.slice(c.arg.from, c.arg.to)}, "${ref}")`] : [c.last.to, c.last.to, `, "${ref}"`]
   if (staged) cm.dispatch({ changes: { from, to, insert } })
   else ydoc.transact(() => { ytext.delete(from, to - from); ytext.insert(from, insert) }, 'tabs')
   return true

@@ -439,8 +439,10 @@ def test_collaborator_permissions_and_group_sync(c, mock_zotero):
     # Editor Bob connects his own Zotero account: CAN sync group library, CANNOT sync Alice's personal library.
     login(c, "bob")
     assert c.post("/api/zotero/connect", json={"api_key": "bob-key"}).status_code == 200
-    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "personal.bib"}).status_code == 403
-    assert {x["last_error"] for x in _links(c, pid)} == {""}  # someone else's missing rights are not the file's state
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "personal.bib"}).status_code == 200  # syncs with Alice's key
+    del mock_zotero.keys["bob-key"]
+    assert c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "personal.bib"}).status_code == 200  # Bob's own key plays no part
+    mock_zotero.keys["bob-key"] = {"userID": 2002, "username": "bob_zot", "access": {"user": {"library": True}}}
 
     mock_zotero.versions["group:500:GRPCOL01"] = 43
     gs = c.post(f"/api/projects/{pid}/zotero/sync", json={"path": "group.bib"})
@@ -618,6 +620,7 @@ def test_link_settings_belong_to_the_linker_and_two_way_needs_write_access(c, mo
     pid = project_of(c, make_doc(c, "Settings", "= Intro"))
     for path, lt, lid in (("mine.bib", "user", "1001"), ("live.bib", "group", "777")):
         assert c.post(f"/api/projects/{pid}/zotero/link", json={"path": path, "library_type": lt, "library_id": lid}).status_code == 200
+    assert {x["path"]: x["can_push"] for x in _links(c, pid)} == {"mine.bib": False, "live.bib": True}  # the dialog offers both ways only with write access
     assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "mine.bib", "direction": "both"}).status_code == 403
     assert c.patch(f"/api/projects/{pid}/zotero/link", json={"path": "live.bib", "direction": "both", "auto_sync": False}).status_code == 200
     assert {x["path"]: (x["direction"], x["auto_sync"]) for x in _links(c, pid)} == {"mine.bib": ("pull", 1), "live.bib": ("both", 0)}

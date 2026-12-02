@@ -30,6 +30,7 @@ class ZoteroLinkCreate(BaseModel):
 class ZoteroSyncReq(BaseModel):
     path: str = Field(min_length=1, max_length=240)
     force: bool = False
+    version: str = Field(default="", max_length=64)  # with force: the file version the user agreed to replace
 
 
 class ZoteroLinkSettings(BaseModel):
@@ -125,7 +126,7 @@ async def project_zotero_link(project_id: str, b: ZoteroLinkCreate,
 async def project_zotero_sync(project_id: str, b: ZoteroSyncReq,
                               req: Request, user: str = Depends(deps.me)) -> dict:
     deps.limited(req, "zotero", user)
-    return await zotero_svc.sync_link(project_id, user, path=b.path, force=b.force)
+    return await zotero_svc.sync_link(project_id, user, path=b.path, force=b.force, version=b.version)
 
 
 @router.patch("/api/projects/{project_id}/zotero/link")
