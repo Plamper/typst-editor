@@ -518,10 +518,14 @@ const zoteroBibCreators = (raw, role = 'author') => zoteroSplitTop(raw, ' and ')
   const w = s.split(/\s+/).filter(Boolean)
   return [role, 'person', zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
 }).filter(([, , l, f]) => l || f)
-const zoteroEntryCreators = e => ['author', 'editor', 'translator'].flatMap(r => zoteroBibCreators(bibField(e, r)?.value || '', r))
-const zoteroHitCreators = hit => Array.isArray(hit.creators)
-  ? hit.creators.map(c => c.literal ? [c.role || 'author', 'literal', zoteroNorm(c.name), ''] : [c.role || 'author', 'person', zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([, , l, f]) => l || f)
-  : zoteroBibCreators(hit.author)
+const ZOTERO_ROLES = ['author', 'editor', 'translator']
+const zoteroEntryCreators = e => ZOTERO_ROLES.flatMap(r => zoteroBibCreators(bibField(e, r)?.value || '', r))
+const zoteroHitCreators = hit => {
+  const raw = Array.isArray(hit.creators)
+    ? hit.creators.map(c => c.literal ? [c.role || 'author', 'literal', zoteroNorm(c.name), ''] : [c.role || 'author', 'person', zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([, , l, f]) => l || f)
+    : zoteroBibCreators(hit.author)
+  return ZOTERO_ROLES.flatMap(r => raw.filter(c => c[0] === r))
+}
 const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full role+kind+name creators
   const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
   if (da && db) return da === db
@@ -537,7 +541,7 @@ function collectLocalCiteEntries() {
   return lastFiles.flatMap(f => {
     const content = cachedText(f.path)
     if (/\.bib$/i.test(f.path)) {
-      return parseBib(content).filter(e => e.key).map(e => ({
+      return parseBib(content).filter(e => e.key && !e.invalid).map(e => ({
         key: e.key,
         title: bibField(e, 'title')?.value || '',
         author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '',
@@ -678,8 +682,8 @@ async function openCitePicker() {
     if (mode === 'project') renderProjectPane()
     else renderZoteroPane()
   }
-  tabProj.onclick = () => switchMode('project')
-  tabZot.onclick = () => switchMode('zotero')
+  tabProj.onclick = () => { if (!state.picking) switchMode('project') }
+  tabZot.onclick = () => { if (!state.picking) switchMode('zotero') }
   switchMode(mode)
 }
 window.openCitePicker = openCitePicker
@@ -844,7 +848,7 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
-        const before = getT(), existing = parseBib(before).find(e => e.key === res.key)
+        const before = getT(), existing = parseBib(before).find(e => e.key === res.key && !e.invalid)
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
           const meta = e => ({ title: bibField(e, 'title')?.value || '', creators: zoteroEntryCreators(e), year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })

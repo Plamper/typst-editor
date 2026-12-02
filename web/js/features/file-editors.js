@@ -6,8 +6,15 @@ let bibEditing = false
 let bibQuery = ''
 let bibSource = null, bibSelected = 0, bibRaw = false, bibIdentity = '', bibEditable = false, bibProposal = null, bibOriginal = false, validationTimer = 0, bibPending = new Map(), bibAddEntry = null, bibUsage = new Map(), bibUsageProject = '', bibUsageAt = 0, bibUsageReq = 0, bibFieldSeq = 0
 function parseBib(text) {
-  const entries = [], re = /@(\w+)\s*([{(])/g; let match
-  while ((match = re.exec(text))) {
+  const entries = [], re = /@(\w+)\s*([{(])/y
+  let i = 0
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (i >= text.length) break
+    if (text[i] === '%') { const nl = text.indexOf('\n', i); i = nl < 0 ? text.length : nl + 1; continue } // skip top-level % comment lines
+    re.lastIndex = i
+    const match = re.exec(text)
+    if (!match) { const at = text.indexOf('@', i + 1), nl = text.indexOf('\n', i + 1); const nxt = [at, nl >= 0 ? nl + 1 : -1].filter(p => p > i); i = nxt.length ? Math.min(...nxt) : text.length; continue }
     const from = match.index, open = match[2], close = open === '{' ? '}' : ')', body = re.lastIndex
     let depth = 1, quote = false, braces = 0, end = body
     for (; end < text.length; end++) {
@@ -20,7 +27,7 @@ function parseBib(text) {
       else if (ch === close && --depth === 0) break
     }
     if (depth) { entries.push({ from, to: text.length, type: match[1], invalid: true, fields: [] }); break }
-    re.lastIndex = end + 1
+    i = end + 1
     if (/^(comment|string|preamble)$/i.test(match[1])) continue
     const comma = text.indexOf(',', body)
     if (comma < body || comma >= end) { entries.push({ from, to: end + 1, type: match[1], invalid: true, fields: [] }); continue }

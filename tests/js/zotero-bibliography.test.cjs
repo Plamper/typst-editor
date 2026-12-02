@@ -5,11 +5,12 @@ const path = require('node:path')
 const vm = require('node:vm')
 const { pathToFileURL } = require('node:url')
 
-async function bibliography(text, { folder = 'ch', staged = false, activeFile = '', files = {} } = {}) {
+async function bibliography(text, { folder = 'ch', staged = false, activeFile = '', files = {}, fileCache, lastFiles } = {}) {
   const { typstParser } = await import(pathToFileURL(path.resolve('vendor-cm.js')).href)
   const source = fs.readFileSync('web/js/80-files-images.js', 'utf8'), live = { text }, editor = { text }
   const edit = (buf, from, to, insert) => { buf.text = buf.text.slice(0, from) + insert + buf.text.slice(to) }
   const c = vm.createContext({ typstParser, window: staged ? { changeSession: {} } : {}, docFolder: folder, activeFile, docRole: 'owner', shadow: '',
+    ...(fileCache ? { fileCache } : {}), ...(lastFiles ? { lastFiles } : {}),
     cachedText: p => (Object.prototype.hasOwnProperty.call(files, p) ? files[p] : null),
     getT: () => editor.text, refTo: (p, d) => !d ? p : p.startsWith(d + '/') ? p.slice(d.length + 1) : '/' + p,
     ytext: { toString: () => live.text, delete: (at, n) => edit(live, at, at + n, ''), insert: (at, s) => edit(live, at, at, s) },
@@ -40,12 +41,15 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
     '#bibliography("/refs" + ".bib")',
     '#let src = "a.bib"\n#bibliography(src)',
     '#let unused() = bibliography("unused.bib")\n#bibliography("real.bib")',
+    '#let refs = bibliography\n#refs("a.bib")',
     '#if true { bibliography("a.bib") }',
   ]) {
     assert.deepEqual((await bibliography(text))('ch/x.bib'), { ok: false, live: text, editor: text })
   }
   const inc = '#include "refs.typ"\n= Body'
   assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
+  const staleCache = new Map([['ch/refs.typ', { version: 'v1', bytes: new TextEncoder().encode('= Clean') }]])
+  assert.deepEqual((await bibliography(inc, { files: { 'ch/refs.typ': '= Clean' }, fileCache: staleCache, lastFiles: [{ path: 'ch/refs.typ', version: 'v2' }] }))('ch/x.bib'), { ok: false, live: inc, editor: inc })
   const nested = '#include "sub/a.typ"\n= Body'
   assert.deepEqual((await bibliography(nested, { files: { 'ch/sub/a.typ': '#include "b.typ"', 'ch/sub/b.typ': '#bibliography("own.bib")' } }))('ch/x.bib'), { ok: false, live: nested, editor: nested })
   assert.deepEqual((await bibliography(nested, { files: {} }))('ch/x.bib'), { ok: false, live: nested, editor: nested }) // uncached include stays untouched
@@ -57,4 +61,12 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
   assert.equal((await bibliography('#bibliography("a.bib")', { staged: true, activeFile: 'ch/mod.typ' }))('ch/x.bib').ok, false)
   const draft = (await bibliography('#bibliography("a.bib")', { staged: true }))('ch/x.bib') // a proposal edits through the editor, never the live text
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })
+})
+
+test('parseBib skips top-level % comment lines', () => {
+  const src = fs.readFileSync('web/js/features/file-editors.js', 'utf8')
+  const c = vm.createContext({})
+  vm.runInContext(src.slice(src.indexOf('function parseBib('), src.indexOf('function bibField(')), c)
+  const keys = [...vm.runInContext('parseBib("% @article{ghost, title={G}}\\n@article{real, title={R}}").map(e => e.key)', c)]
+  assert.deepEqual(keys, ['real'])
 })

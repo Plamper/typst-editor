@@ -34,24 +34,34 @@ def _cred_lock(user: str) -> threading.Lock:
 
 def abort_writes(*, project_id: str = "", path: str = "", user: str = "") -> None:
     """Cancel any in-flight outbound Zotero write affected by a link, file, credential, or permission change."""
+    try:
+        cur_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        cur_loop = None
     with _writes_guard:
         for w in _active_writes:
+            if w["done"]:
+                continue
             hit_proj = bool(project_id) and w["project_id"] == project_id and (not path or w["path"] == path)
             hit_user = bool(user) and (w["owner"] == user or w["actor"] == user) and (not project_id or w["project_id"] == project_id)
             if hit_proj or hit_user:
                 w["aborted"] = True
-                try:
-                    w["loop"].call_soon_threadsafe(w["task"].cancel)
-                except RuntimeError:
-                    pass
+                if w["loop"] is cur_loop:
+                    w["task"].cancel()
+                else:
+                    try:
+                        w["loop"].call_soon_threadsafe(w["task"].cancel)
+                    except RuntimeError:
+                        pass
 
 
 async def _run_guarded_write(project_id: str, path: str, owner: str, actor: str,
-                             coro_fn: Callable[[Callable[[], None]], Coroutine[Any, Any, _T]],
+                             coro_fn: Callable[[Callable[[], None], Callable[[], None]], Coroutine[Any, Any, _T]],
                              check: Callable[[], None]) -> _T:
     """Run one outbound Zotero write so a concurrent revocation cancels it before bytes leave (bytes already on the wire cannot be recalled)."""
     loop = asyncio.get_running_loop()
-    entry: dict[str, Any] = {"project_id": project_id, "path": path, "owner": owner, "actor": actor, "loop": loop, "task": None, "aborted": False}
+    entry: dict[str, Any] = {"project_id": project_id, "path": path, "owner": owner, "actor": actor,
+                             "loop": loop, "task": None, "aborted": False, "done": False}
 
     def _guard() -> None:
         if entry["aborted"]:
@@ -60,7 +70,11 @@ async def _run_guarded_write(project_id: str, path: str, owner: str, actor: str,
         if entry["aborted"]:
             raise HTTPException(409, "The Zotero link or credentials changed meanwhile - sync again")
 
-    task: asyncio.Task[_T] = asyncio.create_task(coro_fn(_guard))
+    def _done() -> None:
+        with _writes_guard:
+            entry["done"] = True
+
+    task: asyncio.Task[_T] = asyncio.create_task(coro_fn(_guard, _done))
     entry["task"] = task
     with _writes_guard:
         _active_writes.append(entry)
@@ -550,7 +564,7 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         (bz, bu), (ez, eu) = zotero_bib.to_zotero(base, template, use_raw=True), zotero_bib.to_zotero(e, template, use_raw=True)
         a, b = zotero_bib.raw(base), zotero_bib.raw(e)
         people = lambda x: _creators(x, [], set(zotero_bib.CREATORS))  # noqa: E731
-        has_lossy = any(zotero_bib.lossy(v) for k, v in e["fields"].items() if a.get(k) != b.get(k))
+        has_lossy = any(zotero_bib.lossy(v, creator=(k in zotero_bib.CREATORS)) for k, v in e["fields"].items() if a.get(k) != b.get(k))
         if base["key"] != ck or base["type"] != e["type"] or bz != ez or people(base) != people(e) or has_lossy or any(a.get(n) != b.get(n) for n in {*bu, *eu}):
             problems.append(f"@{ck} was changed in Zotero too" if was_mapped else
                             f"@{ck} differs from the Zotero entry with that key: edit it there or replace this file with Zotero")
@@ -588,8 +602,8 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         unknown = sorted(({*was_unknown, *now_unknown} & changed) | (set(now_unknown) - set(was_unknown)))
         if unknown:
             problems.append(f"@{ck}: Zotero has no field for {', '.join(unknown)}")
-        if lossy_fields := sorted(n for n in changed if n in e["fields"] and zotero_bib.lossy(e["fields"][n])):
-            problems.append(f"@{ck}: Zotero cannot keep LaTeX commands or math in {', '.join(lossy_fields)}")
+        if lossy_fields := sorted(n for n in changed if n in e["fields"] and zotero_bib.lossy(e["fields"][n], creator=(n in zotero_bib.CREATORS))):
+            problems.append(f"@{ck}: Zotero cannot keep LaTeX commands, math or protective braces in {', '.join(lossy_fields)}")
         if types := changed & set(zotero_bib.CREATORS):
             new_creators = _creators(e, data.get("creators") or [], types)
             if new_creators != (data.get("creators") or []):
@@ -616,8 +630,8 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         fields, unknown = zotero_bib.to_zotero(e, template)
         if unknown:
             problems.append(f"@{e['key']}: Zotero has no field for {', '.join(unknown)}")
-        if lossy_fields := sorted(n for n, v in e["fields"].items() if zotero_bib.lossy(v)):
-            problems.append(f"@{e['key']}: Zotero cannot keep LaTeX commands or math in {', '.join(lossy_fields)}")
+        if lossy_fields := sorted(n for n, v in e["fields"].items() if zotero_bib.lossy(v, creator=(n in zotero_bib.CREATORS))):
+            problems.append(f"@{e['key']}: Zotero cannot keep LaTeX commands, math or protective braces in {', '.join(lossy_fields)}")
         item = {**template, **fields, "creators": _creators(e, [], set(zotero_bib.CREATORS)), "collections": [col] if col else []}
         if "citationKey" in template:
             item["citationKey"] = e["key"]
@@ -629,8 +643,9 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
     # Final locked-snapshot check + revocation cancel fence around each outbound write (bytes already on the wire cannot be recalled).
     check = lambda: _check_link(project_id, path, link, api_key, actor=actor, push=True, background=background, file_ver=version)  # noqa: E731
     for ck, m, fields, entry in patches:
-        def _do_patch(guard: Callable[[], None], k: str = m["k"], v: int = m["v"], f: dict[str, Any] = fields) -> Coroutine[Any, Any, int]:
-            return zotero_client.patch_item(lt, lid, api_key, k, v, f, before_send=guard)
+        def _do_patch(guard: Callable[[], None], done_cb: Callable[[], None],
+                      k: str = m["k"], v: int = m["v"], f: dict[str, Any] = fields) -> Coroutine[Any, Any, int]:
+            return zotero_client.patch_item(lt, lid, api_key, k, v, f, before_send=guard, after_send=done_cb)
 
         item_version = await _run_guarded_write(project_id, path, owner, actor, _do_patch, check)
         mapping.pop(next((g for g, gm in mapping.items() if gm["k"] == m["k"]), ck), None)
@@ -639,8 +654,9 @@ async def _push(project_id: str, path: str, owner: str, actor: str, link: dict[s
         done += 1
         await asyncio.to_thread(_save_link, project_id, path, owner, link, items=json.dumps(mapping))
     for i in range(0, len(creates), 50):
-        def _do_create(guard: Callable[[], None], batch: list[dict[str, Any]] = new_items[i:i + 50]) -> Coroutine[Any, Any, tuple[list[dict[str, Any] | None], str]]:
-            return zotero_client.create_items(lt, lid, api_key, batch, before_send=guard)
+        def _do_create(guard: Callable[[], None], done_cb: Callable[[], None],
+                       batch: list[dict[str, Any]] = new_items[i:i + 50]) -> Coroutine[Any, Any, tuple[list[dict[str, Any] | None], str]]:
+            return zotero_client.create_items(lt, lid, api_key, batch, before_send=guard, after_send=done_cb)
 
         made, refusal = await _run_guarded_write(project_id, path, owner, actor, _do_create, check)
         batch_done = 0

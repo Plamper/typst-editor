@@ -458,6 +458,13 @@ const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
 function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
   let found = null, count = 0
   typstParser.parse(s).iterate({ enter(n) {
+    if (n.name === 'Ident' && s.slice(n.from, n.to) === 'bibliography') {
+      const parent = n.node.parent
+      const isCallee = parent?.name === 'FuncCall' && parent.firstChild?.from === n.from
+      const isNamedKey = parent?.name === 'Named' && parent.firstChild?.from === n.from
+      if (!isCallee && !isNamedKey) { found = false; return false } // indirect reference (e.g. #let refs = bibliography)
+      return
+    }
     const callee = n.name === 'FuncCall' && n.node.firstChild
     if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
     if (++count > 1) { found = false; return false } // more than one bibliography call: ambiguous
@@ -470,8 +477,16 @@ function bibCall(s) { // the document's one unambiguous bibliography call: null 
   } })
   return found
 }
-function bibReadSource(path) { // cached text of a project file, or null if it cannot be inspected
-  if (typeof fileCache !== 'undefined' && fileCache instanceof Map) return fileCache.has(path) ? cachedText(path) : null
+function bibReadSource(path) { // cached text of a project file matching its latest known version, or null if missing/stale
+  if (typeof fileCache !== 'undefined' && typeof fileCache?.get === 'function') {
+    const entry = fileCache.get(path)
+    if (!entry) return null
+    if (typeof lastFiles !== 'undefined' && typeof lastFiles?.find === 'function') {
+      const meta = lastFiles.find(f => f.path === path)
+      if (meta && meta.version && entry.version !== meta.version) return null
+    }
+    return cachedText(path)
+  }
   if (typeof cachedText === 'function') { const txt = cachedText(path); return txt == null ? null : txt }
   return null
 }

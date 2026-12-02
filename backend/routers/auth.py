@@ -616,10 +616,13 @@ async def delete_me(b: PwOnly, req: Request, res: Response, user: str = Depends(
             except OSError as e:
                 log.warning("delete_me %s: trash-rename failed: %s", did, e)
     try:
-        with db.tx() as con:
-            con.execute("DELETE FROM comments WHERE username=? AND parent_id IS NOT NULL", (user,))
-            con.execute("UPDATE comments SET username='[deleted]', author='' WHERE username=?", (user,))
-            con.execute("DELETE FROM users WHERE name=?", (user,))
+        from backend.services import zotero as zotero_svc
+        with zotero_svc._cred_lock(user):
+            with db.tx() as con:
+                con.execute("DELETE FROM comments WHERE username=? AND parent_id IS NOT NULL", (user,))
+                con.execute("UPDATE comments SET username='[deleted]', author='' WHERE username=?", (user,))
+                con.execute("DELETE FROM users WHERE name=?", (user,))
+            zotero_svc.abort_writes(user=user)
     except sqlite3.OperationalError as e:
         # DB delete failed: move files back, account still intact.
         for src, dst in trashed_dirs:

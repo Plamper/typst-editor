@@ -421,6 +421,7 @@ async def search_items(library_type: str, library_id: str, api_key: str, query: 
                     for role in zotero_bib.CREATORS if role in parsed[0]["fields"]
                     for c in zotero_bib.names(parsed[0]["fields"][role], role)
                 ]
+        creators_list.sort(key=lambda c: zotero_bib.CREATORS.index(c["role"]))
         hits.append({
             "item_key": str(row["key"]),
             "citekey": m.group(1) if m else "",
@@ -458,13 +459,31 @@ def can_write(access: Any, library_type: str, library_id: str) -> bool:
     return bool(_as_dict(groups.get(library_id)).get("write") or _as_dict(groups.get("all")).get("write"))
 
 
+class _GuardedTransport(httpx.AsyncBaseTransport):
+    """Run the final authorization/revocation guard right at the transport send boundary."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, before_send: Callable[[], None]) -> None:
+        self._inner = inner
+        self._before_send = before_send
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self._before_send()
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *, version: int | None = None,
-                context: str, before_send: Callable[[], None] | None = None) -> httpx.Response:
+                context: str, before_send: Callable[[], None] | None = None,
+                after_send: Callable[[], None] | None = None) -> httpx.Response:
     _check_backoff()
     headers = {"If-Unmodified-Since-Version": str(version)} if version is not None else {}
     req = client.build_request(method, path, json=body, headers=headers)
-    if before_send is not None:  # run locked snapshot check immediately before dispatch (once on the wire, an HTTP write cannot be recalled)
+    if before_send is not None:  # run locked snapshot check at the transport send boundary (bytes on the wire cannot be recalled)
         before_send()
+        if isinstance(client._transport, httpx.AsyncBaseTransport) and not isinstance(client._transport, _GuardedTransport):
+            client._transport = _GuardedTransport(client._transport, before_send)
     try:
         resp = await client.send(req)
     except httpx.TimeoutException as exc:
@@ -472,6 +491,8 @@ async def _send(client: httpx.AsyncClient, method: str, path: str, body: Any, *,
     except httpx.HTTPError as exc:
         log.warning("zotero write failed (%s): %s", context, exc)
         raise HTTPException(502, "Could not reach Zotero") from exc
+    if after_send is not None:  # response already arrived: never discard an acknowledged Zotero write during client cleanup
+        after_send()
     _note_backoff(resp)
     if resp.status_code == 412:
         raise HTTPException(409, f"{context} changed in Zotero meanwhile - sync again")
@@ -512,19 +533,22 @@ async def item_template(item_type: str, api_key: str) -> dict[str, Any]:
 
 
 async def patch_item(library_type: str, library_id: str, api_key: str, item_key: str, version: int, fields: dict[str, Any],
-                     *, before_send: Callable[[], None] | None = None) -> int:
+                     *, before_send: Callable[[], None] | None = None, after_send: Callable[[], None] | None = None) -> int:
     """Change some fields of an item unless it changed since `version`; returns the new item version."""
     path = f"{_prefix(library_type, library_id)}/items/{_clean_key(item_key, 'item')}"
     async with _http_client(api_key) as client:
-        resp = await _send(client, "PATCH", path, fields, version=version, context=f"Item {item_key}", before_send=before_send)
+        resp = await _send(client, "PATCH", path, fields, version=version, context=f"Item {item_key}",
+                           before_send=before_send, after_send=after_send)
     return _parse_int_header(resp, "Last-Modified-Version", version)
 
 
 async def create_items(library_type: str, library_id: str, api_key: str, items: list[dict[str, Any]],
-                       *, before_send: Callable[[], None] | None = None) -> tuple[list[dict[str, Any] | None], str]:
+                       *, before_send: Callable[[], None] | None = None,
+                       after_send: Callable[[], None] | None = None) -> tuple[list[dict[str, Any] | None], str]:
     """Create up to 50 items; returns key and version per item (None where Zotero refused it) and the first refusal."""
     async with _http_client(api_key) as client:
-        resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items", before_send=before_send)
+        resp = await _send(client, "POST", f"{_prefix(library_type, library_id)}/items", items, context="New items",
+                           before_send=before_send, after_send=after_send)
     body = _as_dict(_json(resp, "create"))
     done, failed = _as_dict(body.get("successful")), _as_dict(body.get("failed"))
     made = []

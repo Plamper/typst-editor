@@ -31,7 +31,7 @@ _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\aa": "å", r"\AA": "Å", 
             r"\textbackslash": "\\", r"\&": "&", r"\%": "%", r"\$": "$", r"\#": "#", r"\_": "_", r"\{": "\x00", r"\}": "\x01"}
 _SPECIAL_RE = re.compile("|".join(re.escape(k) + (r"(?![A-Za-z])" if k[-1].isalpha() else "") for k in sorted(_SPECIAL, key=len, reverse=True)))
 _LOSSY_SPECIAL = {**_SPECIAL, r"\textbackslash": "\x02", r"\$": "\x03"}
-_LOSSY_RE = re.compile(r"\\[A-Za-z]+|\\[^A-Za-z\s]|\\$|\$")
+_LOSSY_RE = re.compile(r"\\[A-Za-z]+|\\[^A-Za-z\s]|\\$|\$|[{}]")
 
 
 def _close(text: str, i: int, opener: str) -> int:
@@ -181,11 +181,20 @@ def decode(value: str) -> str:
     return unicodedata.normalize("NFC", re.sub(r"[ \t\r\n]+", " ", s).strip())
 
 
-def lossy(value: str) -> bool:
-    """True when pushing `value` to Zotero plain text would silently drop LaTeX commands or math."""
-    s = _SPECIAL_RE.sub(lambda m: _LOSSY_SPECIAL[m.group(0)], value)
-    s = _ACCENT_RE.sub(lambda m: m.group(2) + _ACCENT[m.group(1)], s)
-    return bool(_LOSSY_RE.search(s))
+def lossy(value: str, *, creator: bool = False) -> bool:
+    """True when pushing `value` to Zotero plain text would silently drop LaTeX commands, math, or protective braces."""
+    def _part_lossy(part: str) -> bool:
+        s = _SPECIAL_RE.sub(lambda m: _LOSSY_SPECIAL[m.group(0)], part)
+        s = _ACCENT_RE.sub(lambda m: m.group(2) + _ACCENT[m.group(1)], s)
+        return bool(_LOSSY_RE.search(s))
+
+    if not creator:
+        return _part_lossy(value)
+    for raw_part in _split_top(" ".join(value.split()), " and "):
+        inner = raw_part[1:-1] if (raw_part.startswith("{") and raw_part.endswith("}") and _close(raw_part, 0, "{") == len(raw_part)) else raw_part
+        if _part_lossy(inner):
+            return True
+    return False
 
 
 def _split_top(value: str, sep: str) -> list[str]:

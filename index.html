@@ -7257,6 +7257,13 @@ const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
 function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
   let found = null, count = 0
   typstParser.parse(s).iterate({ enter(n) {
+    if (n.name === 'Ident' && s.slice(n.from, n.to) === 'bibliography') {
+      const parent = n.node.parent
+      const isCallee = parent?.name === 'FuncCall' && parent.firstChild?.from === n.from
+      const isNamedKey = parent?.name === 'Named' && parent.firstChild?.from === n.from
+      if (!isCallee && !isNamedKey) { found = false; return false } // indirect reference (e.g. #let refs = bibliography)
+      return
+    }
     const callee = n.name === 'FuncCall' && n.node.firstChild
     if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
     if (++count > 1) { found = false; return false } // more than one bibliography call: ambiguous
@@ -7269,8 +7276,16 @@ function bibCall(s) { // the document's one unambiguous bibliography call: null 
   } })
   return found
 }
-function bibReadSource(path) { // cached text of a project file, or null if it cannot be inspected
-  if (typeof fileCache !== 'undefined' && fileCache instanceof Map) return fileCache.has(path) ? cachedText(path) : null
+function bibReadSource(path) { // cached text of a project file matching its latest known version, or null if missing/stale
+  if (typeof fileCache !== 'undefined' && typeof fileCache?.get === 'function') {
+    const entry = fileCache.get(path)
+    if (!entry) return null
+    if (typeof lastFiles !== 'undefined' && typeof lastFiles?.find === 'function') {
+      const meta = lastFiles.find(f => f.path === path)
+      if (meta && meta.version && entry.version !== meta.version) return null
+    }
+    return cachedText(path)
+  }
   if (typeof cachedText === 'function') { const txt = cachedText(path); return txt == null ? null : txt }
   return null
 }
@@ -12451,8 +12466,15 @@ let bibEditing = false
 let bibQuery = ''
 let bibSource = null, bibSelected = 0, bibRaw = false, bibIdentity = '', bibEditable = false, bibProposal = null, bibOriginal = false, validationTimer = 0, bibPending = new Map(), bibAddEntry = null, bibUsage = new Map(), bibUsageProject = '', bibUsageAt = 0, bibUsageReq = 0, bibFieldSeq = 0
 function parseBib(text) {
-  const entries = [], re = /@(\w+)\s*([{(])/g; let match
-  while ((match = re.exec(text))) {
+  const entries = [], re = /@(\w+)\s*([{(])/y
+  let i = 0
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (i >= text.length) break
+    if (text[i] === '%') { const nl = text.indexOf('\n', i); i = nl < 0 ? text.length : nl + 1; continue } // skip top-level % comment lines
+    re.lastIndex = i
+    const match = re.exec(text)
+    if (!match) { const at = text.indexOf('@', i + 1), nl = text.indexOf('\n', i + 1); const nxt = [at, nl >= 0 ? nl + 1 : -1].filter(p => p > i); i = nxt.length ? Math.min(...nxt) : text.length; continue }
     const from = match.index, open = match[2], close = open === '{' ? '}' : ')', body = re.lastIndex
     let depth = 1, quote = false, braces = 0, end = body
     for (; end < text.length; end++) {
@@ -12465,7 +12487,7 @@ function parseBib(text) {
       else if (ch === close && --depth === 0) break
     }
     if (depth) { entries.push({ from, to: text.length, type: match[1], invalid: true, fields: [] }); break }
-    re.lastIndex = end + 1
+    i = end + 1
     if (/^(comment|string|preamble)$/i.test(match[1])) continue
     const comma = text.indexOf(',', body)
     if (comma < body || comma >= end) { entries.push({ from, to: end + 1, type: match[1], invalid: true, fields: [] }); continue }
@@ -17263,10 +17285,14 @@ const zoteroBibCreators = (raw, role = 'author') => zoteroSplitTop(raw, ' and ')
   const w = s.split(/\s+/).filter(Boolean)
   return [role, 'person', zoteroNorm(w.at(-1) || ''), zoteroNorm(w.slice(0, -1).join(' '))]
 }).filter(([, , l, f]) => l || f)
-const zoteroEntryCreators = e => ['author', 'editor', 'translator'].flatMap(r => zoteroBibCreators(bibField(e, r)?.value || '', r))
-const zoteroHitCreators = hit => Array.isArray(hit.creators)
-  ? hit.creators.map(c => c.literal ? [c.role || 'author', 'literal', zoteroNorm(c.name), ''] : [c.role || 'author', 'person', zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([, , l, f]) => l || f)
-  : zoteroBibCreators(hit.author)
+const ZOTERO_ROLES = ['author', 'editor', 'translator']
+const zoteroEntryCreators = e => ZOTERO_ROLES.flatMap(r => zoteroBibCreators(bibField(e, r)?.value || '', r))
+const zoteroHitCreators = hit => {
+  const raw = Array.isArray(hit.creators)
+    ? hit.creators.map(c => c.literal ? [c.role || 'author', 'literal', zoteroNorm(c.name), ''] : [c.role || 'author', 'person', zoteroNorm(c.last), zoteroNorm(c.first)]).filter(([, , l, f]) => l || f)
+    : zoteroBibCreators(hit.author)
+  return ZOTERO_ROLES.flatMap(r => raw.filter(c => c[0] === r))
+}
 const zoteroSameWork = (entry, hit) => { // prefer DOI when both have one; else require title, exact year and full role+kind+name creators
   const da = zoteroNormDoi(entry.doi), db = zoteroNormDoi(hit.doi)
   if (da && db) return da === db
@@ -17282,7 +17308,7 @@ function collectLocalCiteEntries() {
   return lastFiles.flatMap(f => {
     const content = cachedText(f.path)
     if (/\.bib$/i.test(f.path)) {
-      return parseBib(content).filter(e => e.key).map(e => ({
+      return parseBib(content).filter(e => e.key && !e.invalid).map(e => ({
         key: e.key,
         title: bibField(e, 'title')?.value || '',
         author: bibField(e, 'author')?.value || bibField(e, 'editor')?.value || '',
@@ -17423,8 +17449,8 @@ async function openCitePicker() {
     if (mode === 'project') renderProjectPane()
     else renderZoteroPane()
   }
-  tabProj.onclick = () => switchMode('project')
-  tabZot.onclick = () => switchMode('zotero')
+  tabProj.onclick = () => { if (!state.picking) switchMode('project') }
+  tabZot.onclick = () => { if (!state.picking) switchMode('zotero') }
   switchMode(mode)
 }
 window.openCitePicker = openCitePicker
@@ -17589,7 +17615,7 @@ async function openZoteroBibImport(projectId, bibPath) { // no projectId: the op
         if (dismissed) return
         dlg.close()
         if (!isStillCurrent() || !cm.state.facet(EditorView.editable)) return
-        const before = getT(), existing = parseBib(before).find(e => e.key === res.key)
+        const before = getT(), existing = parseBib(before).find(e => e.key === res.key && !e.invalid)
         if (existing) {
           const incoming = parseBib(res.biblatex)[0]
           const meta = e => ({ title: bibField(e, 'title')?.value || '', creators: zoteroEntryCreators(e), year: bibField(e, 'year')?.value || bibField(e, 'date')?.value || '', doi: bibField(e, 'doi')?.value || '' })
