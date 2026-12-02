@@ -217,15 +217,6 @@ def _require_bib_path(path: str) -> str:
     return cleaned
 
 
-def _file_version(project_id: str, path: str) -> str:
-    con = db.connect()
-    try:
-        row = con.execute("SELECT version FROM project_files WHERE project_id=? AND path=?", (project_id, path)).fetchone()
-    finally:
-        con.close()
-    return row["version"] if row else ""
-
-
 def _require_project_edit(project_id: str, user: str) -> None:
     con = db.connect()
     try:
@@ -271,6 +262,21 @@ def _commit_bib(project_id: str, path: str, payload: bytes, user: str, expected_
     return v
 
 
+def _target_snapshot(project_id: str, path: str, user: str) -> tuple[str, tuple[Any, ...] | None]:
+    """Snapshot file version and existing zotero_links identity together so a concurrent unlink blocks a pending import."""
+    cols = "linked_by,library_type,library_id,collection_key,last_synced_at"
+    with project_files.lock(project_id):
+        con = db.connect()
+        try:
+            con.execute("BEGIN")
+            projects.require(con, project_id, user, edit=True, note=False)
+            f = con.execute("SELECT version FROM project_files WHERE project_id=? AND path=?", (project_id, path)).fetchone()
+            lnk = con.execute(f"SELECT {cols} FROM zotero_links WHERE project_id=? AND path=?", (project_id, path)).fetchone()
+        finally:
+            con.close()
+    return (f["version"] if f else ""), (tuple(lnk) if lnk else None)
+
+
 async def link_and_sync(project_id: str, user: str, *, path: str, library_type: str, library_id: str,
                         library_name: str = "", collection_key: str = "", collection_name: str = "",
                         version: str = "") -> dict[str, Any]:
@@ -279,8 +285,7 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
         raise HTTPException(409, "A Zotero sync of this file is already running")
     _busy.add((project_id, cleaned_path))
     try:
-        await asyncio.to_thread(_require_project_edit, project_id, user)
-        existing = await asyncio.to_thread(_file_version, project_id, cleaned_path)
+        existing, existing_link = await asyncio.to_thread(_target_snapshot, project_id, cleaned_path, user)
         if existing and existing != version:  # replacing needs the version the user saw: a save since then asks again
             raise HTTPException(409, {"code": "file_exists", "version": existing, "message": f"{cleaned_path} already exists"})
         uid, uname, api_key = await asyncio.to_thread(_load_creds, user)
@@ -304,6 +309,12 @@ async def link_and_sync(project_id: str, user: str, *, path: str, library_type: 
                 raise HTTPException(409, "Your Zotero account was disconnected or changed meanwhile - try again")
             if library_type == "user" and acc["zotero_user_id"] != library_id:
                 raise HTTPException(409, "Your Zotero account changed meanwhile - try again")
+            cur_lnk = con.execute(
+                "SELECT linked_by,library_type,library_id,collection_key,last_synced_at FROM zotero_links WHERE project_id=? AND path=?",
+                (project_id, cleaned_path),
+            ).fetchone()
+            if (tuple(cur_lnk) if cur_lnk else None) != existing_link:
+                raise HTTPException(409, "The Zotero link of this file changed meanwhile - try again")
 
         def _record_link(con: Any, written_ver: str) -> None:
             con.execute(

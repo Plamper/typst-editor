@@ -45,7 +45,7 @@ function parseBib(text) {
         if (!quoted) { if (ch === '{') braces++; else if (ch === '}') braces--; else if (ch === ',' && !braces) break }
       }
       const raw = text.slice(valueFrom, stop).trimEnd(), valueTo = valueFrom + raw.length
-      if (!raw || braces !== 0 || quoted) entry.invalid = true
+      if (!bibValidValue(raw) || braces !== 0 || quoted) entry.invalid = true
       const simple = bibSimpleValue(raw)
       entry.fields.push({ statementFrom: pos, statementTo: Math.min(end, stop + 1), name: field[1], from: valueFrom, to: valueTo, value: simple && (raw.startsWith('{') || raw.startsWith('"')) ? raw.slice(1, -1) : raw, simple })
       pos = stop + 1
@@ -53,6 +53,19 @@ function parseBib(text) {
     entries.push(entry)
   }
   return entries
+}
+function bibValidValue(raw) { // one or more '#'-joined braced/quoted values, numbers or macro names (catches missing field commas)
+  if (!raw) return false
+  const parts = []; let depth = 0, quoted = false, start = 0
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '\\') { i++; continue }
+    if (ch === '"' && !depth) quoted = !quoted
+    else if (!quoted) { if (ch === '{') depth++; else if (ch === '}') depth--; else if (ch === '#' && !depth) { parts.push(raw.slice(start, i).trim()); start = i + 1 } }
+  }
+  if (depth !== 0 || quoted) return false
+  parts.push(raw.slice(start).trim())
+  return parts.every(p => p && (bibSimpleValue(p) || /^[A-Za-z0-9_-]+$/.test(p)))
 }
 function bibSimpleValue(raw) {
   if (/^\d+$/.test(raw)) return true

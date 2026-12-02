@@ -24,6 +24,7 @@ _BARE = re.compile(r"\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", re.IG
 _FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _BAD_KEY = re.compile(r"[\s={}\",#]")
 _YEAR4 = re.compile(r"\d{4}")
+_SYNC_HEADER = re.compile(r"% Synced from Zotero(?: \(.+\))? on \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _ACCENT = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307",
            "c": "\u0327", "v": "\u030c", "u": "\u0306", "H": "\u030b", "r": "\u030a"}
 _ACCENT_RE = re.compile(r"\\([\"'`^~=.]|[cvuHr](?=[\s{]))\s*\{?\s*([A-Za-z])\s*\}?")
@@ -91,14 +92,52 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
 
     out: list[dict[str, Any]] = []
     entry_re = re.compile(r"@([A-Za-z]+)\s*([{(])")
-    i, n = 0, len(text)
+    i, n, saw_header = 0, len(text), False
+
+    def _read_value(src: str, pos: int, name: str) -> tuple[str, int]:
+        if strict and not src[pos:].lstrip()[:1].strip(",}"):  # "title =" with no value: a slip, not a deliberate clear
+            raise ValueError(f"{name} =")
+        parts: list[str] = []
+        while True:
+            while pos < len(src) and src[pos].isspace():
+                pos += 1
+            if pos >= len(src):
+                break
+            if src[pos] in '{"':
+                k = close(src, pos, src[pos])
+                parts.append(src[pos + 1:k - 1])
+            else:
+                k = pos
+                while k < len(src) and src[k] not in ",#}":
+                    k += 1
+                bare = src[pos:k].strip()
+                valid_bare = bool(_BARE.fullmatch(bare) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
+                if strict and not valid_bare:
+                    raise ValueError(f"{name} = {src[pos:k + 1].strip()[:30]}")
+                parts.append(bare)
+            pos = k
+            while pos < len(src) and src[pos].isspace():
+                pos += 1
+            if pos < len(src) and src[pos] == "#":
+                pos += 1
+                if strict and not src[pos:].strip():  # "title = {x} #" at the end: a value is missing
+                    raise ValueError(f"{name} = … #")
+                continue
+            break
+        return "".join(parts), pos
+
     while i < n:
         while i < n and text[i].isspace():
             i += 1
         if i >= n:
             break
-        if text[i] == "%":  # full-line comment (like the Zotero sync header): ignore even if it contains '@'
+        if text[i] == "%":  # full-line comment: in two-way push, only the generated Zotero sync header is allowed
             nl = text.find("\n", i)
+            line = (text[i:] if nl < 0 else text[i:nl]).rstrip("\r")
+            if strict and not allow_macros:
+                if saw_header or out or not _SYNC_HEADER.fullmatch(line):
+                    raise ValueError("comments cannot be synced to Zotero")
+                saw_header = True
             i = n if nl < 0 else nl + 1
             continue
         m = entry_re.match(text, i)
@@ -113,9 +152,17 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
         kind, end = m.group(1).lower(), close(text, m.end() - 1, m.group(2))
         body = text[m.end():end - 1]
         i = end
-        if kind == "string" and strict and not allow_macros:  # macros are not resolved in two-way push
-            raise ValueError("@string macros are not supported")
         if kind in _SKIP:
+            if strict and not allow_macros:  # @string/@preamble/@comment would be wiped on pull in two-way sync
+                raise ValueError(f"@{kind} is not supported in two-way sync")
+            if kind == "string" and strict:
+                eq = body.find("=")
+                sname = body[:eq].strip().lower() if eq >= 0 else ""
+                if eq < 0 or not _FIELD_NAME.fullmatch(sname):
+                    raise ValueError(f"@string{{{body.strip()[:30]}}}")
+                _, pos = _read_value(body, eq + 1, sname)
+                if body[pos:].strip():
+                    raise ValueError(f"@string{{{body.strip()[:30]}}}")
             continue
         key, _, rest = body.partition(",")
         key = key.strip()
@@ -128,39 +175,11 @@ def parse(text: str, strict: bool = False, *, allow_macros: bool = False) -> lis
             name = (raw_name if strict else raw_name.strip(",").strip()).lower()
             if strict and not _FIELD_NAME.fullmatch(name):
                 raise ValueError((name or "=")[:30])
-            j, parts = eq + 1, []
-            if strict and not rest[j:].lstrip()[:1].strip(",}"):  # "title =" with no value: a slip, not a deliberate clear
-                raise ValueError(f"{name} =")
-            while True:
-                while j < len(rest) and rest[j].isspace():
-                    j += 1
-                if j >= len(rest):
-                    break
-                if rest[j] in '{"':
-                    k = close(rest, j, rest[j])
-                    parts.append(rest[j + 1:k - 1])
-                else:
-                    k = j
-                    while k < len(rest) and rest[k] not in ",#}":
-                        k += 1
-                    bare = rest[j:k].strip()
-                    valid_bare = bool(_BARE.fullmatch(bare) or (allow_macros and _FIELD_NAME.fullmatch(bare)))
-                    if strict and not valid_bare:
-                        raise ValueError(f"{name} = {rest[j:k + 1].strip()[:30]}")
-                    parts.append(bare)
-                j = k
-                while j < len(rest) and rest[j].isspace():
-                    j += 1
-                if j < len(rest) and rest[j] == "#":
-                    j += 1
-                    if strict and not rest[j:].strip():  # "title = {x} #" at the end: a value is missing
-                        raise ValueError(f"{name} = … #")
-                    continue
-                break
+            val, j = _read_value(rest, eq + 1, name)
             if name:
                 if strict and name in fields:  # which of two values is meant is unclear
                     raise ValueError(f"{name} twice")
-                fields[name] = "".join(parts)
+                fields[name] = val
             if strict and rest[j:].strip() and rest[j] != ",":  # a missing comma would swallow the next field
                 raise ValueError(f"{name} = … {rest[j:j + 30].strip()}")
             nxt = rest.find(",", j)

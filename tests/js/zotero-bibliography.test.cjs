@@ -65,11 +65,13 @@ test('calls this editor cannot extend stay untouched for the user', async () => 
   assert.deepEqual(draft, { ok: true, live: '#bibliography("a.bib")', editor: '#bibliography(("a.bib", "x.bib"))' })
 })
 
-test('parseBib skips top-level % comment lines and marks empty field values invalid', () => {
+test('parseBib skips top-level % comment lines and marks malformed field values invalid', () => {
   const src = fs.readFileSync('web/js/features/file-editors.js', 'utf8')
   const c = vm.createContext({})
   vm.runInContext(src.slice(src.indexOf('function parseBib('), src.indexOf('function bibField(')), c)
   const keys = [...vm.runInContext('parseBib("% @article{ghost, title={G}}\\n@article{real, title={R}}").map(e => e.key)', c)]
   assert.deepEqual(keys, ['real'])
   assert.equal(vm.runInContext('parseBib("@article{bad, title=, year={2024}}")[0].invalid', c), true)
+  assert.equal(vm.runInContext('parseBib("@article{bad, title={A} year={2020}}")[0].invalid', c), true)
+  assert.equal(vm.runInContext('parseBib("@article{ok, title={A} # { B}, year=2020}")[0].invalid', c), undefined)
 })

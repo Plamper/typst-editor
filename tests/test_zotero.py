@@ -928,6 +928,7 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
     mock_zotero.live_version += 1
     mock_zotero.live["LIVE0001"]["version"] = mock_zotero.live_version
     assert _force(c, pid, "live.bib").status_code == 200
+    clean = c.get(f"/api/projects/{pid}/files/live.bib").text
     ver = mock_zotero.live_version
     for slip in (
         lambda t: t.replace("title = {LaTeX},", "title = {LaTeX}},"),
@@ -939,11 +940,14 @@ def test_parser_strict_guards_aliases_comments_and_key_format(c, mock_zotero):
         lambda t: t.replace("title = {LaTeX}", r"title = {\emph{LaTeX}}"),
         lambda t: t.replace("title = {LaTeX}", "title = {{LaTeX}}"),
         lambda t: t.replace("author = {Lamport, Leslie}", "author = {Lamport, {Leslie}}"),
+        lambda t: '@preamble{"custom"}\n' + t,
+        lambda t: "@comment{local note}\n" + t,
+        lambda t: t + "\n% local comment\n",
     ):
-        _set_file(c, pid, "live.bib", slip)
+        assert put_file(c, pid, "live.bib", slip(clean).encode(), force=True).status_code == 200
         assert sync().status_code == 409
         assert mock_zotero.live_version == ver
-        assert _force(c, pid, "live.bib").status_code == 200
+    assert _force(c, pid, "live.bib").status_code == 200
 
     # Parenthesized entry with ')' inside braced/quoted values parses cleanly, and 3-part names keep their suffix.
     entries = zotero_bib.parse('@book(k, title = "1) First", author = {Smith, Jr., John})', strict=True)
@@ -1276,10 +1280,11 @@ def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_can
         assert sync().status_code == 409
         assert dispatched is False
 
-    # 6. cite_into_project rejects unclosed/malformed .bib targets (409) while still allowing valid @string macros.
+    # 6. cite_into_project rejects unclosed/malformed .bib targets (incl. malformed @string) while allowing valid @string macros.
     for bad_bib in (
         b"@article{broken, title = {Unclosed\n",
         b"@article{knuth1984, title = {Literate Programming}, author = {Knuth, Donald E.}, year = {1984}, trailing\n}\n",
+        b"@string{j = }\n@article{old, title = {Old}, year = {2020}}\n",
     ):
         assert put_file(c, pid, "bad.bib", bad_bib, force=True).status_code == 200
         assert c.post(f"/api/projects/{pid}/zotero/cite", json={
@@ -1289,3 +1294,23 @@ def test_round3_blockers_exact_swap_braces_literal_creator_strict_commas_and_can
     assert c.post(f"/api/projects/{pid}/zotero/cite", json={
         "library_type": "user", "library_id": "1001", "item_key": "ITEM0001", "bib_path": "macro.bib",
     }).status_code == 200
+
+    # 7. Concurrent unlink during a replacement link_and_sync blocks the import instead of recreating the link.
+    monkeypatch.setattr(zotero_client, "_http_client", lambda key: httpx.AsyncClient(
+        base_url=zotero_client.API_BASE, headers={"Zotero-API-Version": "3", "Zotero-API-Key": key}, transport=orig_transport))
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "rep.bib", "library_type": "user", "library_id": "1001",
+    }).status_code == 200
+    rep_ver = c.get(f"/api/projects/{pid}/files/rep.bib").headers["X-File-Version"]
+    orig_export = zotero_client.export_biblatex
+
+    async def unlink_during_import(*args, **kwargs):
+        res = await orig_export(*args, **kwargs)
+        zotero_svc.unlink(pid, "alice", path="rep.bib")
+        return res
+
+    monkeypatch.setattr(zotero_client, "export_biblatex", unlink_during_import)
+    assert c.post(f"/api/projects/{pid}/zotero/link", json={
+        "path": "rep.bib", "library_type": "user", "library_id": "1001", "version": rep_ver,
+    }).status_code == 409
+    assert not any(x["path"] == "rep.bib" for x in _links(c, pid))

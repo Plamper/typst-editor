@@ -12506,7 +12506,7 @@ function parseBib(text) {
         if (!quoted) { if (ch === '{') braces++; else if (ch === '}') braces--; else if (ch === ',' && !braces) break }
       }
       const raw = text.slice(valueFrom, stop).trimEnd(), valueTo = valueFrom + raw.length
-      if (!raw || braces !== 0 || quoted) entry.invalid = true
+      if (!bibValidValue(raw) || braces !== 0 || quoted) entry.invalid = true
       const simple = bibSimpleValue(raw)
       entry.fields.push({ statementFrom: pos, statementTo: Math.min(end, stop + 1), name: field[1], from: valueFrom, to: valueTo, value: simple && (raw.startsWith('{') || raw.startsWith('"')) ? raw.slice(1, -1) : raw, simple })
       pos = stop + 1
@@ -12514,6 +12514,19 @@ function parseBib(text) {
     entries.push(entry)
   }
   return entries
+}
+function bibValidValue(raw) { // one or more '#'-joined braced/quoted values, numbers or macro names (catches missing field commas)
+  if (!raw) return false
+  const parts = []; let depth = 0, quoted = false, start = 0
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '\\') { i++; continue }
+    if (ch === '"' && !depth) quoted = !quoted
+    else if (!quoted) { if (ch === '{') depth++; else if (ch === '}') depth--; else if (ch === '#' && !depth) { parts.push(raw.slice(start, i).trim()); start = i + 1 } }
+  }
+  if (depth !== 0 || quoted) return false
+  parts.push(raw.slice(start).trim())
+  return parts.every(p => p && (bibSimpleValue(p) || /^[A-Za-z0-9_-]+$/.test(p)))
 }
 function bibSimpleValue(raw) {
   if (/^\d+$/.test(raw)) return true
@@ -17428,10 +17441,16 @@ async function openCitePicker() {
     showBibSelect: true,
     onPick: async item => {
       if (!isStillCurrent()) { dlg.close(); return }
-      if (lastFiles.some(f => /\.bib$/i.test(f.path) && bibReadSource(f.path) === null)) {
-        filesDirty = true
-        await loadProjectFiles(true)
-        if (dismissed || !isStillCurrent()) return
+      filesDirty = true
+      await loadProjectFiles(true)
+      if (dismissed || !isStillCurrent()) return
+      for (const f of lastFiles) { // fetch bytes for any .bib missing or stale in fileCache so reuse never misses a newer key
+        if (/\.bib$/i.test(f.path) && bibReadSource(f.path) === null) {
+          const got = await fileRead(f.path)
+          if (dismissed || !isStillCurrent()) return
+          fileCache.set(f.path, { version: got.version, bytes: new TextEncoder().encode(got.text) })
+          if (got.version) f.version = got.version
+        }
       }
       const known = collectLocalCiteEntries(true).find(e => e.key === item.citekey && /\.bib$/i.test(e.path)) // revalidate against current verified .bib files at pick time
       if (known && !zoteroSameWork(known, item)) throw Error(t('zotero.keyTaken', { key: known.key, path: known.path }))
