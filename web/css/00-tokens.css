@@ -25,6 +25,7 @@
   --sel: rgba(15, 17, 22, .075);
   --danger: #d92d20;
   --danger-soft: rgba(217, 45, 32, .10);
+  --zotero: #cc2936; /* Zotero brand red, same in both themes */
   --sync-flash: rgba(15, 17, 22, .10); /* preview -> editor jump: darken the target line in light mode */
   --ring: inset 0 0 0 1px var(--acc);
   --r-xs: 6px; --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px;

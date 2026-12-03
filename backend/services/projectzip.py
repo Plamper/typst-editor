@@ -103,7 +103,7 @@ def read_project_zip(data: bytes, git: dict[str, bytes] | None = None) -> list[t
                     raise HTTPException(400, "Invalid or duplicate ZIP path")
                 seen.add(name.casefold())
                 text = PurePosixPath(name).suffix.lower() in deps.TEXT_SUFFIX
-                limit = MAX_TXT if text else UPLOAD_MAX
+                limit = project_files.max_size(name) if text else UPLOAD_MAX
                 if item.file_size > limit:
                     raise HTTPException(413, "File in ZIP too large")
                 with archive.open(item) as stream:

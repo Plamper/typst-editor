@@ -449,6 +449,81 @@ function mainAppend(line) { // add a line at the end of the document text throug
   const s = ytext.toString()
   ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
 }
+const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
+const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
+const bibRef = (r, folder = docFolder) => (r.startsWith('/') ? r : (folder ? folder + '/' : '') + r).split('/') // a quoted path as project path
+  .reduce((a, x) => x === '..' ? a.slice(0, -1) : x && x !== '.' ? [...a, x] : a, []).join('/')
+const BIB_GAP = /^(LeftParen|RightParen|Comma|Space|LineComment|BlockComment)$/
+const BIB_SCOPE = /^(LetBinding|Closure|Conditional|ForLoop|WhileLoop)$/
+function bibCall(s) { // the document's one unambiguous bibliography call: null = none, false = leave to the user
+  let found = null, count = 0
+  typstParser.parse(s).iterate({ enter(n) {
+    if (found === false) return false // ambiguity is sticky: a later valid call never erases it
+    if (n.name === 'Ident' && s.slice(n.from, n.to) === 'bibliography') {
+      const parent = n.node.parent
+      const isCallee = parent?.name === 'FuncCall' && parent.firstChild?.from === n.from
+      const isNamedKey = parent?.name === 'Named' && parent.firstChild?.from === n.from
+      if (!isCallee && !isNamedKey) { found = false; return false } // indirect reference (e.g. #let refs = bibliography)
+      return
+    }
+    const callee = n.name === 'FuncCall' && n.node.firstChild
+    if (!callee || callee.name !== 'Ident' || s.slice(callee.from, callee.to) !== 'bibliography') return
+    if (++count > 1) { found = false; return false } // more than one bibliography call: ambiguous
+    for (let p = n.node.parent; p; p = p.parent) if (BIB_SCOPE.test(p.name)) { found = false; return false }
+    let arg = callee.nextSibling?.firstChild
+    while (arg && (BIB_GAP.test(arg.name) || arg.name === 'Named')) arg = arg.nextSibling
+    const strs = arg && arg.name !== 'Array' ? [arg] : []
+    for (let x = arg?.name === 'Array' ? arg.firstChild : null; x; x = x.nextSibling) if (!BIB_GAP.test(x.name)) strs.push(x)
+    found = (!strs.length || strs.some(x => x.name !== 'Str')) ? false : { arg, refs: strs.map(x => s.slice(x.from + 1, x.to - 1)), last: strs.at(-1) }
+  } })
+  return found
+}
+function bibReadSource(path) { // cached text of a project file matching its latest known version, or null if missing/stale
+  if (typeof fileCache !== 'undefined' && typeof fileCache?.get === 'function') {
+    const entry = fileCache.get(path)
+    if (!entry) return null
+    if (typeof lastFiles !== 'undefined' && typeof lastFiles?.find === 'function') {
+      const meta = lastFiles.find(f => f.path === path)
+      if (meta && meta.version && entry.version !== meta.version) return null
+    }
+    return cachedText(path)
+  }
+  if (typeof cachedText === 'function') { const txt = cachedText(path); return txt == null ? null : txt }
+  return null
+}
+function hasImportedBib(s, folder = docFolder, seen = new Set()) { // true if an imported/included file declares a bibliography or cannot be inspected
+  let found = false
+  typstParser.parse(s).iterate({ enter(n) {
+    if (found) return false
+    if (n.name !== 'ModuleImport' && n.name !== 'ModuleInclude') return
+    let src = n.node.firstChild
+    while (src && /^(Import|Include|Space|LineComment|BlockComment)$/.test(src.name)) src = src.nextSibling
+    if (!src || src.name !== 'Str') { found = true; return false } // dynamic include/import: cannot verify
+    const target = s.slice(src.from + 1, src.to - 1)
+    if (!target || target.startsWith('@')) { found = true; return false } // package import/include: cannot inspect
+    const p = bibRef(target, folder)
+    if (seen.has(p)) return
+    seen.add(p)
+    const txt = bibReadSource(p)
+    if (txt === null) { found = true; return false } // uncached include: cannot verify safe
+    const nextFolder = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+    if (bibCall(txt) !== null || hasImportedBib(txt, nextFolder, seen)) { found = true; return false }
+  } })
+  return found
+}
+const docBibPaths = (text = mainText()) => (bibCall(text) || { refs: [] }).refs.map(r => bibRef(r)) // project paths the bibliography reads
+function mainBibliography(path) { // Typst allows one bibliography per document: a further .bib joins its list; false = left to the user
+  const staged = bibStaged()
+  if (staged ? !!activeFile : (!ytext || docRole === 'reviewer')) return false
+  const s = mainText(), c = bibCall(s), ref = refTo(path, docFolder)
+  if (c && c.refs.some(r => bibRef(r) === path)) return true
+  if (c === false || hasImportedBib(s)) return false
+  const [from, to, insert] = !c ? [s.length, s.length, (s && !s.endsWith('\n') ? '\n' : '') + `#bibliography("${ref}")\n`]
+    : c.arg.name === 'Str' ? [c.arg.from, c.arg.to, `(${s.slice(c.arg.from, c.arg.to)}, "${ref}")`] : [c.last.to, c.last.to, `, "${ref}"`]
+  if (staged) cm.dispatch({ changes: { from, to, insert } })
+  else ydoc.transact(() => { ytext.delete(from, to - from); ytext.insert(from, insert) }, 'tabs')
+  return true
+}
 const FILE_TYPES = ['typ', 'bib', 'csv', 'tsv', 'json', 'yaml', 'toml', 'xml', 'txt', 'csl']
 function fileTypeMenuItems(run) {
   const labels = [t('files.type_typ'), t('files.type_bib'), t('files.type_csv'), t('files.type_tsv'), t('files.type_json'), t('files.type_yaml'), t('files.type_toml'), t('files.type_xml'), t('files.type_txt'), t('files.type_csl')]
@@ -479,8 +554,9 @@ async function upFile(f) { // upload into the document's folder, returns the pro
   catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f), t('common.retry')); return '' }
 }
 const TEXT_UP = /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i // text file: save + open as tab (no #image)
-async function upText(f) { // text file (max 200 KB) next to the document
-  if (f.size > 200 * 1024) { toast(t('files.maxText')); return '' }
+const textCap = name => /\.bib$/i.test(name) ? 2000 * 1000 : 200 * 1024 // project text files: 200 KB, .bib up to 2 MB
+async function upText(f) { // text file next to the document
+  if (f.size > textCap(f.name)) { toast(t('files.maxText')); return '' }
   return upFile(f)
 }
 $('imgBtn').onclick = () => { imgIns = true; $('imgPick').click() }

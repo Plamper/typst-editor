@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import urlparse
 
@@ -40,11 +41,13 @@ from backend.routers import (
     templates,
     transfer,
     ws,
+    zotero,
 )
 from backend.routers.auth import _cookie_secure  # noqa: F401
 from backend.routers.export import prune_old_exports  # noqa: F401
 from backend.routers.frontend import FRONT_FILES  # noqa: F401
 from backend.services import project_git
+from backend.services import zotero as zotero_svc
 from backend.services.locks import (  # noqa: F401
     _DOC_LOCKS,
     _DOC_LOCKS_GUARD,
@@ -129,9 +132,13 @@ async def _app_lifespan(app: FastAPI):
         log.info("git sweep: %s removed", project_git.reap())
     except Exception as e:
         log.warning("git sweep failed: %s", e)
+    zotero_task = asyncio.create_task(zotero_svc.auto_sync_loop(), name="zotero-auto-sync")
     try:
         yield
     finally:
+        zotero_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await zotero_task
         try:
             sync.flush_all()
         except Exception:
@@ -255,5 +262,6 @@ app.include_router(fonts.router)
 app.include_router(transfer.router)
 app.include_router(events.router)
 app.include_router(readmode.router)
+app.include_router(zotero.router)
 app.include_router(system.router)
 app.include_router(frontend.router)

@@ -225,6 +225,7 @@ async function refreshSidebar() {
     const pr = await api('GET', '/api/projects')
     if (id !== sideN) return
     projects = pr.projects
+    globalThis.syncZoteroToolbarState?.() // a background sync error changes no file version: the toolbar repaints from the link
     const folder = projects.find(p => p.id === docProject)?.documents?.find(x => x.id === docId)?.folder
     if (folder != null && folder !== docFolder) { docFolder = folder; shadowSig = ''; queueRender() } // moved: relative paths start in the new folder
     paintSuggestionControls()
@@ -281,7 +282,7 @@ function refreshDocRole(d) {
   if (!role || role === docRole) return
   docRole = role
   const ro = openedTrashed || role === 'reviewer'
-  cm.dispatch({ effects: editableComp.reconfigure(editMode(window.changeSession ? !window.changeSession.original && !window.changeSession.busy && !window.changeSession.files.get(sessionKey(sessionCurrent()))?.binary && window.changeSession.files.get(sessionKey(sessionCurrent()))?.action !== 'delete' && (!window.changeSession.package || window.changeSession.package.author === user || ['owner', 'editor'].includes(role)) && !openedTrashed : window.suggestionDraft ? !window.suggestionDraft.busy && !openedTrashed : tabCanEdit(activeFile))) })
+  cm.dispatch({ effects: editableComp.reconfigure(editMode(window.changeSession ? !window.changeSession.original && !window.changeSession.busy && !window.changeSession.files.get(sessionKey(sessionCurrent()))?.binary && window.changeSession.files.get(sessionKey(sessionCurrent()))?.action !== 'delete' && !window.zoteroMirror?.(sessionCurrent()) && (!window.changeSession.package || window.changeSession.package.author === user || ['owner', 'editor'].includes(role)) && !openedTrashed : window.suggestionDraft ? !window.suggestionDraft.busy && !openedTrashed : tabCanEdit(activeFile))) })
   $('role').textContent = openedTrashed ? t('docs.trashBadge') : t(({ owner: 'common.roleOwner', editor: 'common.roleEditor', reviewer: 'common.roleReviewer' })[role])
   $('roBanner').style.display = ro ? '' : 'none'
   for (const id of ['renBtn', 'shareBtn', 'del']) $(id).style.display = role === 'owner' && !openedTrashed ? '' : 'none'

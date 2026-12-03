@@ -697,11 +697,50 @@ def _migrate_v39(con: sqlite3.Connection) -> None:
     con.execute("UPDATE comments SET resolve=resolved, resolved=0 WHERE replaces_id IS NOT NULL AND deleted=0 AND text=''")
 
 
+def _migrate_v40(con: sqlite3.Connection) -> None:
+    con.execute("""CREATE TABLE IF NOT EXISTS zotero_accounts (
+ username TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE,
+ zotero_user_id TEXT NOT NULL,
+ zotero_username TEXT NOT NULL DEFAULT '',
+ api_key_enc TEXT NOT NULL,
+ connected_at TEXT NOT NULL
+)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS zotero_links (
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ path TEXT NOT NULL,
+ linked_by TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE,
+ library_type TEXT NOT NULL CHECK(library_type IN ('user', 'group')),
+ library_id TEXT NOT NULL,
+ library_name TEXT NOT NULL DEFAULT '',
+ collection_key TEXT NOT NULL DEFAULT '',
+ collection_name TEXT NOT NULL DEFAULT '',
+ last_version INTEGER NOT NULL DEFAULT 0,
+ last_synced_at TEXT NOT NULL DEFAULT '',
+ last_file_version TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(project_id, path)
+)""")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_zotero_links_project ON zotero_links(project_id)")
+
+
+def _migrate_v41(con: sqlite3.Connection) -> None:
+    # Zotero background sync, two-way links and visible sync errors.
+    for table, col, decl in (("zotero_accounts", "access", "TEXT NOT NULL DEFAULT '{}'"),
+                             ("zotero_accounts", "key_error", "TEXT NOT NULL DEFAULT ''"),
+                             ("zotero_links", "auto_sync", "INTEGER NOT NULL DEFAULT 1"),
+                             ("zotero_links", "direction", "TEXT NOT NULL DEFAULT 'pull'"),
+                             ("zotero_links", "last_error", "TEXT NOT NULL DEFAULT ''"),
+                             ("zotero_links", "items", "TEXT NOT NULL DEFAULT ''")):
+        if col not in _cols(con, table):
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            if col == "auto_sync":  # links made before the background sync existed: opt in, never surprise
+                con.execute("UPDATE zotero_links SET auto_sync=0")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
     _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8, _migrate_v9, _migrate_v10,
     _migrate_v11, _migrate_v12, _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16, _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20, _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24, _migrate_v25, _migrate_v26, _migrate_v27, _migrate_v28, _migrate_v29, _migrate_v30, _migrate_v31, _migrate_v32, _migrate_v33, _migrate_v34, _migrate_v35, _migrate_v36,
-    _migrate_v37, _migrate_v38, _migrate_v39,
+    _migrate_v37, _migrate_v38, _migrate_v39, _migrate_v40, _migrate_v41,
 )
 
 

@@ -236,11 +236,15 @@ async function sessionActivate(preserveView = false) {
   if (!item || window.changeSession !== s || key !== sessionKey(sessionCurrent())) return
   const text = s.original || item.action === 'delete' ? item.base : item.content
   if (!item.binary && (!preserveView || getT() !== (text || ''))) setT(text || '', preserveView)
-  cm.dispatch({ effects: editableComp.reconfigure(editMode(!s.original && !s.busy && s.package?.files?.length !== 0 && !item.binary && item.action !== 'delete' && (!s.package || s.package.author === user || ['owner', 'editor'].includes(docRole)))) })
+  cm.dispatch({ effects: editableComp.reconfigure(editMode(!s.original && !s.busy && s.package?.files?.length !== 0 && !item.binary && item.action !== 'delete' && !zoteroMirror(identity) && (!s.package || s.package.author === user || ['owner', 'editor'].includes(docRole)))) })
+  const zlink = identity.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)
+  if (zlink) toast(t(zlink.direction === 'both' ? 'zotero.proposalPushes' : 'zotero.mirrorReadonly', { name: zlink.linked_by }), null, null, 6000)
   tabDirty = false
   if ((s.package || s.draftComments) && !activeFile) loadComments().catch(() => {})
   paintFileExtras(); paintCsv(); fmtSync(); sessionPaint(); paintSuggestionControls(); paintSessionSidebar(); queueRender()
 }
+const zoteroMirror = identity => identity?.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)?.direction === 'pull' // the change belongs into Zotero
+window.zoteroMirror = zoteroMirror
 async function startChangeSession(proposal = null) {
   if (!docProject || openedTrashed || window.changeSession || sessionStarting) return
   if (!synced) { // a document opened a moment ago (topbar chip, inbox) syncs first
@@ -308,7 +312,7 @@ async function saveSessionCorrections() {
     if (window.changeSession !== s) return false
     s.package = result; s.dirty = false; sessionStash(); return true
   } catch (e) { toast(e.message); return false }
-  finally { s.busy = false; if (window.changeSession === s) { sessionStash(); const item = s.files.get(sessionKey(sessionCurrent())); cm.dispatch({ effects: editableComp.reconfigure(editMode(!s.original && s.package.files.length !== 0 && !item?.binary && item?.action !== 'delete' && (s.package.author === user || ['owner', 'editor'].includes(docRole)))) }); paintFileExtras(); paintSuggestionControls() } }
+  finally { s.busy = false; if (window.changeSession === s) { sessionStash(); const item = s.files.get(sessionKey(sessionCurrent())); cm.dispatch({ effects: editableComp.reconfigure(editMode(!s.original && s.package.files.length !== 0 && !item?.binary && item?.action !== 'delete' && !zoteroMirror(sessionCurrent()) && (s.package.author === user || ['owner', 'editor'].includes(docRole)))) }); paintFileExtras(); paintSuggestionControls() } }
 }
 async function submitChangeSession() {
   const s = window.changeSession
@@ -811,7 +815,7 @@ function sessionFileName(raw) { // backend-safe path: sanitize each segment, kee
 async function sessionAddFile(file) {
   const s = window.changeSession
   if (!s || s.original || s.busy || s.package && !s.package.open) return ''
-  if (file.size > (TEXT_EXT.test(file.name) ? 200 * 1024 : 10 * 1024 * 1024)) throw Error(t('docs.maxKb'))
+  if (file.size > (TEXT_EXT.test(file.name) ? textCap(file.name) : 10 * 1024 * 1024)) throw Error(t('docs.maxKb'))
   const name = sessionFileName(file.name)
   const identity = { kind: 'file', doc_id: '', path: name }
   if (s.files.has(sessionKey(identity)) || lastFiles.some(f => f.path === name)) throw Error(t('common.nameExists'))

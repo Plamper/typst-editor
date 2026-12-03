@@ -104,6 +104,9 @@ async def set_member(project_id: str, b: Share, req: Request, user: str = Depend
         con.execute("INSERT INTO project_members VALUES (?,?,?) ON CONFLICT(project_id,username) DO UPDATE SET role=excluded.role",
                     (project_id, b.username, b.role))
         ids = [r[0] for r in con.execute("SELECT id FROM docs WHERE project_id=?", (project_id,))]
+    if b.role != "editor":
+        from backend.services.zotero import abort_writes
+        abort_writes(project_id=project_id, user=b.username)
     sync.drop_role_cache(b.username)
     for did in ids:
         await sync.kick_user(did, b.username)
@@ -126,6 +129,8 @@ async def remove_member(project_id: str, username: str, req: Request, user: str 
         for did in ids:
             con.execute("DELETE FROM shares WHERE doc_id=? AND username=?", (did, username))
             con.execute("DELETE FROM invites WHERE doc_id=?", (did,))
+    from backend.services.zotero import abort_writes
+    abort_writes(project_id=project_id, user=username)
     sync.drop_role_cache(username)
     for did in ids:
         await sync.kick_user(did, username)
@@ -175,6 +180,8 @@ async def trash_project_documents(project_id: str, req: Request, user: str = Dep
             con.execute("DELETE FROM trash_entries WHERE project_id=?", (project_id,))
             con.execute("DELETE FROM projects WHERE id=?", (project_id,))
             shutil.rmtree(deps.get_files_dir() / project_id, ignore_errors=True)
+    from backend.services.zotero import abort_writes
+    abort_writes(project_id=project_id)
     for did in ids:
         await sync.drop(did)
     projects.notify(project_id)

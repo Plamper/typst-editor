@@ -84,6 +84,17 @@ The project owner can turn on **Save versions as Git commits** in the version se
 - Deleting or renaming a version does not change commits that already exist.
 - Uploading such a ZIP as a new project keeps its Git history and fills in the remote and branch; only the access token has to be entered again. Hooks and the repository config from the ZIP are never used.
 
+## Zotero
+
+[Zotero](https://www.zotero.org/) is a free tool to collect and organize research sources. Typst Editor reads your Zotero libraries through the Zotero Web API, and writes to them only for files you sync both ways. This is not an official Zotero integration.
+
+- **Connect**: create a private key on [zotero.org/settings/keys/new](https://www.zotero.org/settings/keys/new) and paste it under Settings → Integrations. Read access to your library and groups is enough, unless you want two-way sync (below). Your Zotero user ID is detected automatically. The key is stored encrypted and never sent back to the browser; every Zotero request goes through the server. If Zotero rejects the key later, the settings say so.
+- **Import a library**: the **+** on a project or folder offers **Import from Zotero**. Pick your own library or a group library, optionally a collection, and a target `.bib` file. The file stays linked and mirrors Zotero: the server syncs it every 5 minutes, and the badge next to the file syncs it right away. The badge turns red when a sync failed or is paused; its tooltip says why. All Zotero actions of the file (sync, replace with Zotero, sync settings, unlink) are in its file menu under **Zotero** and behind the Zotero button in its toolbar.
+- **Sync settings**: **Sync settings…** in that menu turns the automatic sync off or on and sets the direction. *Zotero to this file* (default) never overwrites edits made here: they pause the sync until you choose **Replace with Zotero**. *Both ways* writes edits made here back to Zotero (changed fields and new entries; an entry removed here only leaves a linked collection, deleting items is done in Zotero). It needs a key with write access. An edit Zotero has no field for, an entry changed on both sides or a file that does not parse stops the sync with a message instead of losing either side. Only the member who linked a file can change its sync settings.
+- **Add single entries**: the **+** with the red Z in the toolbar of a `.bib` file searches Zotero and appends the chosen entry. This works in unlinked `.bib` files and in global `.bib` modules; a linked file gets its entries from Zotero. **Cite from library** (the book icon in the toolbar of a document) has a Zotero tab: an entry that is already in the project is cited directly, any other is added to an unlinked `.bib` of the project. The `.bib` joins the document's `#bibliography(...)` list if needed.
+- **Shared projects**: every member connects their own key. A linked file always syncs with the key of the member who linked it, whoever starts the sync, so every editor can sync it; with *Both ways*, every editor's edits reach that member's Zotero library.
+- Changes from Zotero go straight into the project files, so the Zotero actions are not available while you work on a proposal.
+
 ## Export
 
 - A single document as `.typ`, PDF, SVG or PNG.
@@ -95,4 +106,4 @@ In the settings you can change your password (if you forgot it, your administrat
 
 ## Limits
 
-Your administrator sets per-user quotas for documents and storage, see [Configuration](../self-hosting/configuration.md). Independent of those, a document text can be up to 200 KB and a single file up to 10 MB.
+Your administrator sets per-user quotas for documents and storage, see [Configuration](../self-hosting/configuration.md). Independent of those, a document text can be up to 200 KB, a `.bib` file up to 2 MB and any other single file up to 10 MB.

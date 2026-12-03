@@ -204,7 +204,7 @@ async function zipDocuments(f, project = '') { // every .typ of the ZIP with a c
 }
 async function importUpload(f) {
   if (!f || upBusy) return
-  if (f.size > (TEXT_EXT.test(f.name) ? 200 * 1024 : 10 * 1024 * 1024)) { toast(t(TEXT_EXT.test(f.name) ? 'docs.maxKb' : 'docs.maxBinary')); return }
+  if (f.size > (TEXT_EXT.test(f.name) ? textCap(f.name) : 10 * 1024 * 1024)) { toast(t(TEXT_EXT.test(f.name) ? 'docs.maxKb' : 'docs.maxBinary')); return }
   upBusy = true
   try {
     if (!TEXT_EXT.test(f.name) && !/\.zip$/i.test(f.name)) { await uploadToProject([f]); return }

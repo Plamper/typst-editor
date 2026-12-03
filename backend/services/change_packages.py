@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from pycrdt import Doc, Text
 
 from backend import config, db, deps, sync
-from backend.constants import MAX_TXT, TITLE_MAX
+from backend.constants import MAX_BIB_TXT, MAX_TXT, TITLE_MAX
 from backend.services import project_files, projects, quota, resources, trash
 from backend.services.locks import _named_lock
 from backend.services.sidebar import emit_doc
@@ -86,6 +86,19 @@ def apply_changes(text: str, changes: list[dict]) -> str:
     return text
 
 
+def _text_max(file: dict) -> int:
+    name = file.get("target") if file.get("action") == "rename" else file.get("path")
+    return MAX_BIB_TXT if file["kind"] == "file" and str(name or "").lower().endswith(".bib") else MAX_TXT
+
+
+def check_mirror(con, project: str, file: dict) -> None:
+    """A pull-only Zotero mirror takes its text from Zotero: a proposed edit would only pause its sync."""
+    edits = file["action"] == "modify" or file.get("changes") or file["action"] == "rename" and file.get("content") != file.get("base")
+    if file["kind"] == "file" and edits and con.execute(
+            "SELECT 1 FROM zotero_links WHERE project_id=? AND path=? AND direction='pull'", (project, file["path"])).fetchone():
+        raise HTTPException(409, f"{file['path']} mirrors a Zotero library and cannot be changed by a proposal")
+
+
 def validate_file(file: dict) -> None:
     if file["kind"] == "document":
         deps.check_doc_id(file.get("doc_id", ""))
@@ -120,7 +133,7 @@ def validate_file(file: dict) -> None:
                 size = len(base64.b64decode(value, validate=True)) if file.get("binary") else len(value.encode())
             except ValueError as error:
                 raise HTTPException(400, "Invalid binary file") from error
-            if size > (10 * 1024 * 1024 if file.get("binary") else MAX_TXT):
+            if size > (10 * 1024 * 1024 if file.get("binary") else _text_max(file)):
                 raise HTTPException(413, "Proposal file too large")
     if (file["action"] == "modify" or file["action"] == "rename" and file.get("changes")) and not file.get("binary"):
         if not file.get("changes") or apply_changes(file["base"], file["changes"]) != file.get("content"):
@@ -251,6 +264,7 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
                     raise HTTPException(400, "Duplicate proposal file")
                 identities.add(key(file))
                 validate_file(file)
+                check_mirror(con, project, file)
                 original = snapshot(con, project, file)
                 if file["kind"] == "document" and file["action"] == "rename":
                     title_row = con.execute("SELECT title FROM docs WHERE id=?", (file["doc_id"],)).fetchone()
@@ -643,9 +657,10 @@ def accept(
                         raise HTTPException(409, "Dependent proposal changed; refresh the package")
                 writes.sort(key=lambda item: item[0]['kind'] == 'document' and item[0]['action'] == 'delete')
                 for file, content in writes:
+                    check_mirror(con, project, file)
                     original = snapshot(con, project, file)
                     binary = file.get("binary")
-                    if data_size(content, bool(binary)) > (10 * 1024 * 1024 if binary else MAX_TXT):
+                    if data_size(content, bool(binary)) > (10 * 1024 * 1024 if binary else _text_max(file)):
                         raise HTTPException(413, "Accepted file too large")
                     if file["action"] == "delete" and file["kind"] != "document":
                         payload = base64.b64decode(original or "") if binary else (original or "").encode()
@@ -696,6 +711,8 @@ def accept(
                         )
                         updates.append((room, update, content))
                     else:
+                        if file["action"] == "rename" and name.lower().endswith(".bib"):  # a renamed Zotero link moves along
+                            con.execute("UPDATE zotero_links SET path=? WHERE project_id=? AND path=?", (name, project, file["path"]))
                         if file["action"] in ("delete", "rename"):
                             project_files.remove(con, project, file["path"], backups)
                         if content is not None:

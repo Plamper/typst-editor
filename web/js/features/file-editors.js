@@ -6,8 +6,15 @@ let bibEditing = false
 let bibQuery = ''
 let bibSource = null, bibSelected = 0, bibRaw = false, bibIdentity = '', bibEditable = false, bibProposal = null, bibOriginal = false, validationTimer = 0, bibPending = new Map(), bibAddEntry = null, bibUsage = new Map(), bibUsageProject = '', bibUsageAt = 0, bibUsageReq = 0, bibFieldSeq = 0
 function parseBib(text) {
-  const entries = [], re = /@(\w+)\s*([{(])/g; let match
-  while ((match = re.exec(text))) {
+  const entries = [], re = /@(\w+)\s*([{(])/y
+  let i = 0
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (i >= text.length) break
+    if (text[i] === '%') { const nl = text.indexOf('\n', i); i = nl < 0 ? text.length : nl + 1; continue } // skip top-level % comment lines
+    re.lastIndex = i
+    const match = re.exec(text)
+    if (!match) { const at = text.indexOf('@', i + 1), nl = text.indexOf('\n', i + 1); const nxt = [at, nl >= 0 ? nl + 1 : -1].filter(p => p > i); i = nxt.length ? Math.min(...nxt) : text.length; continue }
     const from = match.index, open = match[2], close = open === '{' ? '}' : ')', body = re.lastIndex
     let depth = 1, quote = false, braces = 0, end = body
     for (; end < text.length; end++) {
@@ -20,7 +27,7 @@ function parseBib(text) {
       else if (ch === close && --depth === 0) break
     }
     if (depth) { entries.push({ from, to: text.length, type: match[1], invalid: true, fields: [] }); break }
-    re.lastIndex = end + 1
+    i = end + 1
     if (/^(comment|string|preamble)$/i.test(match[1])) continue
     const comma = text.indexOf(',', body)
     if (comma < body || comma >= end) { entries.push({ from, to: end + 1, type: match[1], invalid: true, fields: [] }); continue }
@@ -38,6 +45,7 @@ function parseBib(text) {
         if (!quoted) { if (ch === '{') braces++; else if (ch === '}') braces--; else if (ch === ',' && !braces) break }
       }
       const raw = text.slice(valueFrom, stop).trimEnd(), valueTo = valueFrom + raw.length
+      if (!bibValidValue(raw) || braces !== 0 || quoted) entry.invalid = true
       const simple = bibSimpleValue(raw)
       entry.fields.push({ statementFrom: pos, statementTo: Math.min(end, stop + 1), name: field[1], from: valueFrom, to: valueTo, value: simple && (raw.startsWith('{') || raw.startsWith('"')) ? raw.slice(1, -1) : raw, simple })
       pos = stop + 1
@@ -45,6 +53,19 @@ function parseBib(text) {
     entries.push(entry)
   }
   return entries
+}
+function bibValidValue(raw) { // one or more '#'-joined braced/quoted values, numbers or macro names (catches missing field commas)
+  if (!raw) return false
+  const parts = []; let depth = 0, quoted = false, start = 0
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '\\') { i++; continue }
+    if (ch === '"' && !depth) quoted = !quoted
+    else if (!quoted) { if (ch === '{') depth++; else if (ch === '}') depth--; else if (ch === '#' && !depth) { parts.push(raw.slice(start, i).trim()); start = i + 1 } }
+  }
+  if (depth !== 0 || quoted) return false
+  parts.push(raw.slice(start).trim())
+  return parts.every(p => p && (bibSimpleValue(p) || /^[A-Za-z0-9_-]+$/.test(p)))
 }
 function bibSimpleValue(raw) {
   if (/^\d+$/.test(raw)) return true
@@ -698,21 +719,34 @@ function paintFileExtras() {
     } catch (e) { fileStatus.textContent = t('editor.invalidData', { msg: e.message }); fileStatus.classList.add('invalid') }
   }, 250)
 }
-const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button')
+const bibTools = el('span', 'fmt fileTools'), bibSwitch = el('button'), bibNew = el('button'), bibZoteroAdd = el('button'), bibSync = el('button'), bibZoteroMenu = el('button')
 bibSwitch.onclick = () => { bibRaw = !bibRaw; bibSource = null; paintBib(); syncFileToolbar('bib') }
 bibNew.onclick = () => bibAddEntry?.()
-bibTools.append(bibSwitch, bibNew); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
+bibZoteroAdd.onclick = () => { if (tplName) window.openZoteroBibImport?.('', tplName); else if (docProject && activeFile) window.openZoteroBibImport?.(docProject, activeFile) }
+bibZoteroAdd.hidden = true
+bibSync.onclick = () => { if (docProject && activeFile) window.syncZoteroFile?.(docProject, activeFile) }
+bibZoteroMenu.onclick = e => { e.stopPropagation(); if (docProject && activeFile) window.showMenuAt(bibZoteroMenu, window.zoteroMenuItems?.(docProject, activeFile) || [], 'left') }
+bibSync.hidden = bibZoteroMenu.hidden = true
+bibTools.append(bibSwitch, bibNew, bibZoteroAdd, bibSync, bibZoteroMenu); $('tools').insertBefore(bibTools, $('tools').querySelector('.tsp'))
 const gridTools = el('span', 'fmt fileTools gridTools'), gridSwitch = el('button'), gridClear = el('button')
 gridSwitch.onclick = () => { csvRaw = !csvRaw; csvSource = null; paintCsv(); if (!csvRaw) { csvWindow = ''; csvRender() } syncFileToolbar((tplName || tabName(activeFile)).split('.').pop()) }
 gridClear.onmousedown = e => e.preventDefault()
 gridClear.onclick = () => { if (!cm.state.facet(EditorView.editable)) return; csvClearSelection() }
 gridTools.append(gridSwitch, gridClear); $('tools').insertBefore(gridTools, $('tools').querySelector('.tsp'))
+let zoteroCutN = 0
+const zoteroIcon = d => { // the plain glyph with a small red Z laid over its corner: Zotero asks third-party tools not to use its logo alone
+  const id = 'zoteroCut' + ++zoteroCutN, z = 'M11,11h4l-4,4h4'
+  return `<mask id="${id}"><rect width="16" height="16" fill="#fff"/><path d="${z}" stroke="#000" stroke-width="3.5"/></mask><g mask="url(#${id})">${d}</g><path class="zoteroMark" d="${z}"/>`
+}
 const TOOL_ICONS = {
   source: '<path d="M5 4L1 8l4 4M11 4l4 4-4 4M9 2L7 14"/>',
   cells: '<rect x="2" y="2" width="12" height="12" rx="1"/><path d="M2 6h12M2 10h12M6 2v12M10 2v12"/>',
   entries: '<path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/>',
   new: '<path d="M8 3v10M3 8h10"/>',
-  clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>'
+  clear: '<path d="M6 3l7 7-3 3H6L2 9zM6 13h8"/>',
+  get zotero() { return zoteroIcon('<path d="M8 3v10M3 8h10"/>') },
+  get sync() { return zoteroIcon('<path class="zoteroSpin" d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5M12 2.5v3h-3M4 13.5v-3h3"/>') },
+  get zoteroMenu() { return zoteroIcon('<path d="M2.5 4h11M2.5 8h11M2.5 12h6"/>') }
 }
 function toolIcon(button, key, icon) {
   if (button.dataset.icon !== icon) { button.innerHTML = svgI(TOOL_ICONS[icon]); button.dataset.icon = icon }
@@ -735,9 +769,40 @@ function syncFileToolbar(ext) {
   toolIcon(gridClear, 'editor.clearCell', 'clear'); gridClear.disabled = !editable; gridClear.hidden = csvRaw
   toolIcon(bibSwitch, bibRaw ? 'editor.entries' : 'editor.source', bibRaw ? 'entries' : 'source')
   toolIcon(bibNew, 'editor.newEntry', 'new'); bibNew.disabled = !editable
+  const projectBib = bib && !tplName && !!docProject && !!activeFile && !window.changeSession // Zotero writes go live, past a change package
+  const zlink = projectBib ? window.projectZoteroLink?.(docProject, activeFile) : null
+  bibZoteroAdd.hidden = !(projectBib && !zlink) && !(bib && tplName) // a linked .bib mirrors Zotero: items are added there
+  if (!bibZoteroAdd.hidden) {
+    toolIcon(bibZoteroAdd, 'zotero.importCitation', 'zotero')
+    bibZoteroAdd.disabled = !editable
+  }
+  bibSync.hidden = bibZoteroMenu.hidden = !zlink
+  if (zlink) {
+    const busy = !!window.isZoteroSyncing?.(docProject, activeFile)
+    if (bibSync.dataset.icon !== 'sync') { bibSync.innerHTML = svgI(TOOL_ICONS.sync); bibSync.dataset.icon = 'sync' }
+    const label = busy ? t('zotero.syncing') : t('zotero.syncNow') + ' · ' + (window.zoteroLinkTitle?.(zlink) || '')
+    bibSync.title = label; bibSync.setAttribute('aria-label', label)
+    bibSync.disabled = !editable || busy
+    toolIcon(bibZoteroMenu, 'zotero.toolbarMenu', 'zoteroMenu'); bibZoteroMenu.setAttribute('aria-haspopup', 'menu'); bibZoteroMenu.disabled = !editable
+    bibSync.classList.toggle('spinning', busy)
+    bibSync.classList.toggle('warn', !busy && !!zlink.last_error)
+  } else {
+    bibSync.classList.remove('spinning', 'warn')
+  }
   const last = $('tools').querySelector('.fmt.last'); last.classList.toggle('type-hidden', ![...last.children].some(b => !b.hidden && !b.classList.contains('type-hidden') && b.style.display !== 'none'))
 }
 window.paintFileExtras = paintFileExtras
+window.syncZoteroToolbarState = () => syncFileToolbar((tplName || tabName(activeFile)).split('.').pop().toLowerCase())
+window.refreshBibAfterSync = (selectKey = '') => {
+  bibUsageAt = 0
+  if (selectKey) {
+    const idx = parseBib(getT()).findIndex(e => e.key === selectKey)
+    if (idx >= 0) bibSelected = idx
+  }
+  bibSource = null
+  paintBib()
+  window.syncZoteroToolbarState?.()
+}
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('tabs'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe($('title'), { childList: true })
 new MutationObserver(() => { paintCsv(); paintFileExtras() }).observe(cm.contentDOM, { attributes: true, attributeFilter: ['contenteditable'] })

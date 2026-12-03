@@ -1,12 +1,14 @@
 """Project membership, creation and the sidebar payload."""
 from __future__ import annotations
 
+import json
 import posixpath
 import sqlite3
 
 from fastapi import HTTPException
 
 from backend import db
+from backend.services import zotero_client
 
 
 def role(con: sqlite3.Connection, project_id: str, user: str) -> str:
@@ -129,8 +131,18 @@ def payload(con, project_id: str, user: str) -> dict:
     for d in docs:
         d["role"] = db.role_on(con, user, d["id"])
     allowed = project_files.visible(con, project_id, user)
-    files = [{k: f[k] for k in ("path", "size", "version")} for f in project_files.listing(con, project_id)
-             if allowed is None or f["path"] in allowed]
+    cols = ("library_type", "library_name", "collection_name", "linked_by", "last_synced_at", "auto_sync", "direction", "last_error")
+    access = {r[0]: json.loads(r[1] or "{}") for r in con.execute(
+        "SELECT username, access FROM zotero_accounts WHERE username IN (SELECT linked_by FROM zotero_links WHERE project_id=?)", (project_id,))}
+    links = {r["path"]: {**{k: r[k] for k in cols}, "can_push": zotero_client.can_write(access.get(r["linked_by"]), r["library_type"], r["library_id"])}
+             for r in con.execute(f"SELECT path,library_id,{','.join(cols)} FROM zotero_links WHERE project_id=?", (project_id,))}
+    files = []
+    for f in project_files.listing(con, project_id):
+        if allowed is None or f["path"] in allowed:
+            entry = {k: f[k] for k in ("path", "size", "version")}
+            if f["path"] in links:
+                entry["zotero"] = links[f["path"]]
+            files.append(entry)
     folders = [x[0] for x in con.execute("SELECT path FROM project_folders WHERE project_id=? ORDER BY path", (project_id,))] if r != "guest" else []
     return {**dict(p), "role": r, "can_edit_library": r in ("owner", "editor"),
             "folders": folders, "documents": docs, "files": files}

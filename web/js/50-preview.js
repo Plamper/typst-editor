@@ -419,7 +419,7 @@ async function loadProjectFiles(force) { // the project file list (compile root 
   lastFiles = r.files; docResReadonly = r.readonly !== false
   filesDirty = false; filesAt = Date.now()
   const sig = docResReadonly + '|' + lastFiles.map(f => f.path + ':' + f.version).join('|')
-  if (sig !== lastMedia) { lastMedia = sig; renderMediaChips(lastFiles); tabSig = ''; queueTabs() } // manager chips and tabs only on change
+  if (sig !== lastMedia) { lastMedia = sig; renderMediaChips(lastFiles); tabSig = ''; queueTabs(); globalThis.zoteroFollowTab?.() } // manager chips and tabs only on change
   return true
 }
 let filesLoadN = 0

@@ -55,12 +55,12 @@
 /* Export dialog fields */
 #mExtra select, #mExtra input:is([type=text], [type=number], [type=url], [type=password]) { width: 100%; margin-top: 6px; min-height: 38px; padding: 8px 12px; font-size: 14px; color: var(--text); background-color: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-md); }
 #mExtra .sub { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
-#mExtra .vsSecret { position: relative; margin-top: 6px; }
-#mExtra .vsSecret input { margin-top: 0; padding-right: 66px; }
-#mExtra .vsTools { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; }
-#mExtra .vsTools button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--sub); box-shadow: none; }
-#mExtra .vsTools button:hover { background: var(--hover); color: var(--text); }
-#mExtra .vsTools button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+:is(#mExtra, #setPop) .vsSecret { position: relative; margin-top: 6px; }
+:is(#mExtra, #setPop) .vsSecret input { margin-top: 0; padding-right: 66px; }
+:is(#mExtra, #setPop) .vsTools { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; }
+:is(#mExtra, #setPop) .vsTools button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--sub); box-shadow: none; }
+:is(#mExtra, #setPop) .vsTools button:hover { background: var(--hover); color: var(--text); }
+:is(#mExtra, #setPop) .vsTools button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
 #mExtra label.vsSwitch { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 400; color: var(--text); cursor: pointer; }
 #mExtra .mLabel { margin: 20px 0 0; }
 #mExtra .vsSep { margin: 18px 0 0; border: 0; border-top: 1px solid var(--line); }
@@ -87,3 +87,53 @@
 #mwActions #mwProceed:hover { background: var(--ink); filter: opacity(.86); }
 #mwActions #mwNever { background: transparent; border-color: transparent; box-shadow: none; color: var(--sub); font-weight: 500; }
 #mwActions #mwNever:hover { background: var(--hover); color: var(--text); }
+/* Zotero modal, cite picker, settings & sidebar badge */
+.zoteroOverlay {
+  position: fixed; inset: 0; z-index: calc(var(--z-modal) - 5); display: flex; align-items: center; justify-content: center;
+  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  background: rgba(10, 12, 16, .32); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.zoteroCard { width: min(460px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 20px 22px; background: var(--card); border-radius: var(--r-xl); box-shadow: var(--sh-modal); overflow: auto; }
+.zoteroCard.wide { width: min(580px, 95vw); }
+.mTop .zoteroClose { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--sub); box-shadow: none; min-height: 28px; width: 28px; padding: 0; }
+.mTop .zoteroClose:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.zoteroErr { display: block; color: var(--danger); font-size: 12.5px; line-height: 1.45; }
+.zoteroErr::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: currentColor; }
+.zoteroErrRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 8px 0 0; border-top: 1px solid var(--line); }
+#mExtra .zoteroFix { flex: none; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--card); box-shadow: none; color: var(--text); font-size: 12.5px; font-weight: 500; }
+#mExtra .zoteroFix:hover { background: var(--hover); }
+.zoteroStatusRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.zoteroStatusMeta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.zoteroStatusMeta b { font-size: 13.5px; color: var(--text); }
+.citePicker { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 0; min-height: 0; }
+.citeTabs { display: flex; gap: 4px; padding: 3px; border-radius: var(--r-md); background: var(--hover); }
+.citeTab { flex: 1; border: 0; background: transparent; color: var(--sub); box-shadow: none; min-height: 30px; padding: 5px 10px; border-radius: var(--r-sm); font-size: 12.5px; font-weight: 500; }
+.citeTab:hover { color: var(--text); }
+.citeTab.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--sh-1); }
+.citePane { display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
+.citeControls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.citeControls.single { grid-template-columns: 1fr; }
+.citeControls select { min-height: 34px; padding: 6px 26px 6px 10px; font-size: 12.5px; color: var(--text); background-color: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-md); }
+.citeSearch { width: 100%; min-height: 36px; padding: 7px 11px; font-size: 13.5px; color: var(--text); background-color: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-md); }
+.citeList { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
+.citeHit { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); color: var(--text); box-shadow: none; }
+.citeHit:hover { background: var(--hover); border-color: var(--line-2); }
+.citeHitTop { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.citeKey { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; font-weight: 600; color: var(--acc); flex: none; }
+.citeFile { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.citeTitle { font-size: 13px; font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.citeMeta { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.citeEmpty { padding: 20px 12px; text-align: center; color: var(--sub); font-size: 13px; }
+.citeDisconnected { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--sub); }
+.citeDisconnected p { margin: 0; }
+.zoteroBadge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; min-height: 0; margin-right: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; box-shadow: none; color: var(--faint); cursor: pointer; }
+.zoteroBadge:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.zoteroBadge:disabled { cursor: default; opacity: 1; }
+.zoteroBadge svg { width: 12px; height: 12px; }
+.zoteroMark { stroke: var(--zotero); stroke-width: 1.7; }
+@keyframes zoteroSpin { to { transform: rotate(360deg); } }
+.fileTools button.spinning .zoteroSpin, .zoteroBadge.spinning .zoteroSpin { transform-origin: 8px 8px; animation: zoteroSpin 1s linear infinite; }
+#nav .zoteroBadge.warn, #tools .fileTools button.warn { color: var(--danger); }
+.zoteroSyncStatus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 14px; font-size: 13px; color: var(--sub); }
+#mExtra .zoteroSyncStatus + .vsSwitch { margin-bottom: 14px; }
+#setPop .zoteroStatusMeta .zoteroErr { margin-top: 4px; }
