@@ -421,6 +421,16 @@ body.settings-open #modal { z-index: 302; }
 #setPop .setKeyRow .vsSecret { flex: 1; min-width: 0; margin: 0; }
 #setPop .setKeyRow .vsSecret input { box-sizing: border-box; width: 100%; }
 #setPop .setKeyRow > button { min-width: 88px; min-height: 32px; } /* same height as the key field, same width for every row so the fields end on one line */
+#setPop .setHead { display: flex; align-items: center; gap: 6px; }
+#setPop .setHelp { position: relative; display: inline-flex; }
+#setPop .setHelpBtn { width: 22px; height: 22px; min-height: 0; padding: 0; margin: -4px 0; color: var(--faint); }
+#setPop .setHelpBtn svg { width: 14px; height: 14px; }
+#setPop .setHelp:is(:hover, :focus-within) .setHelpBtn { background: var(--hover); color: var(--text); }
+#setPop .setHelpCard { position: absolute; left: -8px; top: calc(100% + 6px); z-index: 5; display: none; flex-direction: column; gap: 6px; width: 270px; padding: 9px 12px; border-radius: var(--r-md); background: var(--card); box-shadow: var(--sh-pop); color: var(--text); font-size: 12px; font-weight: 400; line-height: 1.45; letter-spacing: normal; text-transform: none; }
+#setPop .setHelpCard::before { content: ''; position: absolute; inset: -8px 0 auto; height: 8px; } /* hover bridge: the pointer can reach the link */
+#setPop .setHelp:is(:hover, :focus-within) .setHelpCard { display: flex; }
+#setPop .setHelpCard a { align-self: flex-start; color: var(--acc); text-decoration: none; }
+#setPop .setHelpCard a:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   #setPop { width: calc(100vw - 20px) !important; height: calc(100dvh - 24px); max-height: none; }
   #setPop .sTop { padding: 12px 16px; }

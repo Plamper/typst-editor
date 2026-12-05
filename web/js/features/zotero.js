@@ -82,8 +82,9 @@ function zoteroBuildCollectionTree(collections) {
 }
 
 function zoteroSettingsView() {
-  const wrap = el('div', 'grp')
-  wrap.appendChild(el('h4', null, t('zotero.title')))
+  const wrap = el('div', 'grp'), head = el('h4', 'setHead', t('zotero.title'))
+  head.appendChild(settingHelp('zoteroHelpCard', t('zotero.about'), 'https://www.zotero.org/', t('zotero.homeLink'), t('zotero.aboutText'), t('zotero.unofficial')))
+  wrap.appendChild(head)
   const sec = el('div', 'sec')
   wrap.appendChild(sec)
 

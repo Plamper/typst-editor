@@ -89,5 +89,9 @@
   "groupLibrary": "{name} (group)",
   "personalLibrary": "Library of {name}",
   "mirrorReadonly": "This file is filled from Zotero and cannot be changed by a proposal. Whoever has access to that Zotero library changes the entry there.",
-  "proposalPushes": "This file syncs both ways: accepted changes go to Zotero with the key of {name}."
+  "proposalPushes": "This file syncs both ways: accepted changes go to Zotero with the key of {name}.",
+  "about": "About Zotero",
+  "aboutText": "Zotero is a free, open-source tool to collect and cite sources.",
+  "unofficial": "Not an official integration: it uses the Zotero Web API with your key and only writes for files you sync both ways.",
+  "homeLink": "zotero.org"
 }

@@ -181,6 +181,16 @@ function settingRange(labelKey, id, min, max, def, step, get, unit, set) { // sl
   paint(); box.append(input, val, reset); row.append(label, box)
   return row
 }
+const ICO_HELP = svgI('<circle cx="8" cy="8" r="6.2"/><path d="M6.3 6.3a1.75 1.75 0 1 1 2.5 1.6c-.5.3-.8.6-.8 1.2v.3"/><path d="M8 11.3v.1"/>')
+function settingHelp(id, label, href, linkText, ...texts) { // "?" next to a section title: hover or focus shows the info card
+  const box = el('span', 'setHelp'), btn = icoBtn('setHelpBtn', ICO_HELP), card = el('span', 'setHelpCard'), link = el('a', null, linkText)
+  btn.type = 'button'; btn.classList.add('ibtn'); btn.setAttribute('aria-label', label)
+  card.id = id; card.setAttribute('role', 'tooltip'); btn.setAttribute('aria-describedby', card.id)
+  link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'
+  texts.forEach(x => card.appendChild(el('span', null, x))); card.appendChild(link)
+  box.append(btn, card)
+  return box
+}
 function renderSettings() {
   const p = $('setPop')
   const fieldValues = new Map([...p.querySelectorAll('[data-setting-field]')].map(input => [input.dataset.settingField, input.value]))
@@ -191,6 +201,7 @@ function renderSettings() {
   const sec = (...kids) => { const d = el('div', 'sec'); kids.forEach(k => d.appendChild(k)); return d }
   const grp = (title, ...secs) => {
     const w = el('div', 'grp'), h = el('h4', null, title)
+    if (secs[0]?.classList?.contains('setHelp')) { h.className = 'setHead'; h.appendChild(secs.shift()) }
     w.appendChild(h); secs.forEach(s => w.appendChild(s)); return w
   }
   const keepField = (input, key) => {
@@ -255,7 +266,8 @@ function renderSettings() {
   showGitTok(false); paintGit()
   gitTokTools.append(gEye, gClear); gitTokWrap.append(gt, gitTokTools); gitTokField.append(gitTokLb, gitTokWrap)
   gr.append(gitField, gitTokField, gok)
-  put('integrations', grp(t('settings.gitGroup'), sec(gr)))
+  const gitHelp = settingHelp('gitHelpCard', t('settings.gitAbout'), 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens', t('settings.gitTokenLink'), t('settings.gitAboutText'), t('settings.gitAboutEmail'), t('settings.gitAboutToken'))
+  put('integrations', grp(t('settings.gitGroup'), gitHelp, sec(gr)))
   put('integrations', typeof zoteroSettingsView === 'function' ? zoteroSettingsView() : el('div'))
   const activateSettingsCategory = id => {
     if (settingsCategory !== id) {
@@ -452,7 +464,8 @@ function renderSettings() {
     })
     keySecs.push(ksec(...rows))
   }
-  put('api', grp(t('settings.keys'), ...keySecs)) // keep key creation and the key list together
+  const keyHelp = settingHelp('keyHelpCard', t('settings.keysAbout'), 'https://github.com/fl-grtg/typst-editor/blob/main/docs/usage/agents-and-mcp.md', t('settings.keysDocsLink'), t('settings.keysAboutText'), t('settings.keysAboutRole'), t('settings.keysAboutMode'))
+  put('api', grp(t('settings.keys'), keyHelp, ...keySecs)) // keep key creation and the key list together
   const sSecs = []
   if (sessList === null) {
     sSecs.push(sec(el('div', null, sessLoading ? t('settings.loading') : '')))
