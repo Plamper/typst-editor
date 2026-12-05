@@ -591,7 +591,7 @@
     trash: function () { section('trashH') },
     theme: function () { setTheme(effective() === 'dark' ? 'light' : 'dark') },
     set: function () { click('userMain') },
-    help: function () { click('helpBtn') }
+    home: function () { window.goHome() }
   }
   document.querySelectorAll('[data-rail]').forEach(function (b) {
     b.addEventListener('click', function () {

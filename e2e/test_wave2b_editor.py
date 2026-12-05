@@ -32,7 +32,7 @@ def test_9_format_shortcut_preview_shortcuts_spell(page):
     expect(page.locator("#tools #spellSel")).to_have_count(0)  # toolbar stays one line: no spell select in it
     page.set_viewport_size({"width": 1920, "height": 900})
     assert page.locator("#tools").evaluate("n => n.getBoundingClientRect().height") < 60
-    page.locator('.sbHead [data-rail="help"]').click()  # Help = rounded link menu
+    page.evaluate("() => window.openHelp()")  # Help = rounded link menu (the `?` shortcut)
     help = page.locator("#helpOverlay")
     expect(help).to_be_visible()
     assert help.evaluate("n => getComputedStyle(n).backdropFilter") == "none"  # compact anchored popover without fullscreen blur
@@ -51,7 +51,7 @@ def test_9_format_shortcut_preview_shortcuts_spell(page):
     assert page.locator("#helpCard .helpHead button").evaluate("n => getComputedStyle(n).borderRadius") == "8px"  # square-ish hover, not a circle
     page.keyboard.press("Escape")
     expect(help).not_to_be_visible()
-    page.locator('.sbHead [data-rail="help"]').click()
+    page.evaluate("() => window.openHelp()")
     page.locator("#helpCard button.helpItem").filter(has_text="Connect your agent").click()  # opens API and agent settings
     pop = page.locator("#setPop")
     expect(pop).to_be_visible()
@@ -614,14 +614,15 @@ def test_12_shortcut_safety_and_behavior(page):
     pop.locator(".sTop button").nth(0).click()
 
     # Opening Help again while it is open keeps the original focus restore target.
-    page.locator('.sbHead [data-rail="help"]').click()
+    page.locator("#navToggle").focus()
+    page.evaluate("() => window.openHelp()")
     expect(page.locator("#helpOverlay")).to_be_visible()
     page.keyboard.press("Shift+/")
     page.wait_for_timeout(60)
     expect(page.locator("#helpOverlay")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator("#helpOverlay")).not_to_be_visible()
-    assert page.evaluate("() => document.activeElement && document.activeElement.dataset.rail") == "help"
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "navToggle"
 
     # Switching the language clears a stale localized shortcut filter.
     page.locator("#who").click()

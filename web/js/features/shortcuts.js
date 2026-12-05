@@ -764,7 +764,7 @@ function openHelp(anchor) {
   card.append(head, list)
   ov.replaceChildren(card)
   ov.style.display = 'block'
-  const ref = (anchor && anchor.getClientRects?.().length ? anchor : null) || [...document.querySelectorAll('[data-rail="help"], #menubar [data-menu="help"]')].find(x => x.getClientRects().length)
+  const ref = (anchor && anchor.getClientRects?.().length ? anchor : null) || [...document.querySelectorAll('#menubar [data-menu="help"]')].find(x => x.getClientRects().length)
   const w = card.offsetWidth || 260, h = card.offsetHeight || 190
   let left = innerWidth - w - 12, top = 52
   if (ref) {
@@ -774,9 +774,8 @@ function openHelp(anchor) {
   }
   ov.style.left = left + 'px'; ov.style.top = top + 'px'
   if (scHelpOutside) document.removeEventListener('mousedown', scHelpOutside, true)
-  scHelpOutside = e => { if (!ov.contains(e.target) && !e.target.closest('[data-rail="help"]')) closeHelp(false) }
+  scHelpOutside = e => { if (!ov.contains(e.target)) closeHelp(false) }
   document.addEventListener('mousedown', scHelpOutside, true)
-  document.querySelectorAll('[data-rail="help"]').forEach(b => b.setAttribute('aria-expanded', 'true'))
   setTimeout(() => { if (ov.style.display !== 'none') { try { list.querySelector('a,button')?.focus() } catch (e) {} } }, 20)
 }
 function closeHelp(focus = true) {
@@ -784,7 +783,6 @@ function closeHelp(focus = true) {
   if (!ov || ov.style.display === 'none') return
   ov.style.display = 'none'
   if (scHelpOutside) { document.removeEventListener('mousedown', scHelpOutside, true); scHelpOutside = null }
-  document.querySelectorAll('[data-rail="help"]').forEach(b => b.setAttribute('aria-expanded', 'false'))
   if (focus && scHelpPrev && document.contains(scHelpPrev)) { try { scHelpPrev.focus() } catch (e) {} }
   scHelpPrev = null
 }

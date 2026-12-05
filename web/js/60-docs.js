@@ -888,6 +888,12 @@ function closeView() { // no doc open: buttons off, empty view in
   paintOwn(); paintShared(lastShared) // clear the active row highlight
   setT(''); gutter(); paintOutline()
 }
+async function goHome() { // header home button: same guards as opening another document, then the welcome page
+  if (window.suggestionDraft && !await leaveSuggestionDraft()) return
+  if (!(await flushTpl()) || !await flushTab(true)) return
+  closeView()
+}
+window.goHome = goHome
 async function openDoc(id, opts) {
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return
   const n = ++openN

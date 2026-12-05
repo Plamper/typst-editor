@@ -139,3 +139,12 @@ def test_font_size_is_a_slider_in_its_own_submenu(page):
     page.keyboard.press("Escape")  # back out of the submenu only, like any other submenu row
     expect(sub).to_be_hidden()
     expect(menu).to_be_visible()
+
+
+def test_home_button_returns_to_welcome(page):
+    register(page, "e2e_home_button")
+    create_doc(page, "Home doc")
+    expect(page.locator("#welcome")).to_be_hidden()
+    page.locator('.sbHead [data-rail="home"]').click()
+    expect(page.locator("#welcome")).to_be_visible()
+    expect(page.locator('[data-rail="help"]')).to_have_count(0)
