@@ -736,11 +736,21 @@ def _migrate_v41(con: sqlite3.Connection) -> None:
                 con.execute("UPDATE zotero_links SET auto_sync=0")
 
 
+def _migrate_v42(con: sqlite3.Connection) -> None:
+    if "git_token" not in _cols(con, "users"):
+        con.execute("ALTER TABLE users ADD COLUMN git_token TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_v43(con: sqlite3.Connection) -> None:
+    if "os" not in _cols(con, "sessions"):
+        con.execute("ALTER TABLE sessions ADD COLUMN os TEXT NOT NULL DEFAULT ''")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
     _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8, _migrate_v9, _migrate_v10,
     _migrate_v11, _migrate_v12, _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16, _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20, _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24, _migrate_v25, _migrate_v26, _migrate_v27, _migrate_v28, _migrate_v29, _migrate_v30, _migrate_v31, _migrate_v32, _migrate_v33, _migrate_v34, _migrate_v35, _migrate_v36,
-    _migrate_v37, _migrate_v38, _migrate_v39, _migrate_v40, _migrate_v41,
+    _migrate_v37, _migrate_v38, _migrate_v39, _migrate_v40, _migrate_v41, _migrate_v42, _migrate_v43,
 )
 
 

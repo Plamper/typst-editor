@@ -8,13 +8,15 @@ CREATE TABLE IF NOT EXISTS users (
     spell_language TEXT NOT NULL DEFAULT 'auto',
     oidc_issuer TEXT NOT NULL DEFAULT '',
     oidc_sub TEXT NOT NULL DEFAULT '',
-    git_email TEXT NOT NULL DEFAULT '' -- commit trailer address for projects with Git
+    git_email TEXT NOT NULL DEFAULT '', -- commit trailer address for projects with Git
+    git_token TEXT NOT NULL DEFAULT '' -- encrypted default push token, see project_git.seal
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE,
-    expires TEXT NOT NULL
+    expires TEXT NOT NULL,
+    os TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS docs (

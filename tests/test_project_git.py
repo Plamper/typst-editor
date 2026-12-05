@@ -40,6 +40,44 @@ def test_git_email_is_validated_and_kept_on_rename(c):
     assert c.post("/api/me/git-email", json={"git_email": ""}).json() == {"git_email": ""}
 
 
+def test_global_git_token_is_encrypted_kept_and_overridable(c, tmp_path, monkeypatch):
+    pid, _did = _project(c)
+    assert c.get("/api/me").json()["has_git_token"] is False
+    assert c.get(f"/api/projects/{pid}/versioning").json()["has_global_token"] is False
+    res = c.post("/api/me/git-token", json={"git_token": "global-secret"})
+    assert res.json() == {"has_git_token": True}
+    assert "global-secret" not in res.text
+    assert "global-secret" not in c.get("/api/me").text
+    assert c.get("/api/me").json()["has_git_token"] is True
+    assert c.get(f"/api/projects/{pid}/versioning").json()["has_global_token"] is True
+    with db.tx() as con:
+        stored = con.execute("SELECT git_token FROM users WHERE name='alice'").fetchone()[0]
+    assert stored and "global-secret" not in stored and project_git.unseal(stored) == "global-secret"
+    # Updating git_email does not touch the stored token.
+    assert c.post("/api/me/git-email", json={"git_email": "alice@example.org"}).json() == {"git_email": "alice@example.org"}
+    assert c.get("/api/me").json()["has_git_token"] is True
+    # Rename preserves the global token.
+    assert c.post("/api/me/name", json={"name": "alicia", "password": "pass1234"}).status_code == 200
+    assert c.get("/api/me").json()["has_git_token"] is True
+    assert c.get(f"/api/projects/{pid}/versioning").json()["has_global_token"] is True
+    # Pushing uses the global token by default, and a project token overrides it.
+    seen: list[str] = []
+    monkeypatch.setattr(project_git, "check_remote", lambda url: url.strip())
+    def fake_push(repo, s, rev="HEAD"):
+        seen.append(project_git.unseal(s["token"]))
+        return ""
+    monkeypatch.setattr(project_git, "_push", fake_push)
+    monkeypatch.setattr(project_git, "_git", lambda repo, *args, **kw: "deadbeef\n")
+    with db.tx() as con:
+        assert project_git._pushed(con, pid, tmp_path, {"token": "", "remote": "https://example.org/r.git", "branch": "main"}, "alicia") == ""
+        assert project_git._pushed(con, pid, tmp_path, {"token": project_git.seal("proj-secret"), "remote": "https://example.org/r.git", "branch": "main"}, "alicia") == ""
+    assert seen == ["global-secret", "proj-secret"]
+    # Clearing with "" removes the global token.
+    assert c.post("/api/me/git-token", json={"git_token": ""}).json() == {"has_git_token": False}
+    assert c.get("/api/me").json()["has_git_token"] is False
+    assert c.get(f"/api/projects/{pid}/versioning").json()["has_global_token"] is False
+
+
 def test_versions_store_what_changed_and_who_wrote(c):
     pid, did = _project(c)
     login(c, "bob")

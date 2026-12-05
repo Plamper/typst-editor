@@ -87,7 +87,7 @@ async def oidc_callback(req: Request) -> RedirectResponse:
     if old_tok:
         sync.drop_sess_token(old_tok)
         await asyncio.to_thread(auth.delete_session, old_tok)
-    token = await asyncio.to_thread(auth.mint, username)
+    token = await asyncio.to_thread(auth.mint, username, auth.detect_os(req.headers))
     dest = f"/?join={quote(join_tok, safe='')}" if join_tok else "/"
     res = RedirectResponse(dest, status_code=302)
     set_cookie(res, req, token)

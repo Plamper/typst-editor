@@ -237,7 +237,11 @@ def _record(con: sqlite3.Connection, sid: str, commit: str) -> None:
     con.commit()
 
 
-def _pushed(con: sqlite3.Connection, project_id: str, repo: Path, s: dict, rev: str = "HEAD") -> str:
+def _pushed(con: sqlite3.Connection, project_id: str, repo: Path, s: dict, owner: str, rev: str = "HEAD") -> str:
+    if not s["token"]:
+        row = con.execute("SELECT git_token FROM users WHERE name=?", (owner,)).fetchone()
+        if row and row["git_token"]:
+            s = {**s, "token": row["git_token"]}
     status = _push(repo, s, rev)
     con.execute("UPDATE project_versioning SET push_status=?, pushed_at=CASE WHEN ?='' THEN ? ELSE pushed_at END, "
                 "pushed_hash=CASE WHEN ?='' THEN ? ELSE pushed_hash END WHERE project_id=?",
@@ -260,7 +264,7 @@ def sync(project_id: str) -> None:
             con.execute("UPDATE project_versioning SET git_head=? WHERE project_id=?", (row["created_at"], project_id))
             con.commit()
         if s["remote"] and s["push"] and rows and _head(repo):
-            _pushed(con, project_id, repo, s)
+            _pushed(con, project_id, repo, s, owner)
     except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as e:
         log.warning("Git mirror of %s skipped: %s", project_id, e)
     finally:
@@ -283,7 +287,7 @@ def commit_version(project_id: str, sid: str) -> str:
             return ""
         _record(con, sid, _commit(con, repo, row, owner))
         if s["remote"] and s["push"]:
-            return _pushed(con, project_id, repo, s)
+            return _pushed(con, project_id, repo, s, owner)
         return ""
     finally:
         con.close()
@@ -293,11 +297,11 @@ def push_version(project_id: str, sid: str) -> str:
     """Push the commit of a version (and everything before it) to the remote branch."""
     con = db.connect()
     try:
-        s, repo, _owner = _open(con, project_id)
+        s, repo, owner = _open(con, project_id)
         found = con.execute("SELECT commit_hash FROM project_snapshots WHERE id=? AND project_id=?", (sid, project_id)).fetchone()
         if not found or not found[0]:
             return "Commit this version first"
-        return _pushed(con, project_id, repo, s, found[0])
+        return _pushed(con, project_id, repo, s, owner, found[0])
     finally:
         con.close()
 

@@ -300,8 +300,9 @@ async def restore_project_snap(project_id: str, sid: str, b: SnapRestore, req: R
 def _versioning(con: sqlite3.Connection, project_id: str) -> dict:
     from backend.services import project_git, project_history
     s = project_history.settings(con, project_id)
+    row = con.execute("SELECT u.git_token FROM projects p JOIN users u ON u.name=p.owner WHERE p.id=?", (project_id,)).fetchone()
     return {"auto": bool(s["auto"]), "auto_minutes": s["auto_minutes"], "auto_keep": s["auto_keep"], "git": bool(s["git"]), "git_available": project_git.available(),
-            "remote": s["remote"], "branch": s["branch"], "has_token": bool(s["token"]), "push": bool(s["push"]),
+            "remote": s["remote"], "branch": s["branch"], "has_token": bool(s["token"]), "has_global_token": bool(row and row["git_token"]), "push": bool(s["push"]),
             "push_status": s["push_status"], "pushed_at": s["pushed_at"]}
 
 

@@ -40,3 +40,18 @@ def test_api_key_role_switch_in_place(page, base_url):
                                    headers={"Authorization": f"Bearer {secret}"})
     assert keys.ok
     assert next(k for k in keys.json()["keys"] if k["name"] == "e2e-role")["role"] == "editor"
+
+
+def test_git_email_saves_with_its_button(page, base_url):
+    register(page, "e2e_git_mail")
+    page.click("#who")
+    pop = page.locator("#setPop")
+    pop.locator('.setNavItem[data-category="integrations"]').click()
+    email, save = pop.locator("#gitEmail"), pop.locator(".gitForm > button")
+    expect(save).to_be_disabled()
+    email.fill("me@example.org")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/me/git-email")) as resp:
+        save.click()
+    assert resp.value.ok
+    expect(save).to_be_disabled()
+    assert page.request.get("/api/me").json()["git_email"] == "me@example.org"

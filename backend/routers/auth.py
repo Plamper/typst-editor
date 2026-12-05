@@ -17,6 +17,7 @@ from backend.constants import MAX_PW, MIN_PW, NAME_RE
 from backend.schemas import (
     AvatarSet,
     GitEmail,
+    GitToken,
     KeyCreate,
     KeyUpdate,
     Login,
@@ -52,7 +53,7 @@ def login(b: Login, res: Response, req: Request) -> dict:
     deps.limited(req, "login", name.lower())
     if config.load().DISABLE_PASSWORD_LOGIN:
         raise HTTPException(403, "Password login disabled")
-    token = auth.create_session(name, b.password)
+    token = auth.create_session(name, b.password, auth.detect_os(req.headers))
     if not token:
         log.warning("login failed")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid login")
@@ -75,7 +76,7 @@ def login_with_token(b: LoginToken, res: Response, req: Request) -> dict:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid login")
     user = hit["username"]
     if current != user:
-        set_cookie(res, req, auth.mint(user))
+        set_cookie(res, req, auth.mint(user, auth.detect_os(req.headers)))
     return {"user": user}
 
 
@@ -146,7 +147,7 @@ def register(b: Register, res: Response, req: Request) -> dict:
             raise HTTPException(400, "Registration failed") from e
         except sqlite3.OperationalError as e:
             raise deps.busy_503("register", e) from e
-    token = auth.mint(name)
+    token = auth.mint(name, auth.detect_os(req.headers))
     set_cookie(res, req, token)
     return {"user": name}
 
@@ -185,14 +186,18 @@ def list_sessions(req: Request, res: Response, user: str = Depends(deps.me)) -> 
     con = db.connect()
     try:
         try:
-            rows = con.execute("SELECT token_hash, expires FROM sessions WHERE username=? "
+            rows = con.execute("SELECT token_hash, expires, os FROM sessions WHERE username=? "
                                "ORDER BY expires DESC, rowid DESC LIMIT 20", (user,)).fetchall()
         except Exception as e:
             log.warning("list_sessions select failed for %s: %s", user, e)
             raise HTTPException(500, "Session list failed") from e
-        return {"sessions": [{"id": r["token_hash"], "expires": r["expires"],
-                              "current": bool(cur_hash) and r["token_hash"] == cur_hash}
-                             for r in rows]}
+        cur_os = auth.detect_os(req.headers)
+        out = []
+        for r in rows:
+            is_cur = bool(cur_hash) and r["token_hash"] == cur_hash
+            os_name = r["os"] or (cur_os if is_cur else "")
+            out.append({"id": r["token_hash"], "expires": r["expires"], "os": os_name, "current": is_cur})
+        return {"sessions": out}
     finally:
         try:
             con.close()
@@ -259,11 +264,12 @@ def get_me(req: Request, user: str = Depends(deps.me)) -> dict:
     pw_enabled = not config.load().DISABLE_PASSWORD_LOGIN
     con = db.connect()
     try:
-        r = con.execute("SELECT hash, avatar, spell_language, git_email FROM users WHERE name=?", (user,)).fetchone()
+        r = con.execute("SELECT hash, avatar, spell_language, git_email, git_token FROM users WHERE name=?", (user,)).fetchone()
         return {"user": user, "hasAvatar": bool(r and r["avatar"]),
                 "has_password": bool(pw_enabled and (auth.has_password(r["hash"]) if r else True)),
                 "spell_language": r["spell_language"] if r else "auto",
                 "git_email": r["git_email"] if r else "",
+                "has_git_token": bool(r and r["git_token"]),
                 "storage": {"used": quota_svc.user_bytes(user, con), "limit": quota_svc.user_cap(user, con),
                             "migration_allowance": quota_svc.migration_allowance(user, con)}}
     finally:
@@ -284,6 +290,16 @@ def save_git_email(b: GitEmail, req: Request, user: str = Depends(deps.me)) -> d
     with db.tx() as con:
         con.execute("UPDATE users SET git_email=? WHERE name=?", (b.git_email, user))
     return {"git_email": b.git_email}
+
+
+@router.post("/api/me/git-token")
+def save_git_token(b: GitToken, req: Request, user: str = Depends(deps.me)) -> dict:
+    from backend.services import project_git
+    deps.limited(req, "auth")
+    token = project_git.seal(b.git_token.strip())
+    with db.tx() as con:
+        con.execute("UPDATE users SET git_token=? WHERE name=?", (token, user))
+    return {"has_git_token": bool(token)}
 
 
 def _key_role(role: str, cap: str) -> str:
@@ -419,7 +435,7 @@ async def change_password(b: PwChange, req: Request, res: Response, user: str = 
     check_pw(user, b.old)
     if not MIN_PW <= len(b.new) <= MAX_PW:
         raise HTTPException(400, "Password: 8-200 chars")
-    new_tok = auth.mint(user)
+    new_tok = auth.mint(user, auth.detect_os(req.headers))
     con = db.connect()
     try:
         con.execute("UPDATE users SET hash=? WHERE name=?", (auth.hash_password(b.new), user))
@@ -447,7 +463,7 @@ async def rename_me(b: NameChange, req: Request, user: str = Depends(deps.me)) -
     try:
         with db.tx() as con:
             row = con.execute(
-                "SELECT hash, avatar, oidc_issuer, oidc_sub, migration_bytes, spell_language, git_email FROM users WHERE name=?",
+                "SELECT hash, avatar, oidc_issuer, oidc_sub, migration_bytes, spell_language, git_email, git_token FROM users WHERE name=?",
                 (user,),
             ).fetchone()
             if not row:
@@ -457,10 +473,10 @@ async def rename_me(b: NameChange, req: Request, user: str = Depends(deps.me)) -
                 raise HTTPException(400, "Rename failed")
             con.execute("UPDATE users SET oidc_issuer='', oidc_sub='' WHERE name=?", (user,))
             con.execute(
-                "INSERT INTO users (name, hash, avatar, oidc_issuer, oidc_sub, migration_bytes, spell_language, git_email) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO users (name, hash, avatar, oidc_issuer, oidc_sub, migration_bytes, spell_language, git_email, git_token) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (new, row["hash"], row["avatar"], row["oidc_issuer"], row["oidc_sub"],
-                 row["migration_bytes"], row["spell_language"], row["git_email"]),
+                 row["migration_bytes"], row["spell_language"], row["git_email"], row["git_token"]),
             )
             con.execute("UPDATE sessions SET username=? WHERE username=?", (new, user))
             con.execute("UPDATE docs SET owner=? WHERE owner=?", (new, user))

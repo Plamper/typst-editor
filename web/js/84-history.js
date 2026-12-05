@@ -183,13 +183,13 @@ async function versionSettings(project, draft = null) { // owner: rules for auto
     lb.append(el('span', null, t(key)), sw); into.appendChild(lb); return sw
   }
   const grid = into => { const g = el('div', 'vsRow'); into.appendChild(g); return g }
-  const secret = (into, key, value, saved) => { // the saved token never comes back: the placeholder says so, typing replaces it, X removes it
+  const secret = (into, key, value, saved, fallbackPh = '') => { // the saved token never comes back: the placeholder says so, typing replaces it, X removes it
     const c = el('div'), lb = el('label', null, t(key)), wrap = el('div', 'vsSecret'), inp = el('input'), tools = el('span', 'vsTools')
     inp.type = 'password'; inp.value = value; inp.autocomplete = 'off'; inp.maxLength = 500; lb.htmlFor = inp.id = 'vs-' + key.split('.').pop()
     const eye = icoBtn('vsEye', ICO_EYE), clear = icoBtn('vsClear', ICO_X); eye.type = clear.type = 'button'
     clear.title = t('history.tokenClear'); clear.setAttribute('aria-label', clear.title)
     const show = on => { inp.type = on ? 'text' : 'password'; eye.innerHTML = on ? ICO_EYE_OFF : ICO_EYE; eye.title = t(on ? 'history.tokenHide' : 'history.tokenShow'); eye.setAttribute('aria-label', eye.title); eye.setAttribute('aria-pressed', String(on)) }
-    const paint = () => { eye.hidden = !inp.value; clear.hidden = !inp.value && !saved; inp.placeholder = saved ? t('history.setTokenKept') : '' }
+    const paint = () => { eye.hidden = !inp.value; clear.hidden = !inp.value && !saved; inp.placeholder = saved ? t('history.setTokenKept') : fallbackPh }
     eye.onclick = () => { show(inp.type === 'password'); inp.focus() }
     clear.onclick = () => { inp.forget = saved || inp.forget; saved = false; inp.value = ''; show(false); paint(); inp.focus() }
     inp.oninput = paint
@@ -215,7 +215,7 @@ async function versionSettings(project, draft = null) { // owner: rules for auto
   const gitRow = grid(gitBox); gitRow.classList.add('vsWide')
   const remote = field(gitRow, 'history.setRemote', 'url', s.remote, { placeholder: remotePh, maxlength: 300 })
   const branch = field(gitRow, 'history.setBranch', 'text', s.branch || 'main', { maxlength: 100 })
-  const token = secret(gitBox, 'history.setToken', draft?.token || '', s.has_token && draft?.token !== '')
+  const token = secret(gitBox, 'history.setToken', draft?.token || '', s.has_token && draft?.token !== '', s.has_global_token ? t('history.setTokenGlobal') : '')
   const push = toggle(gitBox, 'history.setPush', s.push)
   if (s.push_status) gitBox.appendChild(el('p', 'sub', t('history.setPushFail', { msg: s.push_status })))
   else if (s.pushed_at) gitBox.appendChild(el('p', 'sub', t('history.setPushed', { when: new Date(s.pushed_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) })))

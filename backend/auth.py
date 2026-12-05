@@ -7,6 +7,7 @@ import re
 import secrets
 import sqlite3 as _sqlite3
 import threading as _threading
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -237,7 +238,37 @@ def ensure_cleanup_thread(interval_s: float = SESSION_CLEANUP_INTERVAL_S) -> Non
             log.warning("session cleanup thread start failed: %s", e)
 
 
-def mint(username: str) -> str:
+_CH_OS = {
+    "windows": "Windows", "macos": "macOS", "mac os x": "macOS", "os x": "macOS",
+    "ios": "iOS", "ipados": "iPadOS", "android": "Android",
+    "chrome os": "ChromeOS", "chromeos": "ChromeOS", "chromium os": "ChromeOS",
+    "linux": "Linux", "freebsd": "FreeBSD", "openbsd": "OpenBSD", "netbsd": "NetBSD",
+}
+_UA_OS = (
+    ("iphone", "iOS"), ("ipod", "iOS"), ("ipad", "iPadOS"),
+    ("android", "Android"), ("cros", "ChromeOS"),
+    ("windows", "Windows"), ("win64", "Windows"), ("win32", "Windows"),
+    ("mac os x", "macOS"), ("macintosh", "macOS"),
+    ("freebsd", "FreeBSD"), ("openbsd", "OpenBSD"), ("netbsd", "NetBSD"),
+    ("linux", "Linux"),
+)
+
+
+def detect_os(headers: Mapping[str, str] | None) -> str:
+    """Best-effort OS name from Client Hints or User-Agent; '' when unknown."""
+    if not headers:
+        return ""
+    ch = (headers.get("sec-ch-ua-platform") or headers.get("Sec-CH-UA-Platform") or "").strip().strip('"').strip("'").lower()
+    if ch in _CH_OS:
+        return _CH_OS[ch]
+    ua = (headers.get("user-agent") or headers.get("User-Agent") or "").lower()
+    for needle, label in _UA_OS:
+        if needle in ua:
+            return label
+    return ""
+
+
+def mint(username: str, os_name: str = "") -> str:
     token = secrets.token_urlsafe(32)
     try:
         seconds = int(config.load().SESSION_SECONDS)
@@ -249,8 +280,8 @@ def mint(username: str) -> str:
     ensure_cleanup_thread()
     con = db.connect()
     try:
-        con.execute("INSERT INTO sessions (token_hash, username, expires) VALUES (?,?,?)",
-                    (sha(token), username, expires))
+        con.execute("INSERT INTO sessions (token_hash, username, expires, os) VALUES (?,?,?,?)",
+                    (sha(token), username, expires, (os_name or "")[:40]))
         con.execute("DELETE FROM sessions WHERE username=? AND token_hash NOT IN "
                     "(SELECT token_hash FROM sessions WHERE username=? ORDER BY expires DESC, rowid DESC LIMIT 20)",
                     (username, username))
@@ -338,7 +369,7 @@ def revoke_login_token(tid: str, username: str = "") -> bool:
             log.warning("revoke_login_token close failed: %s", e)
 
 
-def create_session(username: str, password: str) -> str | None:
+def create_session(username: str, password: str, os_name: str = "") -> str | None:
     con = db.connect()
     try:
         row = con.execute("SELECT name, hash FROM users WHERE name=? COLLATE NOCASE", (username,)).fetchone()
@@ -362,7 +393,7 @@ def create_session(username: str, password: str) -> str | None:
             con.close()
         except Exception as e:
             log.warning("create_session close failed: %s", e)
-    return mint(canonical)
+    return mint(canonical, os_name)
 
 
 def verify_session(token: str) -> str | None:

@@ -92,7 +92,11 @@ def test_session_list_and_single_revoke(c):
     tok_a = c.cookies.get(auth.COOKIE)
     assert tok_a
     # Second session WITHOUT logging out the first (login() helper logs out).
-    r_login = c.post("/api/login", json={"username": "alice", "password": "pass1234"})
+    r_login = c.post(
+        "/api/login",
+        json={"username": "alice", "password": "pass1234"},
+        headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/128.0"},
+    )
     assert r_login.status_code == 200, r_login.text
     tok_b = c.cookies.get(auth.COOKIE)
     assert tok_b and tok_b != tok_a
@@ -100,8 +104,10 @@ def test_session_list_and_single_revoke(c):
     assert r.status_code == 200, r.text
     sess = r.json()["sessions"]
     assert len(sess) == 2
-    ids = {s["id"] for s in sess}
-    assert auth.sha(tok_a) in ids and auth.sha(tok_b) in ids
+    by_id = {s["id"]: s for s in sess}
+    assert auth.sha(tok_a) in by_id and auth.sha(tok_b) in by_id
+    assert by_id[auth.sha(tok_b)]["os"] == "Linux"
+    assert by_id[auth.sha(tok_a)]["os"] == ""
     cur = [s for s in sess if s["current"]]
     assert len(cur) == 1 and cur[0]["id"] == auth.sha(tok_b)
     # Revoke the first session; second stays valid.
@@ -116,6 +122,16 @@ def test_session_list_and_single_revoke(c):
     # Bad id -> 404, no leak.
     assert c.delete("/api/sessions/nothex").status_code == 404
     assert c.delete("/api/sessions/" + "0" * 64).status_code == 404
+
+
+def test_detect_os():
+    assert auth.detect_os({"Sec-CH-UA-Platform": '"macOS"'}) == "macOS"
+    assert auth.detect_os({"sec-ch-ua-platform": '"Windows"'}) == "Windows"
+    assert auth.detect_os({"sec-ch-ua-platform": '"Unknown"', "user-agent": "Mozilla/5.0 (X11; Linux x86_64)"}) == "Linux"
+    assert auth.detect_os({"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}) == "iOS"
+    assert auth.detect_os({"user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)"}) == "Android"
+    assert auth.detect_os({"user-agent": "curl/8.7.1"}) == ""
+    assert auth.detect_os({}) == ""
 
 
 def test_session_revoke_current_clears_cookie(c):

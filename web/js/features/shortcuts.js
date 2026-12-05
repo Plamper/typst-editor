@@ -479,9 +479,9 @@ function scCloseLayer() {
   const help = $('helpOverlay')
   if (help && help.style.display !== 'none') { closeHelp(); return true }
   if ($('modal').style.display !== 'none') { $('mNo').click(); return true }
+  if (!$('menu').hidden && window.closeMenu) { window.closeMenu(true); return true } // open menu: close and focus its trigger
   if ($('setPop').style.display !== 'none') { hidePops(); return true }
   if (findOpen) { closeFind(); return true }
-  if (!$('menu').hidden && window.closeMenu) { window.closeMenu(true); return true } // open menu: close and focus its trigger
   if (document.getElementById('watchBox')) { closeWatchBox(true); return true } // watch menu: same, focus the bell
   closePop(); hidePops()
   if (document.getElementById('searchFilters')) { closeSearchFilters(); $('qFilter').focus(); return true }

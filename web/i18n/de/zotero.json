@@ -1,9 +1,5 @@
 {
   "title": "Zotero",
-  "about": "Über Zotero",
-  "aboutText": "Zotero ist ein kostenloses Open-Source-Werkzeug, um Quellen zu sammeln, zu ordnen, zu zitieren und zu teilen.",
-  "unofficial": "Dies ist keine offizielle Zotero-Integration. Sie liest deine Bibliotheken über die Zotero Web API mit deinem eigenen API-Schlüssel und schreibt nur für Dateien hinein, die du in beide Richtungen synchronisierst.",
-  "homeLink": "zotero.org",
   "createKeyLink": "Zotero-API-Schlüssel erstellen",
   "apiKeyLabel": "Zotero-API-Schlüssel",
   "apiKeyPh": "Zotero-API-Schlüssel einfügen",
