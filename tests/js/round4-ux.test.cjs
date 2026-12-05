@@ -73,7 +73,7 @@ test('proposal marks wait for their text buffer during document transitions', ()
 })
 
 // #2: kept package drafts attach inside the owning project group (own or shared), never the sidebar root
-test('paintSessionSidebar labels the proposal above its framed project group', () => {
+test('paintSessionSidebar badges the proposal in its project header', () => {
   let removes = 0, stale = [{ remove: () => removes++ }, { remove: () => removes++ }]
   const head = node('fhd project'), home = node('project-group')
   home.dataset.projectId = 'p1'
@@ -97,10 +97,10 @@ test('paintSessionSidebar labels the proposal above its framed project group', (
   vm.runInContext(zz.slice(zz.indexOf('function paintSessionSidebar() {'), zz.indexOf('async function sessionOpenFile')), c)
   c.paintSessionSidebar()
   assert.equal(removes, 2) // previous groups were cleaned up first
-  const caption = own.children[0]
+  const caption = head.children[0]
   assert.equal(caption.className, 'package-caption')
   assert.equal(caption.textContent, 'P1')
-  assert.equal(own.children[1], home) // the label is a sibling directly above the framed project
+  assert.equal(own.children[0], home) // no label floating above the project
   assert.equal(home.classList.contains('has-proposal'), true)
   const group = home.children[1]
   assert.equal(group.className, 'package-files') // inside the project group, after its header

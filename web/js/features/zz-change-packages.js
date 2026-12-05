@@ -734,7 +734,8 @@ function paintSessionSidebar() {
   if (!s) return
   const canDiscard = !s.package || s.package.author === user || ['owner', 'editor'].includes(docRole)
   const group = el('div', 'package-files')
-  const caption = el('b', 'package-caption', s.package?.title || t('packages.draft'))
+  const caption = el('span', 'package-caption', s.package?.title || t('packages.draftBadge'))
+  caption.title = s.package?.title || t('packages.draft')
   sessionFiles(s).forEach(file => {
     const existing = [...document.querySelectorAll('[data-package-key]')].find(row => row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === sessionKey(file))
     if (existing) {
@@ -768,7 +769,7 @@ function paintSessionSidebar() {
   if (home) {
     const head = home.querySelector('.fhd.project')
     home.classList.add('has-proposal')
-    home.parentNode.insertBefore(caption, home)
+    head?.insertBefore(caption, head.children[1] || null) // badge right after the project name, before its actions
     home.insertBefore(group, head?.nextSibling || null) // visible even while the group is collapsed
     paintSessionSelection()
     return
