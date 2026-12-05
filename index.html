@@ -2127,7 +2127,7 @@ else applyI18n()
 import * as Y from '/vendor/yjs-13.6.27-232b4982bc3f.js'
 import { WebsocketProvider } from '/vendor/y-websocket-1.5.0-8a98fc0aad78.js'
 import * as CMV from './vendor-cm.js?v=7' // bundled locally: single instance, no CDN risk
-const { EditorView, minimalSetup, Compartment, EditorState, StateField, StateEffect, RangeSet, Prec, hoverTooltip, keymap, Decoration, WidgetType, lineNumbers, gutterLineClass, GutterMarker, autocompletion, startCompletion, acceptCompletion, currentCompletions, closeCompletion, moveCompletionSelection, closeBrackets, snippetCompletion, nextSnippetField, prevSnippetField, indentMore, indentLess, foldGutter, foldKeymap, bracketMatching, indentUnit, typst_lezer, typstBuiltinSignatures, typstGlobalCompletions, typstMathCompletions, typstParser, typstTags, syntaxHighlighting, HighlightStyle, tags, linter, lintGutter, setDiagnostics, forEachDiagnostic } = CMV // must match vendor build (cache-busted via ?v=6)
+const { EditorView, minimalSetup, Compartment, EditorState, StateField, StateEffect, RangeSet, Prec, hoverTooltip, keymap, Decoration, WidgetType, lineNumbers, gutterLineClass, GutterMarker, autocompletion, startCompletion, acceptCompletion, currentCompletions, closeCompletion, moveCompletionSelection, closeBrackets, snippetCompletion, nextSnippetField, prevSnippetField, indentMore, indentLess, foldGutter, foldKeymap, bracketMatching, indentUnit, typst_lezer, typstBuiltinSignatures, typstGlobalCompletions, typstMathCompletions, typstParser, typstTags, syntaxHighlighting, HighlightStyle, tags, linter, setDiagnostics, forEachDiagnostic } = CMV // must match vendor build (cache-busted via ?v=6)
 // self-hosted vendor bundle (see vendor/manifest.json): versions pinned, no SRI overhead
 // TODO(modules/): split this inline script into modules/ (api.js, sidebar.js, comments.js, preview.js, dialogs.js)
 //   once the backend refactor lands — kept inline + unminified for reviewability in this run.
@@ -2249,16 +2249,16 @@ const T_DOC = {
 }
 // Personal templates: global per account (API), all kinds in one list (.typ/.bib/.csv/...)
 // myTpl = OWN shelf (editable). The open document compiles against its project files instead (see loadProjectFiles).
-let myTpl = [], tplFolders = []
+let myTpl = []
 let docProject = '', docResReadonly = true
 let tplLoadN = 0, tplLoadP = null
 async function loadTpl() { // list only: never touches editor text (SSE-safe, dirty editors survive)
   const n = ++tplLoadN, who = user
   let p = tplLoadP = (async () => {
     try {
-      const [r, f] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/tplfolders')])
+      const r = await api('GET', '/api/templates')
       if (n !== tplLoadN || who !== user) return
-      myTpl = r.templates; tplFolders = f.folders
+      myTpl = r.templates
     } catch (e) { return } // offline/error: keep the known shelf
     paintTpls()
     if (docId) queueRender()
@@ -4318,12 +4318,6 @@ function pvSections() { // source heading line -> PDF page, in document order (t
   if (doc) pvSecMemo = { doc, outline: pvOutline, gen: pvOutlineGen, out }
   return out
 }
-function pvSecAt(page) { // preview page -> section start + the next section (both may be null)
-  const secs = pvSections()
-  let i = -1
-  for (let k = 0; k < secs.length && secs[k].page <= page; k++) i = k
-  return { sec: i >= 0 ? secs[i] : null, next: i >= 0 ? (secs[i + 1] || null) : null }
-}
 function pvSecAtLine(line) { // source line -> its section with inclusive page and line bounds
   const secs = pvSections()
   let i = -1
@@ -4768,7 +4762,7 @@ $('preview').addEventListener('scroll', queueDocScroll)
 addEventListener('pagehide', () => { clearTimeout(scrollT); saveDocScroll() }) // reload/close: drop the pending debounce, keep the spot
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { clearTimeout(scrollT); saveDocScroll() } })
 // --- Docs ---
-let folders = [], lastOwn = [], lastShared = [], lastTrash = [], findQ = '', findT = 0
+let lastOwn = [], lastShared = [], lastTrash = [], findQ = '', findT = 0
 let contentHits = new Map(), contentHitQ = '', searchN = 0
 let searchFold = new Set() // folders collapsed during this search; the saved state stays untouched
 const SEARCH_DEFAULTS = Object.freeze({ projects: true, modules: true, shared: true, trash: true, outline: false, content: true })
@@ -5532,7 +5526,7 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   prov?.destroy(); ydoc?.destroy(); prov = ydoc = ytext = null
   closeFileLive()
   const wd = $('wsDot'); if (wd) { wd.style.background = '#8e8e93'; wd.title = t('docs.offline') }; const wt0 = $('wsTxt'); if (wt0) wt0.textContent = t('docs.offline')
-  threads = []; members = []; lastC = ''; marks = new Set(); syncPage = 0; syncEdOff = 0; syncEdX = -1; syncEdMiss = false // do not carry click page/reading point into next doc
+  threads = []; members = []; lastC = ''; marks = new Set(); syncEdOff = 0; syncEdX = -1; syncEdMiss = false // do not carry click page/reading point into next doc
   docProject = ''; docFolder = ''; docResReadonly = true
   activeFile = ''; clearTimeout(fileT); bibKeys = [] // tabs closed (see paintTabs)
   $('tabs').style.display = 'none'
@@ -7330,16 +7324,6 @@ function queueFileSave() { // file/template tab: only that text + preview, no Yj
     if (docId !== dk || activeFile !== key) return // switched meanwhile: the newer tab owns the editor
     if (await flushTab()) queueRender()
   }, SAVE_MS)
-}
-function mainAppend(line) { // add a line at the end of the document text through Yjs (editor, preview and peers follow)
-  if (window.suggestionDraft) {
-    const s = getT()
-    cm.dispatch({ changes: { from: s.length, insert: (s && !s.endsWith('\n') ? '\n' : '') + line + '\n' } })
-    return
-  }
-  if (!ytext || docRole === 'reviewer') return
-  const s = ytext.toString()
-  ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
 }
 const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
 const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
@@ -9655,7 +9639,7 @@ function paintSteps() { // dead clicks give no feedback: disable the zoom button
     if (zP) zP.disabled = pvZoom >= PV_MAX
   } catch (e) {}
 }
-let syncOn = true, syncT = 0, syncPage = 0, syncMiss = false, syncView = -1 // click sync preview->editor, last hit page, scroll-follow pos (-1: use cursor)
+let syncOn = true, syncT = 0, syncMiss = false, syncView = -1 // click sync preview->editor, scroll-follow pos (-1: use cursor)
 let syncEdOff = 0 // preview click point relative to the viewport center: scroll-follow starts where the reader clicked
 let syncEdX = -1 // clicked column as a share of the page width: two-column previews follow that column, not the gutter
 let syncEdMiss = false // follow hit a page whose text index was still being built: retry once it is done
@@ -10202,7 +10186,6 @@ function pvScrollBox(b) { // cursor on an image/formula line -> center its rende
   const pr = pv.getBoundingClientRect(), cr = cv.getBoundingClientRect()
   const sy = cr.height / (b.vh || cv.height || 1)
   const want = pv.scrollTop + (cr.top - pr.top) + ((b.y0 + b.y1) / 2) * sy - pv.clientHeight / 2
-  syncPage = b.page
   syncEdOff = 0
   syncEdX = -1
   const dy = want - pv.scrollTop
@@ -10652,11 +10635,6 @@ function srcObjs(text) { // source constructs in document order: images, block f
   return res
 }
 const srcObjCache = new Map() // bounded: sync asks for the same file text on every cursor move
-function srcLineWords(v) { // visible line -> normalized words with their raw offset in the line
-  const out = []
-  for (const m of v.s.matchAll(/[\p{L}\p{N}]+/gu)) out.push({ w: syncText(m[0]), raw: m[0], at: v.map[m.index] })
-  return out
-}
 const SRC_CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u // scripts without spaces: matching needs one word per character
 function pvNormCaret(text) { // syncText words with the raw offset of every character (click -> exact letter)
   const { s, map } = syncNormMap(String(text))
@@ -10863,12 +10841,6 @@ function syncNeedleAt(t, needle, hint, wi) { // PDF text -> source pos of its wi
   const w = words[Math.min(words.length - 1, best + w0)]
   return posOfLine(t, w.ln) + w.at
 }
-function pvCmdLine(s) { // bare command (also "table(", "#set page("): no rendered words to anchor
-  s = String(s || '').trim()
-  return /^#[\w-]+(?:\s*(?:\([^)]*\)|[\(\[]))?$/.test(s) // #figure(, #pagebreak()
-    || /^[\w-]+\s*[\(\[]$/.test(s) // bare table(
-    || /^#(?:set|show|let|import|include)\b[^\[]*$/.test(s) // #set page(, #show heading.where(...): no content block
-}
 function syncAnchor(lines, line) { // source line of the open tab -> its first word on paper (null: nothing on paper belongs to it)
   if (!(lines[line - 1] || '').trim()) return null
   return smHitAt(posOfLine(lines.join('\n'), line))
@@ -10982,12 +10954,6 @@ function syncNearPair(lines, line) { // nearest anchored content above and below
     fwd: scan(line + 1, inFig ? end : Math.min(lines.length, line + 12), 1) // inside a figure: its own span only
   }
 }
-function syncNearHit(lines, line) { // blank/command lines still move the paper: next content for a command, the text above for a blank
-  const hint = pvFigureHint(lines, line)
-  if (hint) return hint
-  const pair = syncNearPair(lines, line)
-  return pvCmdLine(lines[line - 1]) ? (pair.fwd || pair.back) : (pair.back || pair.fwd)
-}
 function pvGuessBetween(pair) { // no anchor on this line: the paper space between the text above and below
   if (!pair || (!pair.back && !pair.fwd)) return null
   const b = pair.back, f = pair.fwd
@@ -11052,7 +11018,6 @@ function syncToPv(force) { // force: explicit navigation (outline/find), works e
   if (!cv) return
   const pr = pv.getBoundingClientRect(), cr = cv.getBoundingClientRect()
   const want = pv.scrollTop + cr.top - pr.top + hit.it.y * cr.height / (hit.it.vh || cv.height || 1) - pv.clientHeight / 2
-  syncPage = hit.pi
   syncEdOff = 0 // the preview centers the cursor target: the reading point is the center again
   syncEdX = -1
   const dy = want - pv.scrollTop
@@ -11294,7 +11259,6 @@ $('preview').addEventListener('click', async e => { // preview -> editor: the wo
   const vh = (items[0] && items[0].vh) || cv.height || 1
   syncEdOff = Math.max(1 - pv.clientHeight / 2, Math.min(pv.clientHeight / 2 - 1, e.clientY - (pv.getBoundingClientRect().top + pv.clientHeight / 2)))
   syncEdX = x / (r.width || 1) // the clicked column keeps owning follow on two-column pages
-  syncPage = pi
   if (await smClick(pi, items, x, y, r.width / vw, r.height / vh, r.width, r.height, cv) || activeFile) return
   const at = pvSecAtY(pi, y / (r.height || 1) * vh) // a page without text (pagebreaks, a full-page drawing): the section it belongs to
   if (at && at.sec) jumpPos(posOfLine(getT(), at.sec.line))
@@ -11665,7 +11629,7 @@ $('mode').onclick = e => {
   $('err').textContent = ''
 }
 async function login(u, p) {
-  const go = $('go'), mode = $('mode'), old = go.textContent
+  const go = $('go'), mode = $('mode')
   go.disabled = true; mode.disabled = true; go.textContent = regMode ? t('login.signingUp') : t('login.signingIn')
   try {
     const body = regMode ? { username: u, password: p, invite: $('inv').value.trim() || joinToken() || undefined } : { username: u, password: p }
@@ -13925,7 +13889,6 @@ function openWatchBox(p, btn) {
   const PREV_SVG = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>'
   const NEXT_SVG = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>'
   const EXIT_SVG = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
-  const FULL_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6"/><path d="M10 2.5h3.5V6"/><path d="M13.5 10v3.5H10"/><path d="M6 13.5H2.5V10"/></svg>'
   let on = false, idx = 0, seen = false, prevView = 'split', prevTop = 0, bar = null, count = null, guard = false, fullscreenOwned = false, exiting = false
   const pages = () => {
     const pv = $('preview')
@@ -19082,8 +19045,8 @@ openLinePop = line => {
   var menu = $('menu'), submenu = $('submenu'), body = document.body
   var mac = /Mac|iPhone|iPad/.test(navigator.platform || '')
   var M = mac ? '\u2318' : 'Ctrl+'
-  var openFor = null, items = [], idx = -1, openAlign = 'left', menuAction = false
-  var subFor = null, subItems = [], subIdx = -1, subTimer = null
+  var openFor = null, idx = -1, openAlign = 'left', menuAction = false
+  var subFor = null, subIdx = -1, subTimer = null
 
   function click(id) { var b = $(id); if (b) b.click() }
   function shown(id) { var b = $(id); return !!b && b.style.display !== 'none' && !b.disabled && !b.hidden && !b.classList.contains('type-hidden') }
@@ -19277,7 +19240,7 @@ openLinePop = line => {
     cancelSubClose()
     if (!subFor) return
     var b = subFor
-    subFor = null; subItems = []; subIdx = -1
+    subFor = null; subIdx = -1
     b.classList.remove('sub-open')
     b.setAttribute('aria-expanded', 'false')
     submenu.hidden = true; submenu.replaceChildren()
@@ -19296,7 +19259,7 @@ openLinePop = line => {
       back.focus()
     }
     document.querySelectorAll('aside .menu-open').forEach(function (row) { row.classList.remove('menu-open') })
-    openFor = null; items = []; idx = -1
+    openFor = null; idx = -1
     menu.hidden = true; menu.replaceChildren()
   }
   window.closeMenu = close // header pops live in module scope, close the menu through this
@@ -19323,7 +19286,6 @@ openLinePop = line => {
     submenu.replaceChildren()
     submenu.dataset.name = menu.dataset.name || ''
     list.forEach(function (item) { paintMenuItem(submenu, item) })
-    subItems = list
     submenu.hidden = false
     submenu.style.width = 'max-content'
     var natural = submenu.getBoundingClientRect().width
@@ -19391,7 +19353,6 @@ openLinePop = line => {
     var top = DEF[name]() || []
     var list = inSub ? submenuList(subFor._menuItem) : top
     if (!list) return
-    if (inSub) subItems = list
     syncPanel(panel, list)
     if (inSub) syncPanel(menu, top) // parent availability follows the new mode without closing the menu
     focusRow(panel, row) // the clicked row identifies its panel; activeElement is unreliable on Safari
@@ -19526,7 +19487,7 @@ openLinePop = line => {
     anchor.setAttribute('aria-expanded', 'true')
     var row = anchor.closest && anchor.closest('aside .doc, aside .fhd, aside h3')
     if (row) row.classList.add('menu-open') // the whole row keeps the hover while its menu is open
-    openFor = anchor; items = list; openAlign = align
+    openFor = anchor; openAlign = align
   }
   function open(anchor, name) {
     show(anchor, DEF[name] ? DEF[name]() : [], name, name === 'export' ? 'right' : name === 'font' ? 'center' : 'left')

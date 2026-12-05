@@ -6,8 +6,8 @@
   var menu = $('menu'), submenu = $('submenu'), body = document.body
   var mac = /Mac|iPhone|iPad/.test(navigator.platform || '')
   var M = mac ? '\u2318' : 'Ctrl+'
-  var openFor = null, items = [], idx = -1, openAlign = 'left', menuAction = false
-  var subFor = null, subItems = [], subIdx = -1, subTimer = null
+  var openFor = null, idx = -1, openAlign = 'left', menuAction = false
+  var subFor = null, subIdx = -1, subTimer = null
 
   function click(id) { var b = $(id); if (b) b.click() }
   function shown(id) { var b = $(id); return !!b && b.style.display !== 'none' && !b.disabled && !b.hidden && !b.classList.contains('type-hidden') }
@@ -201,7 +201,7 @@
     cancelSubClose()
     if (!subFor) return
     var b = subFor
-    subFor = null; subItems = []; subIdx = -1
+    subFor = null; subIdx = -1
     b.classList.remove('sub-open')
     b.setAttribute('aria-expanded', 'false')
     submenu.hidden = true; submenu.replaceChildren()
@@ -220,7 +220,7 @@
       back.focus()
     }
     document.querySelectorAll('aside .menu-open').forEach(function (row) { row.classList.remove('menu-open') })
-    openFor = null; items = []; idx = -1
+    openFor = null; idx = -1
     menu.hidden = true; menu.replaceChildren()
   }
   window.closeMenu = close // header pops live in module scope, close the menu through this
@@ -247,7 +247,6 @@
     submenu.replaceChildren()
     submenu.dataset.name = menu.dataset.name || ''
     list.forEach(function (item) { paintMenuItem(submenu, item) })
-    subItems = list
     submenu.hidden = false
     submenu.style.width = 'max-content'
     var natural = submenu.getBoundingClientRect().width
@@ -315,7 +314,6 @@
     var top = DEF[name]() || []
     var list = inSub ? submenuList(subFor._menuItem) : top
     if (!list) return
-    if (inSub) subItems = list
     syncPanel(panel, list)
     if (inSub) syncPanel(menu, top) // parent availability follows the new mode without closing the menu
     focusRow(panel, row) // the clicked row identifies its panel; activeElement is unreliable on Safari
@@ -450,7 +448,7 @@
     anchor.setAttribute('aria-expanded', 'true')
     var row = anchor.closest && anchor.closest('aside .doc, aside .fhd, aside h3')
     if (row) row.classList.add('menu-open') // the whole row keeps the hover while its menu is open
-    openFor = anchor; items = list; openAlign = align
+    openFor = anchor; openAlign = align
   }
   function open(anchor, name) {
     show(anchor, DEF[name] ? DEF[name]() : [], name, name === 'export' ? 'right' : name === 'font' ? 'center' : 'left')

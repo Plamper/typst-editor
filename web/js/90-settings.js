@@ -700,7 +700,7 @@ function paintSteps() { // dead clicks give no feedback: disable the zoom button
     if (zP) zP.disabled = pvZoom >= PV_MAX
   } catch (e) {}
 }
-let syncOn = true, syncT = 0, syncPage = 0, syncMiss = false, syncView = -1 // click sync preview->editor, last hit page, scroll-follow pos (-1: use cursor)
+let syncOn = true, syncT = 0, syncMiss = false, syncView = -1 // click sync preview->editor, scroll-follow pos (-1: use cursor)
 let syncEdOff = 0 // preview click point relative to the viewport center: scroll-follow starts where the reader clicked
 let syncEdX = -1 // clicked column as a share of the page width: two-column previews follow that column, not the gutter
 let syncEdMiss = false // follow hit a page whose text index was still being built: retry once it is done
@@ -1247,7 +1247,6 @@ function pvScrollBox(b) { // cursor on an image/formula line -> center its rende
   const pr = pv.getBoundingClientRect(), cr = cv.getBoundingClientRect()
   const sy = cr.height / (b.vh || cv.height || 1)
   const want = pv.scrollTop + (cr.top - pr.top) + ((b.y0 + b.y1) / 2) * sy - pv.clientHeight / 2
-  syncPage = b.page
   syncEdOff = 0
   syncEdX = -1
   const dy = want - pv.scrollTop
@@ -1697,11 +1696,6 @@ function srcObjs(text) { // source constructs in document order: images, block f
   return res
 }
 const srcObjCache = new Map() // bounded: sync asks for the same file text on every cursor move
-function srcLineWords(v) { // visible line -> normalized words with their raw offset in the line
-  const out = []
-  for (const m of v.s.matchAll(/[\p{L}\p{N}]+/gu)) out.push({ w: syncText(m[0]), raw: m[0], at: v.map[m.index] })
-  return out
-}
 const SRC_CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u // scripts without spaces: matching needs one word per character
 function pvNormCaret(text) { // syncText words with the raw offset of every character (click -> exact letter)
   const { s, map } = syncNormMap(String(text))
@@ -1908,12 +1902,6 @@ function syncNeedleAt(t, needle, hint, wi) { // PDF text -> source pos of its wi
   const w = words[Math.min(words.length - 1, best + w0)]
   return posOfLine(t, w.ln) + w.at
 }
-function pvCmdLine(s) { // bare command (also "table(", "#set page("): no rendered words to anchor
-  s = String(s || '').trim()
-  return /^#[\w-]+(?:\s*(?:\([^)]*\)|[\(\[]))?$/.test(s) // #figure(, #pagebreak()
-    || /^[\w-]+\s*[\(\[]$/.test(s) // bare table(
-    || /^#(?:set|show|let|import|include)\b[^\[]*$/.test(s) // #set page(, #show heading.where(...): no content block
-}
 function syncAnchor(lines, line) { // source line of the open tab -> its first word on paper (null: nothing on paper belongs to it)
   if (!(lines[line - 1] || '').trim()) return null
   return smHitAt(posOfLine(lines.join('\n'), line))
@@ -2027,12 +2015,6 @@ function syncNearPair(lines, line) { // nearest anchored content above and below
     fwd: scan(line + 1, inFig ? end : Math.min(lines.length, line + 12), 1) // inside a figure: its own span only
   }
 }
-function syncNearHit(lines, line) { // blank/command lines still move the paper: next content for a command, the text above for a blank
-  const hint = pvFigureHint(lines, line)
-  if (hint) return hint
-  const pair = syncNearPair(lines, line)
-  return pvCmdLine(lines[line - 1]) ? (pair.fwd || pair.back) : (pair.back || pair.fwd)
-}
 function pvGuessBetween(pair) { // no anchor on this line: the paper space between the text above and below
   if (!pair || (!pair.back && !pair.fwd)) return null
   const b = pair.back, f = pair.fwd
@@ -2097,7 +2079,6 @@ function syncToPv(force) { // force: explicit navigation (outline/find), works e
   if (!cv) return
   const pr = pv.getBoundingClientRect(), cr = cv.getBoundingClientRect()
   const want = pv.scrollTop + cr.top - pr.top + hit.it.y * cr.height / (hit.it.vh || cv.height || 1) - pv.clientHeight / 2
-  syncPage = hit.pi
   syncEdOff = 0 // the preview centers the cursor target: the reading point is the center again
   syncEdX = -1
   const dy = want - pv.scrollTop
@@ -2339,7 +2320,6 @@ $('preview').addEventListener('click', async e => { // preview -> editor: the wo
   const vh = (items[0] && items[0].vh) || cv.height || 1
   syncEdOff = Math.max(1 - pv.clientHeight / 2, Math.min(pv.clientHeight / 2 - 1, e.clientY - (pv.getBoundingClientRect().top + pv.clientHeight / 2)))
   syncEdX = x / (r.width || 1) // the clicked column keeps owning follow on two-column pages
-  syncPage = pi
   if (await smClick(pi, items, x, y, r.width / vw, r.height / vh, r.width, r.height, cv) || activeFile) return
   const at = pvSecAtY(pi, y / (r.height || 1) * vh) // a page without text (pagebreaks, a full-page drawing): the section it belongs to
   if (at && at.sec) jumpPos(posOfLine(getT(), at.sec.line))

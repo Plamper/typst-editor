@@ -7,7 +7,7 @@ import globals from 'globals'
 
 const WEB = path.resolve(import.meta.dirname, '../web')
 const RULES = {
-  'no-undef': 'error', 'no-dupe-keys': 'error', 'no-dupe-args': 'error', 'no-dupe-else-if': 'error', 'no-duplicate-case': 'error',
+  'no-undef': 'error', 'no-unused-vars': ['error', { vars: 'all', args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }], 'no-dupe-keys': 'error', 'no-dupe-args': 'error', 'no-dupe-else-if': 'error', 'no-duplicate-case': 'error',
   'no-const-assign': 'error', 'no-import-assign': 'error', 'no-self-assign': 'error', 'no-unreachable': 'error',
   'no-unsafe-finally': 'error', 'no-unsafe-negation': 'error', 'use-isnan': 'error', 'valid-typeof': 'error', 'no-compare-neg-zero': 'error',
 }

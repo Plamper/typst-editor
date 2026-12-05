@@ -8,7 +8,7 @@ const preview = read('50-preview.js')
 const srcMask = preview.slice(preview.indexOf('function srcMask'), preview.indexOf('function srcHeadings'))
 const srcView = settings.slice(settings.indexOf('const SRC_MATH'), settings.indexOf('function srcObjs'))
 const ctx = vm.createContext({})
-const srcNorm = settings.slice(settings.indexOf('function srcLineWords'), settings.indexOf('function pvCaretIndex')) + settings.slice(settings.indexOf('function syncText'), settings.indexOf('function syncWords'))
+const srcNorm = settings.slice(settings.indexOf('const SRC_CJK'), settings.indexOf('function pvCaretIndex')) + settings.slice(settings.indexOf('function syncText'), settings.indexOf('function syncWords'))
 vm.runInContext(srcMask + srcView + srcNorm, ctx)
 
 test('a bare URL stays visible text, a real comment still ends the line', () => {

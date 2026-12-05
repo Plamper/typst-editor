@@ -13,10 +13,16 @@ const viewSlice = code.slice(code.indexOf('const SRC_MATH'), code.indexOf('funct
 vm.runInContext(pvCode.slice(pvCode.indexOf('function srcMask'), pvCode.indexOf('function pvSecAt')), ctx)
 vm.runInContext(viewSlice, ctx)
 vm.runInContext(syncSlice, ctx)
-vm.runInContext(code.slice(code.indexOf('function srcLineWords'), code.indexOf('function pvCaretIndex')) + code.slice(code.indexOf('function srcAfter'), code.indexOf('function pvViewWords')), ctx)
+vm.runInContext(code.slice(code.indexOf('const SRC_CJK'), code.indexOf('function pvCaretIndex')) + code.slice(code.indexOf('function srcAfter'), code.indexOf('function pvViewWords')), ctx)
 loadMap(ctx)
 const onDoc = fn => (lines, line, pages, ...rest) => { useDoc(ctx, lines, pages); return fn(lines, line, pages, ...rest) } // the map reads the paper and the open text as globals
-const syncAnchor = onDoc((lines, line) => ctx.syncAnchor(lines, line)), syncNearHit = onDoc(ctx.syncNearHit), pvFigureHint = onDoc(ctx.pvFigureHint)
+const syncAnchor = onDoc((lines, line) => ctx.syncAnchor(lines, line)), syncNearHit = onDoc((lines, line) => { // the old blank-line rule, kept here so syncNearPair and pvFigureHint stay covered
+  const hint = ctx.pvFigureHint(lines, line)
+  if (hint) return hint
+  const pair = ctx.syncNearPair(lines, line), s = String(lines[line - 1] || '').trim()
+  const cmd = /^#[\w-]+(?:\s*(?:\([^)]*\)|[\(\[]))?$/.test(s) || /^[\w-]+\s*[\(\[]$/.test(s) || /^#(?:set|show|let|import|include)[^\[]*$/.test(s)
+  return cmd ? (pair.fwd || pair.back) : (pair.back || pair.fwd)
+}), pvFigureHint = onDoc(ctx.pvFigureHint)
 const page = texts => texts.map((s, y) => ({ s, y: y * 20, vh: 800 }))
 function outlineCtx(extra) { // real source parser + heading matcher, not stubs
   const c = vm.createContext({ posOfLine: (t, ln) => { let p = 0; for (let i = 1; i < ln; i++) p = t.indexOf('\n', p) + 1; return p },
@@ -154,13 +160,6 @@ test('word offsets follow NFKC-normalized math glyphs', () => {
 test('a line-break hyphen still finds its source word', () => {
   const t = 'Hyphenation is long.'
   assert.equal(ctx.syncNeedleAt(t, 'Hyphen-', 1, 0), 0)
-})
-test('multi-line set/show commands are commands, not text anchors', () => {
-  assert.equal(ctx.pvCmdLine('#set page('), true)
-  assert.equal(ctx.pvCmdLine('#set page(margin: 2cm)'), true)
-  assert.equal(ctx.pvCmdLine('#let x = 1'), true)
-  assert.equal(ctx.pvCmdLine('#show heading.where(level: 1): it => [Hi]'), false)
-  assert.equal(ctx.pvCmdLine('normal prose'), false)
 })
 test('a figure without a caption never borrows the next caption', () => {
   const lines = ['= Chart', '#figure(', '  box[rect()],', ')', '', '#figure(', '  box[circle()],', '  caption: [Next figure.],', ')']

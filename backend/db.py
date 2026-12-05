@@ -904,15 +904,6 @@ def save_room(doc_id: str, yjs: bytes, text: str) -> None:
     quota.invalidate_quota_cache(row["owner"])
 
 
-def clear_room_state(doc_id: str) -> None:
-    con = connect()
-    try:
-        con.execute("UPDATE docs SET yjs=NULL WHERE id=?", (doc_id,))
-        con.commit()
-    finally:
-        con.close()
-
-
 def trashed_or_gone(doc_id: str) -> bool:
     con = connect()
     try:

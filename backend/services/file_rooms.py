@@ -99,12 +99,6 @@ def max_len(room: str) -> int:
     return project_files.max_size(split(room)[1])
 
 
-def clear_room_state(room: str) -> None:
-    project_id, path = split(room)
-    with db.tx() as con:
-        con.execute("DELETE FROM file_rooms WHERE project_id=? AND path=?", (project_id, path))
-
-
 def is_trashed(room: str) -> bool:
     """Checked on every sync step 1: the row only, the flusher notices unreadable bytes (current)."""
     project_id, path = split(room)

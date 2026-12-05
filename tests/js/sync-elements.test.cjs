@@ -19,7 +19,7 @@ function syncCtx() {
   vm.runInContext(slice(preview, 'function srcMask', 'function pvSecAt'), c)
   vm.runInContext(slice(settings, 'const SRC_MATH', 'function srcObjs'), c)
   vm.runInContext(slice(settings, 'function syncText', 'function syncToPv'), c)
-  vm.runInContext(slice(settings, 'function srcLineWords', 'function pvCaretIndex') + slice(settings, 'function srcAfter', 'function pvViewWords'), c)
+  vm.runInContext(slice(settings, 'const SRC_CJK', 'function pvCaretIndex') + slice(settings, 'function srcAfter', 'function pvViewWords'), c)
   loadMap(c)
   c.anchor = (lines, line, pages) => { useDoc(c, lines, pages); return c.syncAnchor(lines, line) }
   return c
@@ -69,7 +69,7 @@ function viewCtx() {
   vm.runInContext(slice(preview, 'function srcMask', 'function srcHeadings'), c)
   vm.runInContext(slice(settings, 'const SRC_MATH', 'function srcObjs'), c)
   vm.runInContext('const srcObjCache = new Map();' + slice(settings, 'function srcObjs', 'const srcObjCache'), c)
-  vm.runInContext(slice(settings, 'function srcLineWords', 'function syncWords'), c)
+  vm.runInContext(slice(settings, 'const SRC_CJK', 'function syncWords'), c)
   vm.runInContext(slice(settings, 'function pvFileAnchor', 'function pvSrcImages'), c)
   return c
 }

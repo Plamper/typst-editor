@@ -1034,12 +1034,6 @@ function pvSections() { // source heading line -> PDF page, in document order (t
   if (doc) pvSecMemo = { doc, outline: pvOutline, gen: pvOutlineGen, out }
   return out
 }
-function pvSecAt(page) { // preview page -> section start + the next section (both may be null)
-  const secs = pvSections()
-  let i = -1
-  for (let k = 0; k < secs.length && secs[k].page <= page; k++) i = k
-  return { sec: i >= 0 ? secs[i] : null, next: i >= 0 ? (secs[i + 1] || null) : null }
-}
 function pvSecAtLine(line) { // source line -> its section with inclusive page and line bounds
   const secs = pvSections()
   let i = -1

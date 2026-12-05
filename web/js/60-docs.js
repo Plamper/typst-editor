@@ -1,5 +1,5 @@
 // --- Docs ---
-let folders = [], lastOwn = [], lastShared = [], lastTrash = [], findQ = '', findT = 0
+let lastOwn = [], lastShared = [], lastTrash = [], findQ = '', findT = 0
 let contentHits = new Map(), contentHitQ = '', searchN = 0
 let searchFold = new Set() // folders collapsed during this search; the saved state stays untouched
 const SEARCH_DEFAULTS = Object.freeze({ projects: true, modules: true, shared: true, trash: true, outline: false, content: true })
@@ -763,7 +763,7 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   prov?.destroy(); ydoc?.destroy(); prov = ydoc = ytext = null
   closeFileLive()
   const wd = $('wsDot'); if (wd) { wd.style.background = '#8e8e93'; wd.title = t('docs.offline') }; const wt0 = $('wsTxt'); if (wt0) wt0.textContent = t('docs.offline')
-  threads = []; members = []; lastC = ''; marks = new Set(); syncPage = 0; syncEdOff = 0; syncEdX = -1; syncEdMiss = false // do not carry click page/reading point into next doc
+  threads = []; members = []; lastC = ''; marks = new Set(); syncEdOff = 0; syncEdX = -1; syncEdMiss = false // do not carry click page/reading point into next doc
   docProject = ''; docFolder = ''; docResReadonly = true
   activeFile = ''; clearTimeout(fileT); bibKeys = [] // tabs closed (see paintTabs)
   $('tabs').style.display = 'none'

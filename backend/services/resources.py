@@ -22,9 +22,6 @@ REF_RE = re.compile(r'"([^"\n]{1,240})"')
 # handful of files; the cap only stops cycles and pathological inputs. A capped-away
 # file surfaces as a normal Typst "file not found" compile error, never as silent success.
 REACHABLE_MAX = 500
-# The compile entry file is the doc itself: a resource by that name would shadow it in
-# every compile. New/updated resources reject it; get/read/delete keep working for any pre-existing rows.
-RESERVED_NAMES = frozenset({ENTRY})
 # What a path segment cannot hold: file system and quoted-reference delimiters, control, line-separator and bidi-override
 # characters, lone surrogates. Every other character, any script and emoji included, is a valid name.
 NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]')

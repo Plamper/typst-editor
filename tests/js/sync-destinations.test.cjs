@@ -75,7 +75,7 @@ test('a cursor on a caption line anchors to the caption, the image line to the p
   const c = vm.createContext({ posOfLine, text, box })
   vm.runInContext(slice(preview, 'function srcMask', 'function srcHeadings'), c)
   vm.runInContext(slice(settings, 'const SRC_MATH', 'function srcObjs'), c)
-  vm.runInContext(slice(settings, 'function srcLineWords', 'function syncWords'), c)
+  vm.runInContext(slice(settings, 'const SRC_CJK', 'function syncWords'), c)
   vm.runInContext(slice(settings, 'const srcViewLines', 'function pvViewPage'), c)
   vm.runInContext(slice(settings, 'function pvCallEnd', 'function pvFigureHint'), c)
   vm.runInContext('let activeFile = ""; function getT() { return text } function pvImgMatch() { return [box] }', c)
@@ -96,7 +96,7 @@ test('a click in a word gap of a hyphen-split paragraph keeps the caret behind t
 function viewCtxLite() {
   const c = vm.createContext({ posOfLine })
   vm.runInContext(slice(settings, 'const SRC_MATH', 'function srcObjs'), c)
-  vm.runInContext(slice(settings, 'function srcLineWords', 'function syncWords'), c)
+  vm.runInContext(slice(settings, 'const SRC_CJK', 'function syncWords'), c)
   return c
 }
 

@@ -16,7 +16,7 @@ function viewCtx(srcs) {
   const c = vm.createContext({ posOfLine, srcList: srcs || [] })
   vm.runInContext(slice(preview, 'function srcMask', 'function srcHeadings'), c)
   vm.runInContext(slice(settings, 'const SRC_MATH', 'function srcObjs'), c)
-  vm.runInContext(slice(settings, 'function srcLineWords', 'function syncWords'), c)
+  vm.runInContext(slice(settings, 'const SRC_CJK', 'function syncWords'), c)
   vm.runInContext(slice(settings, 'function pvWordChar', 'function locateNear'), c)
   vm.runInContext('function pvSrcList() { return srcList }', c)
   return c

@@ -60,7 +60,7 @@ $('mode').onclick = e => {
   $('err').textContent = ''
 }
 async function login(u, p) {
-  const go = $('go'), mode = $('mode'), old = go.textContent
+  const go = $('go'), mode = $('mode')
   go.disabled = true; mode.disabled = true; go.textContent = regMode ? t('login.signingUp') : t('login.signingIn')
   try {
     const body = regMode ? { username: u, password: p, invite: $('inv').value.trim() || joinToken() || undefined } : { username: u, password: p }

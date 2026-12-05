@@ -1,15 +1,15 @@
 // Personal templates: global per account (API), all kinds in one list (.typ/.bib/.csv/...)
 // myTpl = OWN shelf (editable). The open document compiles against its project files instead (see loadProjectFiles).
-let myTpl = [], tplFolders = []
+let myTpl = []
 let docProject = '', docResReadonly = true
 let tplLoadN = 0, tplLoadP = null
 async function loadTpl() { // list only: never touches editor text (SSE-safe, dirty editors survive)
   const n = ++tplLoadN, who = user
   let p = tplLoadP = (async () => {
     try {
-      const [r, f] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/tplfolders')])
+      const r = await api('GET', '/api/templates')
       if (n !== tplLoadN || who !== user) return
-      myTpl = r.templates; tplFolders = f.folders
+      myTpl = r.templates
     } catch (e) { return } // offline/error: keep the known shelf
     paintTpls()
     if (docId) queueRender()

@@ -188,16 +188,13 @@ test('opening a module right after a create asks the server when the list refres
 })
 
 test('an awaited resource list waits for the load that superseded it', async () => {
-  const rows = [deferred(), deferred()], folders = [deferred(), deferred()]
+  const rows = [deferred(), deferred()]
   const lists = [[{ name: 'sources.bib' }], [{ name: 'sources.bib' }, { name: 'numbers.csv' }]]
   let next = -1
   const c = vm.createContext({
     user: 'alice', docId: '', docProject: '', activeFile: '', tabDirty: false,
-    myTpl: [], tplFolders: [], tplLoadN: 0, tplLoadP: null, painted: 0,
-    api: (_method, url) => {
-      if (!url.endsWith('/tplfolders')) next++
-      return (url.endsWith('/tplfolders') ? folders[next] : rows[next]).promise
-    },
+    myTpl: [], tplLoadN: 0, tplLoadP: null, painted: 0,
+    api: () => rows[++next].promise,
     paintTpls: () => { c.painted++ }, queueRender: () => {},
   })
   vm.runInContext(part('web/js/20-completions.js', 'async function loadTpl(', 'const fileRefs'), c)
@@ -205,10 +202,10 @@ test('an awaited resource list waits for the load that superseded it', async () 
   const fresh = c.loadTpl()
   let staleDone = false
   stale.then(() => { staleDone = true })
-  rows[0].resolve({ templates: lists[0] }); folders[0].resolve({ folders: [] })
+  rows[0].resolve({ templates: lists[0] })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(staleDone, false) // superseded load must not resolve against its stale list
-  rows[1].resolve({ templates: lists[1] }); folders[1].resolve({ folders: [] })
+  rows[1].resolve({ templates: lists[1] })
   await stale
   await fresh
   assert.equal(staleDone, true)

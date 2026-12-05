@@ -451,16 +451,6 @@ function queueFileSave() { // file/template tab: only that text + preview, no Yj
     if (await flushTab()) queueRender()
   }, SAVE_MS)
 }
-function mainAppend(line) { // add a line at the end of the document text through Yjs (editor, preview and peers follow)
-  if (window.suggestionDraft) {
-    const s = getT()
-    cm.dispatch({ changes: { from: s.length, insert: (s && !s.endsWith('\n') ? '\n' : '') + line + '\n' } })
-    return
-  }
-  if (!ytext || docRole === 'reviewer') return
-  const s = ytext.toString()
-  ydoc.transact(() => ytext.insert(s.length, (s && !s.endsWith('\n') ? '\n' : '') + line + '\n'), 'tabs')
-}
 const bibStaged = () => !!(window.suggestionDraft || window.changeSession) // edits go through the editor into the draft, never into the live text
 const mainText = () => bibStaged() ? getT() : (ytext?.toString() ?? shadow ?? '')
 const bibRef = (r, folder = docFolder) => (r.startsWith('/') ? r : (folder ? folder + '/' : '') + r).split('/') // a quoted path as project path

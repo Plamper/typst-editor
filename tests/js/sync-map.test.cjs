@@ -13,7 +13,7 @@ const ctx = vm.createContext({
 vm.runInContext([
   cut(preview, 'function srcMask', 'function srcHeadings'),
   cut(settings, 'const SRC_MATH', 'function srcObjs'),
-  cut(settings, 'function srcLineWords', 'function pvCaretIndex'),
+  cut(settings, 'const SRC_CJK', 'function pvCaretIndex'),
   cut(settings, 'function syncText', 'function syncWords'),
   cut(settings, 'function srcAfter', 'function pvViewWords'),
   cut(settings, 'function pvMathNorm', 'function pvSrcMath'),
