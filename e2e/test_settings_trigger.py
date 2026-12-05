@@ -36,9 +36,15 @@ def test_collapsed_rail_avatar_opens_settings(page):
     pop = page.locator("#setPop")
     expect(rail).to_be_visible()
     expect(rail).to_have_attribute("aria-expanded", "false")
+    box = rail.bounding_box()
+    assert box
     page.click("#railAv")
     expect(pop).to_be_visible()
     expect(rail).to_have_attribute("aria-expanded", "true")
-    page.click("#railAv")
+    assert page.evaluate(
+        "([x, y]) => document.elementFromPoint(x, y) === document.body",
+        [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2],
+    )
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(pop).not_to_be_visible()
     expect(rail).to_have_attribute("aria-expanded", "false")

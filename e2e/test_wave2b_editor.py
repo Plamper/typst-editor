@@ -68,16 +68,12 @@ def test_9_format_shortcut_preview_shortcuts_spell(page):
     expect(pop).to_be_visible()
     expect(pop.locator('.setNavItem[data-category="shortcuts"]')).to_have_class(re.compile(r"\bactive\b"))
     expect(pop.locator('[data-shortcut-row="format"]')).to_contain_text("Format document")
-    page.locator("#who").click()  # Settings holds the shortcut editor now
-    if not pop.is_visible():
-        page.locator("#who").click()
-    expect(pop).to_be_visible()
     expect(pop.locator('.setNavItem[data-category="shortcuts"]')).to_have_count(1)
     expect(pop.locator("#spellSel")).to_have_count(1)
     pop.locator('.setNavItem[data-category="editor"]').click()  # editor controls live in the Editor view
     pop.locator("#fmtSave").check()  # format on save on: Ctrl+S saves formatted
     expect(pop.locator("#fmtSave")).to_be_checked()
-    page.locator("#who").click()  # settings overlays the editor: close before typing
+    pop.locator(".sTop button").nth(0).click()  # settings overlays the editor: close before typing
     expect(pop).not_to_be_visible()
     type_source(page, UNFORMATTED)
     page.keyboard.press("ControlOrMeta+S")
