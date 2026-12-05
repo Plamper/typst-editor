@@ -31,11 +31,10 @@ make dev      # http://127.0.0.1:8978, data in ./data, registration open
 | `make lint` | `ruff check`. |
 | `make typecheck` | `mypy`. |
 | `make web` | Build `index.html` from `web/`. |
-| `make web-check` | Fail if `index.html` is out of date. |
 | `make i18n-check` | Fail on missing translation keys or hardcoded strings. |
 | `make vendor` | Download pinned frontend assets into `vendor/` (needs network). |
 | `make e2e` | Browser smoke tests with Playwright. |
-| `make check` | Everything CI runs: lint, typecheck, web-check, i18n-check, test. |
+| `make check` | Everything CI runs: lint, typecheck, i18n-check, test. |
 
 ## Repository layout
 
@@ -48,7 +47,7 @@ make dev      # http://127.0.0.1:8978, data in ./data, registration open
 | `backend/config.py` | All settings, defaults and parsing. |
 | `backend/db.py`, `backend/schema.sql` | Database setup and append-only migrations. |
 | `web/` | Frontend sources, see [`web/README.md`](../../web/README.md). |
-| `index.html` | Generated frontend. Do not edit by hand. |
+| `index.html` | Generated frontend, not committed. |
 | `cm-build/`, `vendor-cm.js` | CodeMirror bundle and its build. |
 | `vendor/` | Pinned third-party assets and fonts served by the app. |
 | `scripts/` | Backup, vendoring and maintenance scripts. |
@@ -57,11 +56,10 @@ make dev      # http://127.0.0.1:8978, data in ./data, registration open
 
 ## Frontend changes
 
-Edit files under `web/`, then rebuild and commit the regenerated `index.html` together with your change:
+Edit files under `web/`, then rebuild (`make dev` and `make test` do it for you):
 
 ```bash
-python web/build.py           # regenerate index.html
-python web/build.py --check   # what CI runs
+python web/build.py           # regenerate index.html (not committed)
 ```
 
 ## Tests

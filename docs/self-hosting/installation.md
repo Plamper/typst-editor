@@ -105,6 +105,7 @@ git clone https://github.com/fl-grtg/typst-editor.git
 cd typst-editor
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
+python web/build.py                  # builds the frontend (index.html)
 cp config.example.toml config.toml   # optional, edit as needed
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8978 --workers 1 --no-proxy-headers
 ```

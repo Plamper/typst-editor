@@ -2,8 +2,7 @@
 """Assemble the single-file frontend (index.html) from web/ sources.
 
 Usage:
-    python web/build.py            # write index.html
-    python web/build.py --check    # exit 1 if index.html is out of date (CI)
+    python web/build.py            # write index.html (not committed; the Docker build runs this too)
 
 The shell (web/index.shell.html) contains lines of the form
 ``@@include css/00-tokens.css@@``; each is replaced verbatim by that file's
@@ -15,7 +14,6 @@ Stdlib only, no Node needed at build or run time.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -91,16 +89,7 @@ def build() -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--check", action="store_true", help="fail if index.html differs from the build")
-    args = ap.parse_args()
     built = build()
-    if args.check:
-        if not OUT.is_file() or _read(OUT) != built:
-            print("index.html is out of date - run: python web/build.py", file=sys.stderr)
-            return 1
-        print("index.html is up to date")
-        return 0
     with OUT.open("w", encoding="utf-8", newline="") as f:
         f.write(built)
     print(f"wrote {OUT.name} ({len(built.encode('utf-8'))} bytes)")

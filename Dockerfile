@@ -1,5 +1,11 @@
 # Digest pin: check `docker buildx imagetools inspect` for the tag below before release,
 # Dependabot (docker ecosystem) bumps the pin automatically.
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS web
+WORKDIR /app
+COPY web/ ./web/
+COPY vendor/manifest.json ./vendor/
+RUN python web/build.py
+
 FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 ARG TARGETARCH
 ENV TYPST_VERSION=0.15.1
@@ -26,7 +32,8 @@ RUN set -eux; \
 # Runtime contents: the backend, the backup and password reset scripts, the built frontend (FRONT_FILES in backend/routers/frontend.py) and vendor/
 COPY backend/ ./backend/
 COPY scripts/backup.py scripts/reset_password.py ./scripts/
-COPY index.html vendor-cm.js manifest.json icon.svg icon-192.png icon-512.png docker-entrypoint.sh ./
+COPY --from=web /app/index.html ./
+COPY vendor-cm.js manifest.json icon.svg icon-192.png icon-512.png docker-entrypoint.sh ./
 COPY vendor/ ./vendor/
 ENV DATA_DIR=/app/data
 ENV PYTHONDONTWRITEBYTECODE=1

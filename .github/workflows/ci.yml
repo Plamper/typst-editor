@@ -27,11 +27,11 @@ jobs:
           tar -xJf /tmp/typst.tar.xz -C /tmp
           sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
           typst --version
+      - run: python web/build.py
       - run: pytest -q
         env:
           REQUIRE_TYPST: "1"
       - run: python scripts/backup.py --dry-run
-      - run: python web/build.py --check
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -128,6 +128,7 @@ jobs:
           sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
       # Split evenly across 3 runners x 2 workers (6 workers / 12 vCPUs) to cut
       # wall-clock time and avoid 4-way CPU contention on a single runner.
+      - run: python web/build.py
       - run: pytest e2e -q -n 2 --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v7
         if: failure()

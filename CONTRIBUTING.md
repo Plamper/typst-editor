@@ -22,7 +22,7 @@ make check        # lint + type check + tests + frontend build check
 | `backend/deps.py`, `backend/services/` | Shared helpers: auth dependency, access checks, locks, quota, snapshots, ... |
 | `backend/schemas.py` | Request models |
 | `web/` | **Source of the frontend** (see `web/README.md`) |
-| `index.html` | Generated single-file frontend, committed. Do not edit by hand |
+| `index.html` | Generated single-file frontend, not committed (`python web/build.py`) |
 | `cm-build/`, `vendor-cm.js` | CodeMirror bundle and its build |
 | `tests/` | Backend tests (`pytest`) |
 | `e2e/` | Browser smoke tests (Playwright, opt-in, not part of the default `pytest` run) |
@@ -32,11 +32,8 @@ make check        # lint + type check + tests + frontend build check
 Edit files under `web/` (CSS in `web/css/`, JavaScript in `web/js/`, markup in `web/index.shell.html`), then:
 
 ```bash
-python web/build.py          # regenerate index.html
-python web/build.py --check  # what CI runs
+python web/build.py          # regenerate index.html (not committed)
 ```
-
-Commit the regenerated `index.html` together with your source change.
 
 ## Tests
 

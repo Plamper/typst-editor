@@ -1,10 +1,9 @@
 # web/ – frontend sources
 
-`index.html` (repo root) is **generated** from the files in this directory. Edit the sources, then rebuild:
+`index.html` (repo root) is **generated** from the files in this directory and not committed. Edit the sources, then rebuild:
 
 ```bash
-python web/build.py          # writes ../index.html
-python web/build.py --check  # CI: fails if index.html is stale
+python web/build.py          # writes ../index.html (make dev, make test and the Docker build run it too)
 ```
 
 The build is a plain concatenation (Python standard library only, no Node). Each line of the form
@@ -24,5 +23,4 @@ Output is byte-identical to a hand-written single file, so the served frontend i
 
 - The `js/NN-*.js` files share one scope: they are *not* standalone modules. Order matters (filename prefix).
 - Do not add banner comments that duplicate section names; keep the section comment at the top of each file.
-- Next step (planned): turn these into real ES modules with explicit imports and a bundler. Until then, keep the
-  byte-for-byte guarantee: `python web/build.py --check` must stay green.
+- Next step (planned): turn these into real ES modules with explicit imports.

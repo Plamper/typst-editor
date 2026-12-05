@@ -26,8 +26,7 @@ Remove rows that do not apply. Keep the Total row.
 
 <!-- Check only what you actually did. Do not edit the lines. -->
 
-- [ ] `make check` passes (lint, types, tests, frontend build check)
+- [ ] `make check` passes (lint, types, i18n, tests)
 - [ ] Tests added or updated for behaviour changes
-- [ ] If `web/` changed: `index.html` regenerated with `python web/build.py`
 - [ ] Database changes are a new append-only migration
 - [ ] Docs/README updated if needed
