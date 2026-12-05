@@ -9,7 +9,7 @@ pv2 (stale switch): a render queued for the doc must not replace the template
 pv3 (long doc): 30 pages render virtualized; a re-render keeps the deep scroll
     anchor; cursor follow reaches the first/last page through the text index.
 """
-from helpers import create_doc, doc_project, open_private_copy, put_file, register
+from helpers import create_doc, doc_project, open_private_copy, put_file, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -81,9 +81,7 @@ def test_pv3_long_doc_virtualized_anchor_and_follow(page):
     big = "\n\n#pagebreak()\n\n".join(
         f"= Page {i}\n\nMarkerPage{i:02d}zz body {i}." for i in range(1, 31)
     )
-    page.click("#cm .cm-content")
-    page.keyboard.press("ControlOrMeta+A")
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", big)
+    type_source(page, big)
     expect(page.locator("#cm .cm-content")).to_contain_text("MarkerPage30zz")
     slots = page.locator("#preview .pvPage")
     expect(slots).to_have_count(30, timeout=BIG_TIMEOUT)

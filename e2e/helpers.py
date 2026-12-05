@@ -13,7 +13,12 @@ def _goto_home(page: Page) -> None:
     page.wait_for_function("window.__booted === true")
 
 
+def _check_name(name: str) -> None:
+    assert len(name) <= 20, f"test username {name!r} has {len(name)} chars, the backend allows 20"
+
+
 def register(page: Page, name: str, pw: str = "pass1234pass", *, via_ui: bool = False) -> None:
+    _check_name(name)
     if via_ui:
         _goto_home(page)
         page.click("#mode")  # switch "Sign in" -> "Sign up"
@@ -28,6 +33,7 @@ def register(page: Page, name: str, pw: str = "pass1234pass", *, via_ui: bool = 
 
 
 def login(page: Page, name: str, pw: str = "pass1234pass") -> None:
+    _check_name(name)
     _goto_home(page)
     page.fill("#u", name)
     page.fill("#p", pw)
@@ -46,7 +52,24 @@ def create_doc(page: Page, title: str = "New document") -> None:
     expect(page.locator("#cm .cm-content")).to_have_attribute("contenteditable", "true")
 
 
+def wait_doc_sync(page: Page, timeout: int = 15_000) -> None:
+    """Wait for the first live sync before replacing a document's source.
+
+    The editor opens empty and fills from the WebSocket. Replacing the text in
+    that window makes Yjs merge two full texts (an insert at position 0 vs. the
+    server state), which showed up as corrupted source on a loaded runner
+    ("#pgebreak()"). Offline tests skip the wait: nothing will arrive there.
+    """
+    if page.evaluate("() => navigator.onLine === false"):
+        return
+    try:
+        page.wait_for_function("window.__docSynced === true", timeout=timeout)
+    except PwTimeout:
+        pass  # no live document (or the socket never came up): keep the test's own assertions
+
+
 def type_source(page: Page, text: str) -> None:
+    wait_doc_sync(page)
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+A")
     # Keyboard.type drops single keys when the CI runner is loaded; execCommand
@@ -63,10 +86,7 @@ def put_source(page: Page, text: str) -> None:
     fixtures of the sync tests are measured against the exact source, so they
     insert it atomically.
     """
-    try:  # the dot says "Live" once the websocket is up; never fail on a different label
-        expect(page.locator("#wsTxt")).to_contain_text("Live", timeout=15_000)
-    except AssertionError:
-        pass
+    wait_doc_sync(page)
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+A")
     assert page.evaluate("(t) => document.execCommand('insertText', false, t)", text)

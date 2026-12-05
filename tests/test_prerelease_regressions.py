@@ -97,15 +97,36 @@ def test_checkpoint_capture_does_not_reserve_sqlite_writer(c, monkeypatch):
 def test_checkpoint_rejects_changes_during_capture(c, monkeypatch):
     pid, did = project(c)
     capture = project_history.capture
+    calls = []
 
     def changed(con, project_id):
         state = capture(con, project_id)
+        calls.append(1)
         with db.tx() as writer:
-            writer.execute("UPDATE docs SET content='new' WHERE id=?", (did,))
+            writer.execute("UPDATE docs SET content=? WHERE id=?", (f'new {len(calls)}', did))
         return state
 
     monkeypatch.setattr(project_history, 'capture', changed)
     assert c.post(f'/api/projects/{pid}/snapshots', json={}).status_code == 409
+    assert len(calls) == 2  # one retry with fresh state, then the conflict stands
+
+
+def test_checkpoint_retries_once_after_a_change_during_capture(c, monkeypatch):
+    pid, did = project(c)
+    capture = project_history.capture
+    calls = []
+
+    def changed_once(con, project_id):
+        state = capture(con, project_id)
+        calls.append(1)
+        if len(calls) == 1:
+            with db.tx() as writer:
+                writer.execute("UPDATE docs SET content='new' WHERE id=?", (did,))
+        return state
+
+    monkeypatch.setattr(project_history, 'capture', changed_once)
+    assert c.post(f'/api/projects/{pid}/snapshots', json={}).status_code == 200
+    assert len(calls) == 2
 
 
 def test_failed_restore_retains_sources_files_and_history(c, monkeypatch):

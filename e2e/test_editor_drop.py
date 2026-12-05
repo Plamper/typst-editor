@@ -43,9 +43,18 @@ def test_image_lands_at_the_pointer_and_data_on_its_own_line(page):
     chip = page.locator(".editorDrop .edChip")
     expect(chip).to_have_text('#image("pic.png", width: 80%)')  # the spot and the text it writes show while dragging
     assert page.locator("#cm .cm-content").inner_text().splitlines()[0] == "First line"  # the text itself never moves
+    # The drop glow clears after 1.2 s; observe it in-page so a slow IPC round-trip cannot miss it.
+    page.evaluate("""() => {
+      window.__dropGlow = '';
+      const obs = new MutationObserver(() => {
+        const els = [...document.querySelectorAll('#cm .cm-dropGlow')];
+        if (els.length) { window.__dropGlow = els.map(e => e.innerText).join(''); obs.disconnect(); }
+      });
+      obs.observe(document.getElementById('cm'), { childList: true, subtree: true, attributes: true });
+    }""")
     page.mouse.up()
     expect(chip).to_have_count(0)
-    assert "".join(page.locator("#cm .cm-dropGlow").all_inner_texts()) == '#image("pic.png", width: 80%)'  # and glows once it is in
+    page.wait_for_function("() => window.__dropGlow === '#image(\"pic.png\", width: 80%)'")  # and glows once it is in
     text = _text(page)
     assert '#image("pic.png", width: 80%)' in text.splitlines()[0] and text.splitlines()[0] != '#image("pic.png", width: 80%)'
 

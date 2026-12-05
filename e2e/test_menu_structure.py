@@ -1,4 +1,6 @@
 """Menubar: grouped submenus keep File, Edit, View and Help compact."""
+import re
+
 from helpers import create_doc, register
 from playwright.sync_api import expect
 
@@ -173,14 +175,14 @@ def test_sidebar_row_stays_open_without_a_tick(page):
     row.click()
 
     expect(menu).to_be_visible()
-    assert page.evaluate("document.body.classList.contains('noside')")
+    expect(page.locator("body")).to_have_class(re.compile(r"\bnoside\b"))
     row = menu.locator("button").filter(has_text="Toggle sidebar")
     expect(row).to_be_visible()
     expect(row.locator(".chk")).to_have_count(0)
     row.click()
 
     expect(menu).to_be_visible()
-    assert not page.evaluate("document.body.classList.contains('noside')")
+    expect(page.locator("body")).not_to_have_class(re.compile(r"\bnoside\b"))
 
 
 def test_preview_zoom_is_a_slider_in_its_own_submenu(page):

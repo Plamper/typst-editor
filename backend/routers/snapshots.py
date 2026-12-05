@@ -139,11 +139,17 @@ def list_project_snaps(project_id: str, req: Request, user: str = Depends(deps.m
 def make_project_snap(project_id: str, b: SnapNew, req: Request, user: str = Depends(deps.me)) -> dict:
     from backend.services import notifications, project_git, project_history, projects, quota
     deps.limited(req, "snapshots")
-    with project_history.prepared(project_id, user) as (state, expected), db.tx() as con:
-        projects.require(con, project_id, user, edit=True, note=False)  # saving a version changes nothing: no co-author for it
-        project_history.unchanged(con, project_id, expected)
-        sid = project_history.save(con, project_id, state, b.label.strip(), author=user, editors=notifications.take_writers(project_id))
-        owner = con.execute("SELECT owner FROM projects WHERE id=?", (project_id,)).fetchone()[0]
+    for attempt in range(2):
+        try:
+            with project_history.prepared(project_id, user) as (state, expected), db.tx() as con:
+                projects.require(con, project_id, user, edit=True, note=False)  # saving a version changes nothing: no co-author for it
+                project_history.unchanged(con, project_id, expected)
+                sid = project_history.save(con, project_id, state, b.label.strip(), author=user, editors=notifications.take_writers(project_id))
+                owner = con.execute("SELECT owner FROM projects WHERE id=?", (project_id,)).fetchone()[0]
+            break
+        except HTTPException as e:
+            if e.status_code != 409 or attempt == 1:
+                raise
     quota.invalidate_quota_cache(owner)
     project_git.schedule(project_id)
     return {"id": sid}

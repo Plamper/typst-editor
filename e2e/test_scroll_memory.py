@@ -1,5 +1,5 @@
 """Per-document scroll memory: editor + preview spots survive doc switches and reloads."""
-from helpers import create_doc, login, register
+from helpers import create_doc, login, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -33,9 +33,7 @@ def test_editor_and_preview_scroll_survive_switch_and_reload(page):
     register(page, 'e2e_scroll_memory')
     create_doc(page, 'Scroll memory A')
     source = '\n\n#pagebreak()\n\n'.join(f'= Section {i}\n\nSome body text for section {i}.' for i in range(1, 31))
-    page.click('#cm .cm-content')
-    page.keyboard.press('ControlOrMeta+A')
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", source)
+    type_source(page, source)
     expect(page.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     page.click('#followBtn')  # follow off: the saved preview spot must win on reopen
 
@@ -71,9 +69,7 @@ def test_scroll_memory_survives_another_tab(ctx):
     first = ctx.new_page()
     register(first, 'e2e_scroll_tabs')
     create_doc(first, 'Tab scroll A')
-    first.click('#cm .cm-content')
-    first.keyboard.press('ControlOrMeta+A')
-    assert first.evaluate("(t) => document.execCommand('insertText', false, t)", _long_source('Tab A'))
+    type_source(first, _long_source('Tab A'))
     expect(first.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     create_doc(first, 'Tab scroll B')
 
@@ -90,9 +86,7 @@ def test_scroll_memory_survives_another_tab(ctx):
     preview_a = first.locator('#preview').evaluate('el => el.scrollTop')
 
     _open_doc(second, 'Tab scroll B')
-    second.click('#cm .cm-content')
-    second.keyboard.press('ControlOrMeta+A')
-    assert second.evaluate("(t) => document.execCommand('insertText', false, t)", _long_source('Tab B'))
+    type_source(second, _long_source('Tab B'))
     expect(second.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     _follow_off(second)
     _scroll_to(second, 700, 1000)
@@ -121,9 +115,7 @@ def test_scroll_memory_survives_another_tab(ctx):
 def test_search_hit_wins_over_scroll_restore(page):
     register(page, 'e2e_scroll_search')
     create_doc(page, 'Search vs scroll')
-    page.click('#cm .cm-content')
-    page.keyboard.press('ControlOrMeta+A')
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", _long_source('Section', count=30))
+    type_source(page, _long_source('Section', count=30))
     expect(page.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     _follow_off(page)
     _scroll_to(page, 900, 1200)
@@ -158,9 +150,7 @@ def test_scroll_memory_is_local_to_this_device(browser, base_url):
     page = first.new_page()
     register(page, 'e2e_scroll_devices')
     create_doc(page, 'Device scroll')
-    page.click('#cm .cm-content')
-    page.keyboard.press('ControlOrMeta+A')
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", '\n\n#pagebreak()\n\n'.join(f'= Section {i}\n\nBody {i}.' for i in range(1, 21)))
+    type_source(page, '\n\n#pagebreak()\n\n'.join(f'= Section {i}\n\nBody {i}.' for i in range(1, 21)))
     expect(page.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     page.locator('#cm .cm-scroller').evaluate('el => el.scrollTo(0, 900)')
     page.locator('#preview').evaluate('el => el.scrollTo(0, 1200)')

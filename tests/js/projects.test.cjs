@@ -8,7 +8,7 @@ function node(tag, cls, text) { // just enough DOM for structured dialog bodies
     all: function () { return [this.text, ...this.children.map(k => k.all())].filter(Boolean).join(' ') } }
 }
 function setup(extra = {}) {
-  const c = vm.createContext({ el: node, lastOwn: [], lastShared: [], docId: 'd', docProject: 'p', openN: 1, activeFile: '', docResReadonly: false,
+  const c = vm.createContext({ el: node, lastOwn: [], lastShared: [], docId: 'd', docProject: 'p', openN: 1, openingDoc: false, activeFile: '', docResReadonly: false,
     flushTab: async () => true, flushTpl: async () => true, loadTpl: async () => {},
     loadProjectFiles: async () => true, fileUrl: (path, project = 'p') => '/api/projects/' + project + '/files/' + path, docFolder: '',
     refTo: path => path, sidebar: async () => {}, sidebarFresh: async () => {}, t: x => x, toast: () => {}, tabRemapEntry: () => {}, tabRemapPrefix: () => {}, ...extra })

@@ -64,9 +64,7 @@ def test_10_hundred_page_doc_stays_usable(page):
     create_doc(page, "Big doc")
     big = "\n\n#pagebreak()\n\n".join(f"= Page {i}\n\nSome body text {i}." for i in range(1, 101))
     page.click("#followBtn")  # follow off: a follow glide legitimately rasterizes every page it passes on its way down
-    page.click("#cm .cm-content")  # paste (not key-by-key): same input pipeline, ~90s faster
-    page.keyboard.press("ControlOrMeta+A")
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", big)
+    type_source(page, big)
     expect(page.locator("#cm .cm-content")).to_contain_text("Page 100")
     slots = page.locator("#preview .pvPage")
     expect(slots).to_have_count(100, timeout=BIG_TIMEOUT)

@@ -488,3 +488,49 @@ def test_folder_copy_to_another_project_is_rolled_back_when_an_entry_conflicts(p
     assert [d["title"] for d in payload["documents"]] == []  # the finished first copy was undone
     assert "src" not in payload["folders"]
     assert [f["path"] for f in payload["files"]] == ["util.typ"]
+
+
+def test_a_stale_sidebar_list_never_closes_a_fresh_document(page):
+    register(page, "e2e_stale_list")
+    create_doc(page, "Stale list A")
+    held = {}
+
+    def hold_list(route):
+        if "route" in held:
+            route.continue_()
+            return
+        held["response"] = route.fetch()
+        held["route"] = route
+
+    page.route("**/api/docs", hold_list)
+    assert page.request.post("/api/templates", data={"name": "stale.typ", "content": "= Stale"}).ok
+    for _ in range(120):
+        if "route" in held:
+            break
+        page.wait_for_timeout(50)
+    assert held.get("route"), "the sidebar refresh never asked for the list"
+
+    create_doc(page, "Stale list B")
+    expect(page.locator("#title")).to_have_text("Stale list B")
+
+    held["route"].fulfill(response=held["response"])
+    page.unroute("**/api/docs")
+    page.wait_for_timeout(1500)
+    expect(page.locator("#title")).to_have_text("Stale list B")
+
+
+def test_a_sidebar_repaint_keeps_keyboard_focus_on_the_row(page):
+    register(page, "e2e_side_focus")
+    create_doc(page, "Focus row")
+    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Focus row")).first
+    more = row.locator("button[data-side-menu]")
+    more.focus()
+    more.press("ArrowDown")
+    expect(page.locator("#menu")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(more).to_be_focused()
+
+    assert page.request.post("/api/docs/create", data={"title": "Focus refresh", "content": ""}).ok
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(page.locator("#own .doc .t", has_text="Focus refresh")).to_be_visible()
+    expect(more).to_be_focused()

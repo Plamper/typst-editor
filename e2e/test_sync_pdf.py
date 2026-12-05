@@ -153,11 +153,12 @@ def test_6_preview_scroll_moves_the_editor_view_not_the_cursor(page):
     expect(page.locator("#preview .pvPage[data-done] canvas").last).to_be_visible(timeout=PREVIEW_TIMEOUT)
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+Home")
-    page.wait_for_timeout(700)
+    page.wait_for_function("() => document.getElementById('preview').scrollTop < 40", timeout=LINK_TIMEOUT)
     assert page.locator("#pos").inner_text().startswith("Ln 1:")
     before = page.locator("#cm .cm-scroller").evaluate("el => el.scrollTop")
 
-    page.locator("#preview").evaluate("el => { el.scrollTop = el.scrollHeight }")
+    page.locator("#preview").hover()
+    page.mouse.wheel(0, 4000)
     page.wait_for_function(
         "(before) => document.querySelector('#cm .cm-scroller').scrollTop > before + 300",
         arg=before,
@@ -187,7 +188,7 @@ def test_8_outline_click_moves_editor_and_preview_together(page):
 
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+Home")
-    page.wait_for_timeout(700)
+    page.wait_for_function("() => document.getElementById('preview').scrollTop < 40", timeout=LINK_TIMEOUT)
     page.locator("#ol .doc").nth(1).click()
     page.wait_for_function("() => /^Ln 9:/.test(document.getElementById('pos').textContent)", timeout=LINK_TIMEOUT)
     page.wait_for_function(PAGE_TWO_IN_VIEW, timeout=LINK_TIMEOUT)

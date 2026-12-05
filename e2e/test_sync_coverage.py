@@ -6,7 +6,7 @@ der Toolchain soll hier laut scheitern, nicht still falsch klicken.
 """
 import re
 
-from helpers import create_doc, register
+from helpers import create_doc, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -76,9 +76,7 @@ After the turn.
 
 
 def _fill(page, source):
-    page.click("#cm .cm-content")
-    page.keyboard.press("ControlOrMeta+A")
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", source)
+    type_source(page, source)
 
 
 def _ready(page):

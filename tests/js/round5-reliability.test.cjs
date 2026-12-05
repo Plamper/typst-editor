@@ -43,8 +43,8 @@ test('synced event re-runs the whole comment pass once the WS text arrives', () 
   const pp = { on: (ev, fn) => { handlers[ev] = fn } }
   const calls = []
   const c = vm.createContext({
-    pp, prov: pp, synced: false, threads: [{ a: null, b: null }],
-    updConn: () => calls.push('updConn'), reanchor: () => calls.push('reanchor'),
+    pp, prov: pp, synced: false, threads: [{ a: null, b: null }], window: {},
+    updConn: () => calls.push('updConn'), scrollApplyEditor: () => calls.push('scrollApplyEditor'), reanchor: () => calls.push('reanchor'),
     loadComments: async () => { calls.push('loadComments') },
   })
   vm.runInContext(line, c)
@@ -55,14 +55,14 @@ test('synced event re-runs the whole comment pass once the WS text arrives', () 
   assert.equal(c.synced, false) // s !== true never un-syncs a live status
   handlers.synced(true)
   assert.equal(c.synced, true)
-  assert.deepEqual(calls, ['updConn', 'reanchor', 'loadComments'])
+  assert.deepEqual(calls, ['updConn', 'scrollApplyEditor', 'reanchor', 'loadComments'])
   calls.length = 0
   c.synced = false
   c.prov = {}; handlers.synced(true) // destroyed old provider: nothing repaints
   assert.equal(c.synced, false)
   assert.deepEqual(calls, [])
   c.prov = pp; handlers.synced(true) // repeat while ranges are open: reload each time (the real loadComments dedupes the render and repaints the heal)
-  assert.deepEqual(calls, ['updConn', 'reanchor', 'loadComments'])
+  assert.deepEqual(calls, ['updConn', 'scrollApplyEditor', 'reanchor', 'loadComments'])
 })
 
 // Round 5 High #2: stale positions must be clamped to the changeset length BEFORE mapPos

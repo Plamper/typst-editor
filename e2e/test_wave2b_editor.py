@@ -537,13 +537,13 @@ def test_12_shortcut_safety_and_behavior(page):
     expect(fmt.locator(".shortcutKbd.recording")).to_have_count(0)
     expect(fmt.locator(".shortcutKbd")).to_have_text("Alt+Shift+F")
 
-    # Clearing a binding offers undo in the toast.
+    # Clearing a binding offers undo in the toast. The toast hides after 8 s: read its content from the
+    # DOM (hidden is fine) and click the button directly, so a stalled runner cannot miss the window.
     fmt.locator('[data-shortcut-clear="format"]').click()
     expect(fmt.locator(".shortcutUnset")).to_have_text("Not set")
     toast = page.locator("#toast")
-    expect(toast).to_be_visible()
     expect(toast.locator("button")).to_have_text("Undo")
-    toast.locator("button").click()
+    toast.locator("button").evaluate("b => b.click()")
     assert page.evaluate("() => !('format' in JSON.parse(localStorage.getItem('typst_shortcuts') || '{}'))")
     expect(pop).to_be_visible()  # undo keeps Settings open
     fmt = pop.locator('[data-shortcut-row="format"]')

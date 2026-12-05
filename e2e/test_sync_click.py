@@ -240,9 +240,7 @@ def test_sync_wins_over_a_running_jump_animation(page):
 def test_chart_clicks_land_on_the_caption_not_on_a_heading(page):
     register(page, "e2e_click_chart")
     create_doc(page, "Chart click doc")
-    page.click("#cm .cm-content")
-    page.keyboard.press("ControlOrMeta+A")
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", CHART_SOURCE)
+    type_source(page, CHART_SOURCE)
     expect(page.locator('#preview .pvPage[data-page="2"][data-done] canvas')).to_be_visible(timeout=PREVIEW_TIMEOUT)
     expect(page.locator("#ol .pg")).to_have_count(4, timeout=PREVIEW_TIMEOUT)
     page.evaluate("""() => document.querySelector('#preview .pvPage[data-page="2"]').scrollIntoView({block: 'center'})""")
@@ -367,9 +365,7 @@ def test_a_running_header_never_drags_the_editor_to_page_one(page):
 def test_scrolling_up_after_a_page_bottom_click_keeps_the_editor_view(page):
     register(page, "e2e_click_scrollup")
     create_doc(page, "Click scroll up doc")
-    page.click("#cm .cm-content")
-    page.keyboard.press("ControlOrMeta+A")
-    assert page.evaluate("(t) => document.execCommand('insertText', false, t)", CHART_SOURCE)
+    type_source(page, CHART_SOURCE)
     expect(page.locator('#preview .pvPage[data-page="2"][data-done] canvas')).to_be_visible(timeout=PREVIEW_TIMEOUT)
     page.evaluate("""() => {  // page 2 owns the viewport center, page 1 bottom stays clickable
       const pv = document.getElementById('preview'), p2 = pv.querySelector('.pvPage[data-page="2"]')

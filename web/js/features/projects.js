@@ -185,7 +185,7 @@ async function openProjectEntryOnce(p, document, name) { // a file opens next to
     document = await newProjectDoc(p.id)
     if (!document) return
   }
-  if (docId !== document) await openDoc(document)
+  if (docId !== document || openingDoc) await openDoc(document)
   if (docId !== document || docProject !== p.id) return
   if (name && activeFile !== name) await switchTab(name)
 }

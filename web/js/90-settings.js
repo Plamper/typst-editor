@@ -799,9 +799,9 @@ function syncToEd() {
   const pr = pv.getBoundingClientRect(), sr = slot.getBoundingClientRect()
   const frac = Math.max(0, Math.min(1, (pr.top + pv.clientHeight / 2 + syncEdOff - sr.top) / (sr.height || 1)))
   const items = pvTexts[pi] || []
-  if (!items.length) { // page without text (full-page image, scan): section + page ratio still points at a line
+  if (!items.length) { // page without text (full-page image, scan) or index still building: section + page ratio still points at a line
     syncEdMiss = !pvTextDone[pi]
-    if (syncEdMiss || fileTab) return // a file tab has no page ratio of its own
+    if (fileTab) return // a file tab has no page ratio of its own
     const vh = (pvPageSize && pvPageSize.height) || 1
     const line = pvPageHint(pi, cm.state.doc.lines || 1, pvTexts.length, pvSecAtY(pi, frac * vh), frac)
     smoothFollow(cm.scrollDOM, cmTop(posOfLine(getT(), line)))
