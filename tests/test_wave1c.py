@@ -46,13 +46,13 @@ def test_write_behind_flush_marks_dirty_then_persists(c):
             assert "-edit" in (sync.room_text(did) or "")
             # ...but the room is dirty (write-behind, window = 2s).
             r = sync.rooms.get(did)
-            assert r is not None and r.get("dirty") is True
+            assert r is not None and r.dirty is True
             # DB still holds the old content before the flush.
             assert _db_content(did) == "base"
             # Explicit flush persists (flusher does this every 2s + on disconnect).
             sync.flush_all()
             assert "-edit" in (_db_content(did) or "")
-            assert sync.rooms.get(did, {}).get("dirty") in (False, None)
+            assert not sync.rooms[did].dirty
 
 
 def test_write_behind_disconnect_flushes(c):
@@ -214,7 +214,6 @@ def test_avatar_set_delete_invalidate_quota_cache(c, monkeypatch):
     without a recheck, then prove avatar set AND delete each force a recheck
     (cache-miss counter on services.quota.is_over_quota).
     """
-    import asyncio as _asyncio
     import base64 as _b64
 
     from backend.services import quota as _quota_svc
@@ -229,23 +228,23 @@ def test_avatar_set_delete_invalidate_quota_cache(c, monkeypatch):
         return False
 
     monkeypatch.setattr(_quota_svc, "is_over_quota", _counting)
-    assert _asyncio.run(sync._quota_ok_cached_async(did)) is True
+    assert sync._quota_ok_sync(did) is True
     assert calls["n"] == 1
     # Fresh cache entry: served without a recheck.
-    assert _asyncio.run(sync._quota_ok_cached_async(did)) is True
+    assert sync._quota_ok_sync(did) is True
     assert calls["n"] == 1
     # Avatar set invalidates -> next flush path rechecks.
     img = "data:image/png;base64," + _b64.b64encode(b"fakepngdata").decode()
     r = c.post("/api/me/avatar", json={"img": img})
     assert r.status_code == 200, r.text
     assert "alice" not in sync._quota_cache
-    assert _asyncio.run(sync._quota_ok_cached_async(did)) is True
+    assert sync._quota_ok_sync(did) is True
     assert calls["n"] == 2
     # Avatar delete invalidates too.
     r = c.delete("/api/me/avatar")
     assert r.status_code == 200, r.text
     assert "alice" not in sync._quota_cache
-    assert _asyncio.run(sync._quota_ok_cached_async(did)) is True
+    assert sync._quota_ok_sync(did) is True
     assert calls["n"] == 3
 
 
@@ -284,12 +283,12 @@ def test_b1_room_race_single_doc(c):
         assert r is first
     assert sync.rooms.get(did) is first
     # Kein Dirt-Verlust: Edit über eine Referenz ist über alle sichtbar.
-    with sync._doc_lock(first):
-        with first["doc"].transaction():
-            first["doc"].get("typst", type=_Text).__iadd__("-b1")
-    first["dirty"] = True
+    with first.doc_lock:
+        with first.doc.transaction():
+            first.doc.get("typst", type=_Text).__iadd__("-b1")
+    first.dirty = True
     for r in out:
-        assert r.get("dirty") is True
+        assert r.dirty is True
     assert "-b1" in (sync.room_text(did) or "")
 
 
@@ -307,10 +306,10 @@ def test_b2_writer_flusher_consistent(c):
 
     def _writer(i: int) -> None:
         for j in range(NOPS):
-            with sync._doc_lock(r):
-                with r["doc"].transaction():
-                    r["doc"].get("typst", type=_Text).__iadd__(f"-w{i}-{j}")
-            r["dirty"] = True
+            with r.doc_lock:
+                with r.doc.transaction():
+                    r.doc.get("typst", type=_Text).__iadd__(f"-w{i}-{j}")
+            r.dirty = True
 
     def _flusher() -> None:
         for _ in range(NOPS):
@@ -469,13 +468,13 @@ def test_b4_quota_persist_under_over(c, monkeypatch):
     def _dirty(text: str) -> None:
         from pycrdt import Text as _Text
 
-        with sync._doc_lock(r):
-            with r["doc"].transaction():
-                cur = r["doc"].get("typst", type=_Text)
+        with r.doc_lock:
+            with r.doc.transaction():
+                cur = r.doc.get("typst", type=_Text)
                 cur.clear()
                 cur += text
-        r["dirty"] = True
-        r["text_len"] = len(text)
+        r.dirty = True
+        r.text_len = len(text)
 
     # Under-quota persistiert (beide Pfade: persist + flush_all).
     sync._quota_cache.clear()
@@ -483,7 +482,7 @@ def test_b4_quota_persist_under_over(c, monkeypatch):
     _dirty("under-ok")
     assert sync.persist(did) is True
     assert _db_content(did) == "under-ok"
-    assert sync.rooms[did].get("dirty") in (False, None)
+    assert sync.rooms[did].dirty in (False, None)
     assert sync.save_status(did)["quota_blocked"] is False
     _dirty("under-ok2")
     sync.flush_all()
@@ -495,12 +494,12 @@ def test_b4_quota_persist_under_over(c, monkeypatch):
     _dirty("over-blocked-content")
     assert sync.persist(did) is False
     assert _db_content(did) == "under-ok2"
-    assert sync.rooms[did].get("dirty") is True
+    assert sync.rooms[did].dirty is True
     st = sync.save_status(did)
     assert st is not None and st["dirty"] is True and st["quota_blocked"] is True
     sync.flush_all()
     assert _db_content(did) == "under-ok2"
-    assert sync.rooms[did].get("dirty") is True
+    assert sync.rooms[did].dirty is True
     assert sync.save_status(did)["quota_blocked"] is True
     # Disconnect-Pfad (persist) behält Dirt ebenfalls; nächster Connect meldet.
     assert sync.persist(did) is False

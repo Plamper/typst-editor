@@ -32,8 +32,8 @@ def create_batch(user: str, doc_id: str, changes: list[SuggestionNew], author: s
     deps.need_access(user, doc_id)
     room = sync.room(doc_id)
     results = []
-    with sync._doc_lock(room):
-        current = str(room["doc"].get("typst", type=Text))
+    with room.doc_lock:
+        current = str(room.doc.get("typst", type=Text))
         spans: list[tuple[int, int]] = []
         for change in changes:
             if change.old_string == change.new_string:
@@ -70,14 +70,14 @@ def create_batch(user: str, doc_id: str, changes: list[SuggestionNew], author: s
     return results
 
 
-def accept(user: str, doc_id: str, cid: str) -> tuple[dict, bytes]:
+def accept(user: str, doc_id: str, cid: str) -> tuple[sync.Room, bytes]:
     deps.need_access(user, doc_id)
     room = sync.room(doc_id, pin=True)  # pinned: the commit lands on the room the editors use
     # Clone first: a failed quota/permission/anchor check cannot change live Yjs state.
     # save_lock: a flush snapshot taken before this commit must not land after it.
     try:
-        with sync._save_lock(room), sync._doc_lock(room):
-            live = room["doc"]
+        with room.save_lock, room.doc_lock:
+            live = room.doc
             trial: Doc = Doc()
             trial.apply_update(live.get_update())
             text = trial.get("typst", type=Text)
@@ -117,11 +117,11 @@ def accept(user: str, doc_id: str, cid: str) -> tuple[dict, bytes]:
                 con.execute("UPDATE comments SET suggestion_status='accepted',resolved=1,quote=? WHERE id=?",
                             (new[:500], cid))
             live.apply_update(update)
-            room["text_len"] = len(content.encode("utf-8"))
-            room["dirty"] = False
+            room.text_len = len(content.encode("utf-8"))
+            room.dirty = False
             sync._mark_quota_blocked(room, False)
-            room["dirty_since"] = 0.0
-            room["saved"] = time.monotonic()
+            room.dirty_since = 0.0
+            room.saved = time.monotonic()
     finally:
         sync._unpin(room)
     # Snapshot of the pre-accept state: after the commit so a failed

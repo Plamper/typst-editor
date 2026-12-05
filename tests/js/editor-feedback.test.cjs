@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const { loadMap, useDoc } = require('./sync-map-ctx.cjs')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
-const code = read('90-settings.js')
+const syncSource = read('89-sync-source.js'), code = syncSource + read('90-settings.js')
 const pvCode = read('50-preview.js')
 const syncSlice = code.slice(code.indexOf('function syncText'), code.indexOf('function syncToPv'))
 const pvSlice = pvCode.slice(pvCode.indexOf('function srcMask'), pvCode.indexOf('function pvSecAt'))
@@ -279,7 +279,7 @@ test('a short label run never jumps past the matched caption', () => {
 })
 test('click column maps to the nearest letter boundary', () => {
   const c = vm.createContext({})
-  vm.runInContext(code.slice(code.indexOf('function pvCharW'), code.indexOf("$('preview').addEventListener('click'")), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvCharW')), c)
   const item = { s: 'Die erste Methode sammelt', x0: 0, w: 100, vw: 100 }
   assert.equal(c.pvClickCol(item, 5, 5, 100, 100, 100, null), 1) // inside "Die": behind the D
   assert.equal(c.pvClickCol(item, 50, 5, 100, 100, 100, null), 13) // inside "Methode": behind "Met"
@@ -290,7 +290,7 @@ test('click column maps to the nearest letter boundary', () => {
 })
 test('click column follows the rendered pixels of a justified line', () => {
   const c = vm.createContext({})
-  vm.runInContext(code.slice(code.indexOf('function pvCharW'), code.indexOf("$('preview').addEventListener('click'")), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvCharW')), c)
   const img = { width: 100, height: 10, data: new Uint8ClampedArray(100 * 10 * 4) }
   for (const [a, b] of [[2, 10], [60, 68], [90, 98]]) for (let x = a; x <= b; x++) for (let y = 0; y < 10; y++) {
     const i = (y * 100 + x) * 4
@@ -307,7 +307,7 @@ test('click column follows the rendered pixels of a justified line', () => {
 })
 test('click column maps scaled canvas pixels through the item offset', () => {
   const c = vm.createContext({})
-  vm.runInContext(code.slice(code.indexOf('function pvCharW'), code.indexOf("$('preview').addEventListener('click'")), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvCharW')), c)
   const img = { width: 180, height: 10, data: new Uint8ClampedArray(180 * 10 * 4) }
   for (const [a, b] of [[0, 10], [22, 30], [34, 40], [60, 80]]) for (let x = a; x <= b; x++) for (let y = 0; y < 10; y++) {
     const i = (y * 180 + x) * 4
@@ -328,7 +328,7 @@ test('click column maps scaled canvas pixels through the item offset', () => {
 test('rotated text runs become click targets and keep their anchors', () => {
   const c = vm.createContext({})
   vm.runInContext(pvCode.slice(pvCode.indexOf('function pvBoxes'), pvCode.indexOf('const PV_LINK_SCHEME')), c)
-  vm.runInContext(code.slice(code.indexOf('function pvItemDist'), code.indexOf("$('preview').addEventListener('click'")), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvItemDist')), c)
   const v = { transform: [1, 0, 0, 1, 0, 0], width: 600, height: 800 }
   const tc = { items: [
     { str: 'Normal', transform: [1, 0, 0, 1, 20, 30], width: 50, height: 10 },
@@ -434,7 +434,7 @@ test('a wrapped needle keeps the clicked letter across apostrophes', () => {
 })
 test('click column never lands inside a surrogate pair', () => {
   const c = vm.createContext({})
-  vm.runInContext(code.slice(code.indexOf('function pvCharW'), code.indexOf("$('preview').addEventListener('click'")), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvCharW')), c)
   assert.equal(c.pvClickChar('a😀b', 0.2), 1) // before the emoji
   assert.equal(c.pvClickChar('a😀b', 0.5), 3) // behind the emoji, measured in code units
 })

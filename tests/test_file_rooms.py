@@ -122,7 +122,7 @@ def test_reload_catches_up_without_doubling(c):
     put_file(c, pid, "chapters/intro.typ", b"= Intro\nHello\nMore\nAgain\n", force="true")
     r = sync.room(key)
     assert sync.room_text(key) == "= Intro\nHello\nMore\nAgain\n"
-    r["doc"].apply_update(client.get_update())
+    r.doc.apply_update(client.get_update())
     assert sync.room_text(key) == "= Intro\nHello\nMore\nAgain\n"
 
 
@@ -269,9 +269,9 @@ def test_bib_room_takes_the_bib_size_limit(c):
     register_user(c, "alice")
     pid = _project(c)
     assert put_file(c, pid, "refs.bib", b"@book{a,}").status_code == 200
-    assert sync.room(file_rooms.key(pid, "refs.bib"))["max_len"] == MAX_BIB_TXT
-    assert sync.room(file_rooms.key(pid, "chapters/intro.typ"))["max_len"] == sync.MAX_TXT
-    assert sync._size_ok({"doc": Doc(), "text_len": 300_000}, b"x", 300_000, MAX_BIB_TXT)
+    assert sync.room(file_rooms.key(pid, "refs.bib")).max_len == MAX_BIB_TXT
+    assert sync.room(file_rooms.key(pid, "chapters/intro.typ")).max_len == sync.MAX_TXT
+    assert sync._size_ok(sync.Room(Doc(), text_len=300_000, max_len=MAX_BIB_TXT), b"x")
 
 
 def test_archive_saves_unsaved_module_edits(c):

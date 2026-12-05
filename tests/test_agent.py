@@ -144,11 +144,11 @@ def test_edit_keeps_concurrent_typing_in_the_live_room(solo):
     did = doc(c, pid, "Live", "one\ntwo\nthree\n")
     room = sync.room(did)
     from pycrdt import Text
-    text = room["doc"].get("typst", type=Text)
-    with room["doc"].transaction():  # a person types at the end while the agent edits line 1
+    text = room.doc.get("typst", type=Text)
+    with room.doc.transaction():  # a person types at the end while the agent edits line 1
         text.insert(len(b"one\ntwo\nthree\n"), "typed by human\n")
     a("edit", path="/Report/Live", edits=[{"old": "one", "new": "ONE"}])
-    assert str(room["doc"].get("typst", type=Text)) == "ONE\ntwo\nthree\ntyped by human\n"
+    assert str(room.doc.get("typst", type=Text)) == "ONE\ntwo\nthree\ntyped by human\n"
     assert a("read", path="/Report/Live")["live"] is True
     sync.persist(did)
     con = __import__("backend.db", fromlist=["db"]).connect()

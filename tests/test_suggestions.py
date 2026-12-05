@@ -139,7 +139,7 @@ def test_accept_snapshots_outside_the_room_lock(c, monkeypatch):
 
     def snap(*args, **kwargs):
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
-            lock = sync._doc_lock(sync.room(did))
+            lock = sync.room(did).doc_lock
             free.append(pool.submit(lambda: lock.acquire(blocking=False) and (lock.release() or True)).result())
 
     monkeypatch.setattr(snapshots, "auto_snap", snap)
@@ -182,7 +182,7 @@ def test_accept_live_persisted_parity_no_prior_room(c):
     from pycrdt import Text as T
 
     assert str(d.get("typst", type=T)) == "one 2 three"
-    assert sync.rooms[did]["dirty"] is False
+    assert sync.rooms[did].dirty is False
 
 
 def test_accept_live_persisted_parity_with_dirty_room(c):
@@ -193,10 +193,10 @@ def test_accept_live_persisted_parity_with_dirty_room(c):
     # simulate an unflushed live edit (WS dirt): live ahead of DB
     from pycrdt import Text as T
 
-    with sync._doc_lock(room):
-        with room["doc"].transaction():
-            room["doc"].get("typst", type=T).__iadd__(" +live")
-    room["dirty"] = True
+    with room.doc_lock:
+        with room.doc.transaction():
+            room.doc.get("typst", type=T).__iadd__(" +live")
+    room.dirty = True
     assert sync.room_text(did) == "persisted base +live"
     # suggestion anchors on LIVE text, not the stale DB snapshot
     cid = c.post(

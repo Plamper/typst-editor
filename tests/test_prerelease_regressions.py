@@ -205,17 +205,17 @@ def test_edit_arriving_during_flush_remains_dirty(c, monkeypatch):
 
     _, did = project(c)
     room = sync.room(did)
-    room['dirty'] = True
+    room.dirty = True
     save = db.save_room
 
     def concurrent(doc_id, yjs, text):
         save(doc_id, yjs, text)
-        with sync._doc_lock(room), room['doc'].transaction():
-            room['doc'].get('typst', type=Text).__iadd__('later')
+        with room.doc_lock, room.doc.transaction():
+            room.doc.get('typst', type=Text).__iadd__('later')
 
     monkeypatch.setattr(db, 'save_room', concurrent)
     assert asyncio.run(sync._flush_one(did, room))
-    assert room['dirty']
+    assert room.dirty
     assert sync.room_text(did).endswith('later')
 
 

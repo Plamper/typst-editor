@@ -522,13 +522,13 @@ def accept(
             con.close()
         documents = sorted({f["doc_id"] for f in preliminary["files"] if f.get("doc_id")})
         locks.enter_context(project_files.lock(project))
-        pinned: dict[str, dict] = {}  # the rooms the transaction below reads and writes: pinned, never looked up again inside it
+        pinned: dict[str, sync.Room] = {}  # the rooms the transaction below reads and writes: pinned, never looked up again inside it
         for document in documents:
             if any(f["kind"] == "document" and f.get("doc_id") == document and f["action"] != "add" for f in preliminary["files"]):
                 live = pinned[document] = sync.room(document, pin=True)
                 locks.callback(sync._unpin, live)
-                locks.enter_context(sync._save_lock(live))  # a flush snapshot taken before this commit must not land after it
-                locks.enter_context(sync._doc_lock(live))
+                locks.enter_context(live.save_lock)  # a flush snapshot taken before this commit must not land after it
+                locks.enter_context(live.doc_lock)
         try:
             with db.tx() as con:
                 projects.require(con, project, user, edit=True)
@@ -698,7 +698,7 @@ def accept(
                             con.execute("UPDATE docs SET title=?,folder=? WHERE id=?", (name, folder, file["doc_id"]))
                         if file["action"] == "delete":
                             con.execute("UPDATE docs SET content=?,yjs=?,trashed=1,updated_at=? WHERE id=?",
-                                        (original or '', pinned[file['doc_id']]['doc'].get_update(), db.now_iso(), file['doc_id']))
+                                        (original or '', pinned[file['doc_id']].doc.get_update(), db.now_iso(), file['doc_id']))
                             deleted_documents.append(file['doc_id'])
                             continue
                         if len((content or "").encode()) > MAX_TXT:
@@ -707,7 +707,7 @@ def accept(
                             doc_before[file["doc_id"]] = original or ""
                         room = pinned[file["doc_id"]]
                         trial: Doc = Doc()
-                        trial.apply_update(room["doc"].get_update())
+                        trial.apply_update(room.doc.get_update())
                         text = trial.get("typst", type=Text)
                         before = str(text)
                         with trial.transaction():
@@ -740,12 +740,12 @@ def accept(
             project_files.undo(backups)
             raise
         for room, update, content in updates:
-            room["doc"].apply_update(update)
-            room["text_len"] = len((content or "").encode())
-            room["dirty"] = False
+            room.doc.apply_update(update)
+            room.text_len = len((content or "").encode())
+            room.dirty = False
             sync._mark_quota_blocked(room, False)
-            room["dirty_since"] = 0.0
-            room["saved"] = time.monotonic()
+            room.dirty_since = 0.0
+            room.saved = time.monotonic()
     # Snapshot only after commit and lock release: project checkpoints acquire upload locks themselves.
     from backend.services import notifications
     from backend.services import snapshots as snapsvc

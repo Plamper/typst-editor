@@ -2,7 +2,7 @@
 const fs = require('node:fs')
 const vm = require('node:vm')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
-const settings = read('90-settings.js')
+const settings = read('89-sync-source.js') + read('90-settings.js')
 const MAP_SRC = settings.slice(settings.indexOf('function pvMathNorm'), settings.indexOf('function pvSrcMath')) + read('89-sync-map.js') + `
 var pvTexts = [], pvLinks = [], pvTextDone = [], pvMetaGen = 0, smDocs = []
 function pvSrcList() { return smDocs }

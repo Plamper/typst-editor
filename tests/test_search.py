@@ -112,9 +112,9 @@ def test_search_live_room_preferred(c):
     register_user(c, "alice")
     did = make_doc(c, "Live", content="persistierter Basisinhalt")
     room = _sync.room(did)
-    with room["doc"].transaction():
-        room["doc"].get("typst", type=Text).__iadd__(" liveeinmalwort")
-    room["dirty"] = True
+    with room.doc.transaction():
+        room.doc.get("typst", type=Text).__iadd__(" liveeinmalwort")
+    room.dirty = True
     hits = c.get("/api/search", params={"q": "liveeinmalwort"}).json()["hits"]
     assert [h["id"] for h in hits] == [did]
     assert "liveeinmalwort" in hits[0]["snippet"].lower()
@@ -211,9 +211,9 @@ def test_content_after_edit_uses_live_text(c):
     register_user(c, "alice")
     did = make_doc(c, "Live", content="alterstand")
     room = _sync.room(did)
-    with room["doc"].transaction():
-        room["doc"].get("typst", type=Text).__iadd__(" neuerstand")
-    room["dirty"] = True
+    with room.doc.transaction():
+        room.doc.get("typst", type=Text).__iadd__(" neuerstand")
+    room.dirty = True
     assert _one(_content(c, "neuerstand"), "doc", doc_id=did)["count"] == 1
 
 

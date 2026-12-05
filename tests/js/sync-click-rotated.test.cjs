@@ -2,9 +2,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
-const src = fs.readFileSync('web/js/90-settings.js', 'utf8')
+const src = fs.readFileSync('web/js/89-sync-source.js', 'utf8')
 const ctx = vm.createContext({})
-vm.runInContext(src.slice(src.indexOf('function pvCharW'), src.indexOf("$('preview').addEventListener('click'")), ctx)
+vm.runInContext(src.slice(src.indexOf('function pvCharW')), ctx)
 
 // One rotated run as PDF.js reports it (viewport units at render scale 2):
 // 20deg, baseline origin (481.9, 608.88), 240.2 wide, 22 high.

@@ -21,7 +21,7 @@ test('an image only counts as repeated when its content matches', () => {
 })
 
 test('a decoration box without a source cannot steal the first image line', () => {
-  const settings = read('90-settings.js')
+  const settings = read('89-sync-source.js') + read('90-settings.js')
   const c = vm.createContext({
     cm: { state: { doc: { lines: 30 } } },
     pvTexts: [[]],

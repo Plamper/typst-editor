@@ -244,10 +244,10 @@ def test_move_persists_live_text_and_matching_yjs_before_room_restart(c):
     old.get('typst', type=Text).insert(0, 'old')
     db.save_room(did, old.get_update(), 'old')
     room = sync.room(did)
-    room['doc'].get('typst', type=Text).insert(3, ' live edits')
+    room.doc.get('typst', type=Text).insert(3, ' live edits')
     result = c.post(f'/api/projects/{source}/transfer', json={'kind': 'document', 'doc_id': did,
                     'target_project_id': target, 'target_name': 'Moved', 'move': True})
     assert result.status_code == 200, result.text
     assert c.get(f'/api/docs/{did}').json()['content'] == 'old live edits'
     sync.rooms.pop(did)
-    assert str(sync.room(did)['doc'].get('typst', type=Text)) == 'old live edits'
+    assert str(sync.room(did).doc.get('typst', type=Text)) == 'old live edits'

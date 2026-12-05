@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
-const settings = read('90-settings.js'), preview = read('50-preview.js')
+const settings = read('89-sync-source.js') + read('90-settings.js'), preview = read('50-preview.js')
 const cut = (src, a, b) => src.slice(src.indexOf(a), src.indexOf(b))
 const ctx = vm.createContext({
   window: {}, docFolder: '', tabName: k => String(k) || 'main.typ',

@@ -11,8 +11,8 @@ from backend import db, sync
 
 
 def _type(r, s):
-    with sync._doc_lock(r), r["doc"].transaction():
-        r["doc"].get("typst", type=Text).__iadd__(s)
+    with r.doc_lock, r.doc.transaction():
+        r.doc.get("typst", type=Text).__iadd__(s)
     sync._mark_dirty("", r)
 
 
@@ -63,10 +63,10 @@ def test_stored_text_wins_over_an_older_crdt_state_without_doubling(c):
         con.execute("UPDATE docs SET content='old new' WHERE id=?", (did,))
     sync.rooms.pop(did, None)
     r = sync.room(did)
-    assert sync.room_text(did) == "old new" and not r["dirty"]
+    assert sync.room_text(did) == "old new" and not r.dirty
     client = Doc()
     client.apply_update(old.get_update())
-    client.apply_update(r["doc"].get_update())
+    client.apply_update(r.doc.get_update())
     assert str(client.get("typst", type=Text)) == "old new"  # a client holding the old state gets the change once
 
 
@@ -87,7 +87,7 @@ def test_an_edit_that_cannot_be_saved_is_reported(c, monkeypatch):
     with pytest.raises(HTTPException) as e:
         asyncio.run(sync.edit_doc(did, lambda t: t + "b"))
     assert e.value.status_code == 413
-    assert sync.room_text(did) == "ab" and sync.rooms[did]["dirty"]
+    assert sync.room_text(did) == "ab" and sync.rooms[did].dirty
 
 
 def test_a_retired_room_never_saves_over_its_successor(c):
@@ -161,7 +161,7 @@ def test_a_deleted_doc_leaves_no_dirty_room_behind(c):
     _type(r, "b")
     with db.tx() as con:
         con.execute("DELETE FROM docs WHERE id=?", (did,))
-    assert not sync.persist(did) and not r["dirty"]
+    assert not sync.persist(did) and not r.dirty
 
 
 def test_a_save_over_quota_is_reported_as_quota(c, monkeypatch):
@@ -174,7 +174,7 @@ def test_a_save_over_quota_is_reported_as_quota(c, monkeypatch):
         raise HTTPException(413, "Quota exceeded")
 
     monkeypatch.setattr(db, "save_room", full)
-    assert not sync.persist(did) and r["dirty"] and r["quota_blocked"]
+    assert not sync.persist(did) and r.dirty and r.quota_blocked
 
 
 def test_a_restore_without_a_room_keeps_the_identities_a_client_holds(c):
@@ -185,10 +185,10 @@ def test_a_restore_without_a_room_keeps_the_identities_a_client_holds(c):
     _type(r, " more")
     assert sync.persist(did)
     client = Doc()
-    client.apply_update(r["doc"].get_update())  # an offline browser keeps this state
+    client.apply_update(r.doc.get_update())  # an offline browser keeps this state
     sync.rooms.pop(did)
     assert c.post(f"/api/docs/{did}/snapshots/{sid}/restore", json={"force": True}).status_code == 200
-    client.apply_update(sync.room(did)["doc"].get_update())  # it reconnects
+    client.apply_update(sync.room(did).doc.get_update())  # it reconnects
     assert str(client.get("typst", type=Text)) == "draft"
 
 
@@ -205,7 +205,7 @@ def test_the_size_cache_follows_typing_during_a_save(c, monkeypatch):
 
     monkeypatch.setattr(db, "save_room", typing)
     sync.persist(did)
-    assert r["text_len"] == len(sync.room_text(did).encode())
+    assert r.text_len == len(sync.room_text(did).encode())
 
 
 def test_a_room_being_trashed_takes_no_more_edits_and_a_failed_trash_reopens_it(c):
@@ -218,7 +218,7 @@ def test_a_room_being_trashed_takes_no_more_edits_and_a_failed_trash_reopens_it(
             sync.edit_text(did, lambda t: t + " late")  # would land after the snapshot and be lost
         assert e.value.status_code == 410
         raise RuntimeError("trash transaction failed")
-    assert not r.get("trashing") and sync.edit_text(did, lambda t: t + "b")[1] == "ab"
+    assert not r.trashing and sync.edit_text(did, lambda t: t + "b")[1] == "ab"
 
 
 def test_drop_leaves_a_pinned_room_to_its_holder(c):
@@ -236,9 +236,9 @@ def test_a_forced_save_keeps_the_identities_of_unchanged_text(c):
     did = make_doc(c, "D", "one two")
     r = sync.room(did)
     client = Doc()
-    client.apply_update(r["doc"].get_update())
+    client.apply_update(r.doc.get_update())
     assert c.post(f"/api/docs/{did}/save", json={"content": "one three", "force": True}).status_code == 200
-    client.apply_update(r["doc"].get_update())
+    client.apply_update(r.doc.get_update())
     assert str(client.get("typst", type=Text)) == "one three"
     assert db.connect().execute("SELECT content FROM docs WHERE id=?", (did,)).fetchone()[0] == "one three"
 

@@ -85,8 +85,8 @@ def test_bib_field_edit_accept_preserves_other_pending_fields(c):
 def test_document_delete_proposal_is_recoverable_and_keeps_live_text_and_attachments(c):
     project, document = setup(c, 'Original')
     current = 'Latest live text'
-    with sync._doc_lock(sync.room(document)):
-        text = sync.room(document)['doc'].get('typst', type=Text)
+    with sync.room(document).doc_lock:
+        text = sync.room(document).doc.get('typst', type=Text)
         del text[:]
         text.insert(0, current)
     assert put_file(c, project, 'image.png', b'image').status_code == 200
@@ -359,7 +359,7 @@ def test_reviewer_submission_is_isolated_and_owner_can_partially_accept(c):
     assert partial["accepted"] == 1
     assert len(partial["files"][0]["changes"]) == 1
     assert c.get(f"/api/docs/{document}").json()["content"] == "first new\nlast old\n"
-    assert str(sync.room(document)["doc"].get("typst", type=Text)) == "first new\nlast old\n"
+    assert str(sync.room(document).doc.get("typst", type=Text)) == "first new\nlast old\n"
     assert accept(c, project, package).status_code == 409
     assert accept(c, project, partial, file_id=file["id"]).status_code == 200
     assert c.get(f"/api/docs/{document}").json()["content"] == "first new\nlast new\n"
@@ -404,7 +404,7 @@ def test_quota_failure_rolls_back_files_database_and_live_document(c, monkeypatc
     assert accept(c, project, package).status_code == 413
     assert c.get(f"/api/projects/{project}/files/new.csv").status_code == 404
     assert c.get(f"/api/docs/{document}").json()["content"] == "old"
-    assert str(sync.room(document)["doc"].get("typst", type=Text)) == "old"
+    assert str(sync.room(document).doc.get("typst", type=Text)) == "old"
     saved = c.get(f"/api/projects/{project}/proposals/{package['id']}").json()
     assert saved["revision"] == package["revision"]
 
@@ -570,7 +570,7 @@ def test_failed_undo_snapshot_cannot_desync_a_committed_accept(c, monkeypatch):
     response = accept(c, project, package)
     assert response.status_code == 200, response.text
     assert c.get(f"/api/docs/{document}").json()["content"] == "new"
-    assert str(sync.room(document)["doc"].get("typst", type=Text)) == "new"
+    assert str(sync.room(document).doc.get("typst", type=Text)) == "new"
 
 
 def test_acceptance_releases_files_and_package_locks_before_project_history(c, monkeypatch):

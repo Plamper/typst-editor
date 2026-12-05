@@ -106,7 +106,7 @@ async def accept_suggestion(doc_id: str, cid: str, req: Request, user: str = Dep
     deps.limited(req, "comments")
     room, update = await asyncio.to_thread(suggestions.accept, user, doc_id, cid)
     try:
-        await sync.bcast(room["conns"], None, sync.blob(sync.write_var(sync.MSG_SYNC), sync.write_var(sync.UPDATE),
+        await sync.bcast(room.conns, None, sync.blob(sync.write_var(sync.MSG_SYNC), sync.write_var(sync.UPDATE),
                                                      sync.write_var(len(update)), update))
     except Exception as e:
         log.warning("suggestion accept bcast: %s", e)

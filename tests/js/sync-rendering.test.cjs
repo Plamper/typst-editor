@@ -5,7 +5,7 @@ const vm = require('node:vm')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
 const preview = read('50-preview.js')
 const sync = read('40-editor-sync.js')
-const settings = read('90-settings.js')
+const settings = read('89-sync-source.js') + read('90-settings.js')
 
 function workerContext() {
   const src = preview.slice(preview.indexOf('const PV_WORKER_SRC = `') + 'const PV_WORKER_SRC = `'.length,

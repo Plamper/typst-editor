@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
-const settings = read('90-settings.js')
+const syncSource = read('89-sync-source.js'), settings = syncSource + read('90-settings.js')
 const preview = read('50-preview.js')
 const editorSync = read('40-editor-sync.js')
 const slice = (src, a, b) => {
@@ -39,7 +39,7 @@ function edCtx({ text, items, owned, active = '', secAt = {} }) {
     function smTokenAt(M, pi, ii) { return ii >= 0 ? { ti: ii, k: 0 } : null }
     function smWordAt(M, ti) { return { key: activeFile, at: owned[items[ti].s] } }
   `, c)
-  vm.runInContext(slice(settings, 'function pvItemDist', "$('preview').addEventListener('click'"), c)
+  vm.runInContext(syncSource.slice(syncSource.indexOf('function pvItemDist')), c)
   vm.runInContext(slice(settings, 'function pvBlockLines', 'function pvBlockNeedle'), c)
   vm.runInContext(slice(settings, 'function syncEdTab', "try { $('preview').addEventListener('wheel'"), c)
   return c

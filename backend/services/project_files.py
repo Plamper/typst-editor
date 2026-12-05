@@ -66,10 +66,10 @@ def read(project_id: str, path: str) -> bytes:
     r, live = sync.rooms.get(key), sync.room_text(key)
     if r is None or live is None:
         return data
-    if r.get("base") == version(data):
+    if r.base == version(data):
         return live.encode("utf-8")
     try:  # written elsewhere since the room last saw it: read what the flusher will merge, so neither side is undone
-        return sync.merge3(r.get("file_text", ""), data.decode("utf-8"), live).encode("utf-8")
+        return sync.merge3(r.file_text, data.decode("utf-8"), live).encode("utf-8")
     except UnicodeDecodeError:
         return data
 

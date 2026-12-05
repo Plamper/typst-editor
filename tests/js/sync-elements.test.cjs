@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const { loadMap, useDoc } = require('./sync-map-ctx.cjs')
 const read = name => fs.readFileSync('web/js/' + name, 'utf8')
-const settings = read('90-settings.js')
+const settings = read('89-sync-source.js') + read('90-settings.js')
 const preview = read('50-preview.js')
 const slice = (src, a, b) => {
   const i = src.indexOf(a), j = src.indexOf(b)

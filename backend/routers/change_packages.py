@@ -156,7 +156,7 @@ async def accept_package(
     try:
         for room, update, _ in updates:
             await sync.bcast(
-                room["conns"],
+                room.conns,
                 None,
                 sync.blob(
                     sync.write_var(sync.MSG_SYNC), sync.write_var(sync.UPDATE), sync.write_var(len(update)), update

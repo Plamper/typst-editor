@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
-const settings = fs.readFileSync('web/js/90-settings.js', 'utf8')
+const settings = fs.readFileSync('web/js/89-sync-source.js', 'utf8') + fs.readFileSync('web/js/90-settings.js', 'utf8')
 const matchSrc = settings.slice(settings.indexOf('function pvImgMatch'), settings.indexOf('function pvImgLineHit'))
 
 function context() {

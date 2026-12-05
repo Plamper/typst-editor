@@ -6,7 +6,7 @@ from backend import db, sync
 
 
 def _room_text(doc_id):
-    return str(sync.rooms[doc_id]["doc"].get("typst", type=Text))
+    return str(sync.rooms[doc_id].doc.get("typst", type=Text))
 
 
 def _seeded_update(content):
@@ -23,12 +23,12 @@ def test_rebuild_with_yjs_and_content_no_dup(c):
     sync.rooms.pop(did, None)
     r1 = sync.room(did)
     assert _room_text(did) == "= Introduction\nhello"
-    assert r1["dirty"] is False
+    assert r1.dirty is False
     # Drop + rebuild (restart/evict path): must stay 1x, not 2x.
     sync.rooms.pop(did, None)
     r2 = sync.room(did)
     assert _room_text(did) == "= Introduction\nhello"
-    assert r2["dirty"] is False
+    assert r2.dirty is False
     sync.rooms.pop(did, None)
     sync.room(did)
     assert _room_text(did) == "= Introduction\nhello"
