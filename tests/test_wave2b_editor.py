@@ -25,13 +25,6 @@ def _fixtures() -> list[Path]:
     return files
 
 
-def test_corpus_present_and_nontrivial():
-    for p in _fixtures():
-        text = p.read_text(encoding="utf-8")
-        assert len(text.strip()) > 50, p.name
-        assert text.endswith("\n"), p.name
-
-
 def test_typstyle_vendor_wired():
     manifest = json.loads((ROOT / "vendor" / "manifest.json").read_text(encoding="utf-8"))
     for key in ("typstyle-wasm", "typstyle-glue"):

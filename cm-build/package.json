@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "lint": "node lint.mjs",
     "build": "esbuild entry.js --bundle --format=esm --minify --banner:js=\"/*! typst-editor vendor bundle: CodeMirror 6 (MIT, (c) Marijn Haverbeke), codemirror-lang-typst 0.6.0 (Apache-2.0), built with esbuild (MIT). See NOTICE. */\" --outfile=../vendor-cm.js"
   },
   "dependencies": {
@@ -21,6 +22,8 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "globals": "17.14.0"
   }
 }

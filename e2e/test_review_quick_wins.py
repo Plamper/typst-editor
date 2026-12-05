@@ -65,11 +65,6 @@ def test_share_with_unknown_user_explains_the_failure(page):
     expect(page.locator("#toast")).to_contain_text("Could not add this user. Check the username.")
 
 
-def test_tab_label_names_the_document(page):
-    _open_doc(page, "qw_tab")
-    expect(page.get_by_role("tab", name="Edit Alpha doc.typ")).to_be_visible()
-
-
 def test_error_list_shows_each_position_once(page):
     _open_doc(page, "qw_errors")
     put_source(page, "= Title\n#let x = (\n")

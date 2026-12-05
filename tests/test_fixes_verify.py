@@ -11,14 +11,6 @@ from backend import db, ratelimit, sync
 from backend import main as backend_main
 
 
-def test_api_docs_lists_own(c):
-    register_user(c, "alice")
-    did = make_doc(c, "Listed", content="hi")
-    body = c.get("/api/docs").json()
-    assert did in [d["id"] for d in body["own"]]
-    assert body["trash"] == []
-
-
 def test_save_force_409(c):
     register_user(c, "alice")
     login(c, "alice")

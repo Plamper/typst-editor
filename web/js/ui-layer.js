@@ -110,7 +110,7 @@
     },
     file: function () {
       return [
-        it(t('menu.newDoc'), function () { if (window.newProjectFromMenu) newProjectFromMenu(); else click('new') }),
+        it(t('menu.newDoc'), function () { if (window.newProjectFromMenu) window.newProjectFromMenu(); else click('new') }),
         it(t('menu.upload'), function () { click('upDoc') }, { title: t('docs.pickUpSub') }),
         SEP,
         it(t('menu.rename'), function () { click('renBtn') }, { on: shown('renBtn') }),
@@ -436,7 +436,7 @@
     if (window.closeFloatPanels) window.closeFloatPanels(null, anchor) // one floating panel at a time (popovers, watch menu, comment card); the popover holding the anchor stays
     document.querySelectorAll('#sharePop,#setPop,#tplPop,#histPop,#symPop,#inboxPop,#watchBox').forEach(function (p) { // fallback when the module hook is not ready
       if (p.contains(anchor)) return
-      if (p.id === 'watchBox') { if (typeof closeWatchBox === 'function') closeWatchBox(); else p.remove() } else p.style.display = 'none'
+      if (p.id === 'watchBox') { if (window.closeWatchBox) window.closeWatchBox(); else p.remove() } else p.style.display = 'none'
     })
     var width = MENUBAR[name] ? sharedMenubarWidth() : 0
     menu.replaceChildren()

@@ -1,4 +1,4 @@
-.PHONY: help dev test lint typecheck web web-check i18n-check vendor e2e check
+.PHONY: help dev test lint js-lint typecheck web web-check i18n-check vendor e2e check
 
 PY ?= python
 REGISTRATION ?= open
@@ -14,6 +14,9 @@ test: ## backend tests
 
 lint: ## ruff
 	$(PY) -m ruff check backend/ scripts/ tests/ e2e/
+
+js-lint: ## eslint over web/js as the browser joins it (needs: cd cm-build && npm ci)
+	cd cm-build && npm run lint
 
 typecheck: ## mypy
 	$(PY) -m mypy backend/ scripts/ tests/ e2e/

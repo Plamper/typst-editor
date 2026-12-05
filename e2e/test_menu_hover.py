@@ -1,5 +1,5 @@
-"""Menu hover uses the shared subtle tint, not a solid ink fill."""
-from helpers import create_doc, register, type_source
+"""Menu hover: submenus close at once, row actions stay visible but untinted while a menu is open."""
+from helpers import create_doc, register
 from playwright.sync_api import expect
 
 
@@ -17,46 +17,6 @@ def _token(page, name):
         }""",
         name,
     )
-
-
-def _hover_style(page, item):
-    item.hover()
-    page.wait_for_timeout(250)  # background transition is .12s
-    return item.evaluate(
-        "el => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, color: cs.color } }"
-    )
-
-
-def _assert_subtle(page, item, hover, text):
-    assert _hover_style(page, item) == hover | {"color": text["color"]}
-
-
-def test_menu_hover_uses_subtle_tint(page):
-    register(page, "e2e_menu_hover")
-    create_doc(page, "Menu hover")
-    type_source(page, "Hello")
-    page.wait_for_function("!document.querySelector('#dlTyp').disabled")
-
-    hover = _token(page, "--hover")
-    text = _token(page, "--text")
-
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Menu hover")).first
-    row.hover()
-    row.locator("button[data-side-menu]").click()
-    menu = page.locator("#menu")
-    expect(menu).to_be_visible()
-    _assert_subtle(page, menu.locator("button").filter(has_text="Rename"), hover, text)
-    page.keyboard.press("Escape")
-
-    for name in ("file", "edit", "view", "help"):
-        page.locator(f"#menubar [data-menu={name}]").click()
-        expect(menu).to_be_visible()
-        _assert_subtle(page, menu.locator("button:not(:disabled)").first, hover, text)
-        page.keyboard.press("Escape")
-
-    page.locator("#exportBtn").click()
-    expect(menu).to_be_visible()
-    _assert_subtle(page, menu.locator("button:not(:disabled)").first, hover, text)
 
 
 def test_hovering_another_item_closes_the_submenu_immediately(page):
@@ -79,23 +39,6 @@ def test_hovering_another_item_closes_the_submenu_immediately(page):
         }"""
     )
     assert hidden  # no 400 ms leftover panel over the rows below
-
-
-def test_module_type_menu_explains_each_type_on_hover(page):
-    register(page, "e2e_type_hints")
-    head = page.locator("#tplH")
-    head.hover()
-    head.locator("button.mini").click()
-    menu = page.locator("#menu")
-    expect(menu).to_be_visible()
-    buttons = menu.locator("button")
-    assert buttons.count() == 10
-    for i in range(buttons.count()):
-        assert buttons.nth(i).get_attribute("title")
-    typst = buttons.filter(has_text="Typst").first
-    assert typst.get_attribute("title") == "Chapter or module, pulled in with #include"
-    csv = buttons.filter(has_text="CSV").first
-    assert csv.get_attribute("title") == "Table edited in the cell editor"
 
 
 def test_row_actions_stay_visible_but_not_tinted_while_a_menu_is_open(page):

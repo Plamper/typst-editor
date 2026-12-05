@@ -4,51 +4,23 @@ from playwright.sync_api import expect
 
 IPHONE_SAFARI = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
                  "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
-IPHONE_CHROME = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-                 "AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1")
 PIXEL_CHROME = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-ANDROID_FIREFOX = "Mozilla/5.0 (Android 13; Mobile; rv:121.0) Gecko/121.0 Firefox/121.0"
-SAMSUNG_INTERNET = ("Mozilla/5.0 (Linux; Android 13; SM-S918B) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36")
-
-IPAD_SAFARI = ("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) "
-               "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 IPAD_DESKTOP = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) "
                 "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
-ANDROID_TABLET = ("Mozilla/5.0 (Linux; Android 14; SM-X710) "
-                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-KINDLE_FIRE = ("Mozilla/5.0 (Linux; U; Android 9; en-us; KFONWI Build/PS7326.2979N) "
-               "AppleWebKit/537.36 (KHTML, like Gecko) Silk/112.4.1 like Chrome/112.0.5615.213 Safari/537.36")
-MACBOOK_SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                  "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
 WINDOWS_LAPTOP = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-WINDOWS_TOUCH_LAPTOP = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; Touch) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-LINUX_DESKTOP = "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
-CHROMEBOOK = ("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) "
-              "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 
+# The full user-agent matrix (tablets, iPadOS desktop mode, touch laptops, Chromebooks) is unit-tested in
+# tests/js/mobile-notice.test.cjs; two phones and two non-phones here prove the overlay itself.
 # label, user agent, viewport, touch, max touch points
 PHONES = [
     ("iphone-safari", IPHONE_SAFARI, (390, 844), True, 5),
-    ("iphone-chrome", IPHONE_CHROME, (390, 844), True, 5),
     ("pixel-chrome", PIXEL_CHROME, (412, 915), True, 5),
-    ("android-firefox", ANDROID_FIREFOX, (412, 915), True, 5),
-    ("samsung-internet", SAMSUNG_INTERNET, (360, 780), True, 5),
-    ("iphone-landscape", IPHONE_SAFARI, (844, 390), True, 5),
 ]
 NON_PHONES = [
-    ("ipad-safari", IPAD_SAFARI, (820, 1180), True, 5),
     ("ipados-desktop-mode", IPAD_DESKTOP, (1024, 1366), True, 5),
-    ("android-tablet", ANDROID_TABLET, (800, 1280), True, 5),
-    ("kindle-fire", KINDLE_FIRE, (800, 1280), True, 5),
-    ("macbook-safari", MACBOOK_SAFARI, (1512, 982), False, 0),
     ("windows-laptop", WINDOWS_LAPTOP, (1440, 900), False, 0),
-    ("windows-touch-laptop", WINDOWS_TOUCH_LAPTOP, (1440, 900), True, 10),
-    ("linux-desktop", LINUX_DESKTOP, (1440, 900), False, 0),
-    ("chromebook", CHROMEBOOK, (1366, 768), True, 10),
 ]
 
 

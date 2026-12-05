@@ -8,7 +8,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Coroutine
-from typing import Any, TypeVar
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -25,7 +25,6 @@ _busy: set[tuple[str, str]] = set()  # (project, path) syncing right now: one sy
 _auto_cursor: tuple[str, str] | None = None  # last (project, path) attempted in auto_sync_loop so 429 never starves later links
 _writes_guard = threading.Lock()
 _active_writes: list[dict[str, Any]] = []  # in-flight outbound Zotero writes; cancelled immediately on link/cred/perm revocation
-_T = TypeVar("_T")
 
 
 def _cred_lock(user: str) -> threading.Lock:
@@ -55,9 +54,9 @@ def abort_writes(*, project_id: str = "", path: str = "", user: str = "") -> Non
                         pass
 
 
-async def _run_guarded_write(project_id: str, path: str, owner: str, actor: str,
-                             coro_fn: Callable[[Callable[[], None], Callable[[], None]], Coroutine[Any, Any, _T]],
-                             check: Callable[[], None]) -> _T:
+async def _run_guarded_write[T](project_id: str, path: str, owner: str, actor: str,
+                             coro_fn: Callable[[Callable[[], None], Callable[[], None]], Coroutine[Any, Any, T]],
+                             check: Callable[[], None]) -> T:
     """Run one outbound Zotero write so a concurrent revocation cancels it before bytes leave (bytes already on the wire cannot be recalled)."""
     loop = asyncio.get_running_loop()
     entry: dict[str, Any] = {"project_id": project_id, "path": path, "owner": owner, "actor": actor,
@@ -74,7 +73,7 @@ async def _run_guarded_write(project_id: str, path: str, owner: str, actor: str,
         with _writes_guard:
             entry["done"] = True
 
-    task: asyncio.Task[_T] = asyncio.create_task(coro_fn(_guard, _done))
+    task: asyncio.Task[T] = asyncio.create_task(coro_fn(_guard, _done))
     entry["task"] = task
     with _writes_guard:
         _active_writes.append(entry)

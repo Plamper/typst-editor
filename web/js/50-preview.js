@@ -1314,7 +1314,7 @@ function diagRange(d, doc) { // F20: real column ranges from compiler diagnostic
     } else if (num(raw.from) != null && num(raw.to) != null && raw.line == null) {
       const bf = Math.max(0, Math.min(doc.length, num(raw.from))), bt = Math.max(0, Math.min(doc.length, Math.max(bf + 1, num(raw.to)))), bl = doc.lineAt(bf)
       return { from: bf, to: bt, line: bl.number, col: bf - bl.from + 1, explicit: true } // bare offsets: line/col from the doc, not hardcoded
-    } else if (num(raw.line) != null) { sl = num(raw.line); sc = 0; el = sl; ec = -1; explicit = false }
+    }
   } else if (typeof d.line === 'number') { sl = d.line; sc = typeof d.column === 'number' ? d.column : (typeof d.col === 'number' ? d.col : 0); el = typeof d.endLine === 'number' ? d.endLine : sl; ec = typeof d.endColumn === 'number' ? d.endColumn : (typeof d.endCol === 'number' ? d.endCol : sc) } // top-level line/col shape
   if (sl < 0) return null
   const last = doc.lines - 1

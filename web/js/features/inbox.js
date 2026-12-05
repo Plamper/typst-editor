@@ -160,6 +160,7 @@ function closeWatchBox(restoreFocus = false) {
     btn.closest('aside .doc, aside .fhd, aside h3')?.classList.remove('menu-open')
   }
 }
+window.closeWatchBox = closeWatchBox // classic ui-layer closes it too: its document listeners must go with it
 function openWatchBox(p, btn) {
   const was = document.getElementById('watchBox'); const same = was && was.dataset.project === p.id
   if (same) { closeWatchBox(true); return } // second click closes, keyboard focus stays on the bell

@@ -2,6 +2,7 @@
 """i18n consistency check.
 
 Fails when:
+  * a key in web/i18n/ is used nowhere;
   * a t('area.key') / data-i18n*="area.key" key has no entry in
     web/i18n/en/<area>.json or web/i18n/de/<area>.json;
   * a user-visible string literal in web/js/**/*.js is hardcoded instead of
@@ -393,18 +394,13 @@ def main() -> int:
             if key not in keys[lang]:
                 findings.append(f"web/i18n/{lang}/{key.split('.')[0]}.json: key '{key}' missing in {lang}")
     ShellScan(known, findings).feed(shell_src)
-    # report unused keys as warnings (no fail: shared fallbacks stay valid)
-    unused = sorted(known - used)
+    findings += [f"web/i18n/*/{key.split('.')[0]}.json: key '{key}' is unused" for key in sorted(known - used)]
     if findings:
         print(f"check_i18n: {len(findings)} finding(s):")
         for f in sorted(set(findings)):
             print(f"  {f}")
         return 1
-    if unused:
-        print(f"check_i18n: clean ({len(known)} keys en+de); {len(unused)} unused key(s): "
-              + ", ".join(unused[:10]) + (" ..." if len(unused) > 10 else ""))
-    else:
-        print(f"check_i18n: clean ({len(known)} keys en+de)")
+    print(f"check_i18n: clean ({len(known)} keys en+de)")
     return 0
 
 
