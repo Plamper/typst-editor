@@ -22,6 +22,7 @@ def auth_config(req: Request) -> dict:
     deps.limited(req, "auth")
     cfg = config.load()
     enabled = oidc_svc.is_enabled(cfg)
+    registration = "closed" if cfg.DISABLE_PASSWORD_LOGIN else cfg.REGISTRATION
     return {
         "oidc": {
             "enabled": enabled,
@@ -29,7 +30,8 @@ def auth_config(req: Request) -> dict:
             "auto_redirect": bool(enabled and cfg.OIDC_AUTO_REDIRECT),
         },
         "password_login": not cfg.DISABLE_PASSWORD_LOGIN,
-        "registration": "closed" if cfg.DISABLE_PASSWORD_LOGIN else cfg.REGISTRATION,
+        "registration": registration,
+        "invite_links": registration == "open" or (registration == "invite-only" and cfg.REGISTRATION_INVITE_LINKS),  # a join link alone admits sign-up
     }
 
 

@@ -233,6 +233,11 @@ function onEdit(mapPos, changes, oldLen) {
   if (tplName) { queueTplSave(); return } // template: save directly, no sync/render
   if (docRole === 'reviewer' || !ytext) return
   paintOutline()
+  if (activeFile && liveTab(activeFile)) { // live module file: its own room carries the text
+    fileLocal(changes, oldLen); tabLive()
+    if (mainThreads !== null && mapPos) { mapThreads(mapPos, true, oldLen, changes && (fn => changes.iterChangedRanges(fn))); reanchor(); if (threads.length) refreshHl() }
+    return
+  }
   if (activeFile) { queueFileSave(); tabLive(); return } // file/template tab: only that text + preview, no Yjs
   pushLocal(changes, oldLen); queueRender(); queueSave()
   if (mapPos) mapThreads(mapPos, true, oldLen, changes && (fn => changes.iterChangedRanges(fn)))
@@ -265,7 +270,7 @@ function commentReplacement(changes, from, to) {
   return replacement
 }
 function mapThreads(mapPos, paint = true, fromLen, changes) {
-  const t = activeFile || window.suggestionDraft || window.changeSession ? shadow : getT()
+  const t = (activeFile && mainThreads === null) || window.suggestionDraft || window.changeSession ? shadow : getT()
   const len = fromLen ?? t.length
   for (const th of threads) {
     if (th.package_id || th.a == null || th.b == null) continue
@@ -349,18 +354,24 @@ function pendingSuggestionPos(text, th) {
   return at >= 0 && text.indexOf(old, at + old.length) < 0 ? at : -1
 }
 
+function commentY() { // the Y text comment ranges are relative to: the document's, or the live module's
+  if (mainThreads !== null) return fileLive?.synced ? fileLive : null
+  return synced && ytext ? { ydoc, ytext } : null
+}
 function saveCommentRange(from, to) {
-  if (!synced || !ytext || to <= from) return null
-  const encode = (pos, assoc) => btoa(String.fromCharCode(...Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(ytext, pos, assoc))))
+  const y = commentY()
+  if (!y || to <= from) return null
+  const encode = (pos, assoc) => btoa(String.fromCharCode(...Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(y.ytext, pos, assoc))))
   return encode(from, 1) + '.' + encode(to, -1)
 }
 
 function resolveCommentRange(encoded) {
-  if (!synced || !ytext) return null
+  const y = commentY()
+  if (!y) return null
   try {
     const [start, end] = encoded.split('.').map(part => Y.createAbsolutePositionFromRelativePosition(
-      Y.decodeRelativePosition(Uint8Array.from(atob(part), ch => ch.charCodeAt(0))), ydoc))
-    if (start?.type === ytext && end?.type === ytext) return { from: start.index, to: end.index }
+      Y.decodeRelativePosition(Uint8Array.from(atob(part), ch => ch.charCodeAt(0))), y.ydoc))
+    if (start?.type === y.ytext && end?.type === y.ytext) return { from: start.index, to: end.index }
   } catch (e) { /* Invalid or old range: fall back to the saved quote. */ }
   return null
 }

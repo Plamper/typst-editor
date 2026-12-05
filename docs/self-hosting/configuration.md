@@ -32,6 +32,7 @@ The single source of truth for names, types, defaults and ranges is [`backend/co
 |---|---|---|
 | `REGISTRATION` | `invite-only` | `closed`, `invite-only` or `open`. Use `open` only for local tests, never on the public internet. Invalid values fail closed to `closed`. |
 | `REGISTRATION_INVITE_TOKEN` | empty | Invite code for sign-up. Minimum 16 characters (`openssl rand -hex 32`). With Docker, an empty value on a fresh data directory makes the entrypoint generate one for the first start only. |
+| `REGISTRATION_INVITE_LINKS` | `false` | With `invite-only`: a document or project invite link also admits sign-up, so every owner can create accounts. The account is only created if the link is redeemed. |
 | `SESSION_SECONDS` | `1209600` | Session lifetime in seconds (14 days). Range: 1 hour to 90 days. |
 
 Single Sign-On settings (`OIDC_*` and `DISABLE_PASSWORD_LOGIN`) have their own page: [Single Sign-On (OIDC)](single-sign-on.md).

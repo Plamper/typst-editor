@@ -291,7 +291,7 @@ function refreshDocRole(d) {
   for (const id of ['imgBtn', 'mediaBtn', 'tplBtn', 'symBtn']) $(id).style.display = openedTrashed ? 'none' : '' // reviewer keeps the media manager (read-only, copy chips only)
   if (openedTrashed) $('mediaBtn').style.display = 'none'
   $('histBtn').style.display = openedTrashed ? 'none' : ''
-  $('cNew').style.display = !activeFile && !openedTrashed ? '' : 'none'
+  $('cNew').style.display = (!activeFile || mainThreads !== null) && !openedTrashed ? '' : 'none'
   $('colWrap').hidden = ro
   updCNewTip(); hidePops(); refreshHl()
   tabSig = ''; queueTabs(); renderMediaChips(lastFiles)
@@ -761,6 +761,7 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   }
   cmpWarns = []; cmpDiags = []; errKey = ''; errLines = []; tabDirty = false; tabState.clear(); tabVersions.clear(); tabSig = ''; clearTimeout(tabT)
   prov?.destroy(); ydoc?.destroy(); prov = ydoc = ytext = null
+  closeFileLive()
   const wd = $('wsDot'); if (wd) { wd.style.background = '#8e8e93'; wd.title = t('docs.offline') }; const wt0 = $('wsTxt'); if (wt0) wt0.textContent = t('docs.offline')
   threads = []; members = []; lastC = ''; marks = new Set(); syncPage = 0; syncEdOff = 0; syncEdX = -1; syncEdMiss = false // do not carry click page/reading point into next doc
   docProject = ''; docFolder = ''; docResReadonly = true
@@ -848,7 +849,7 @@ function paintConn() { // one status: Live / Offline (browser) / Getrennt (WS do
   dot.style.background = live ? '#30d158' : '#8e8e93'; dot.title = t(key)
   wt.textContent = t(key) // #wsTxt has role=status: announced once, not per keystroke
   dot.classList.toggle('is-off', !live); wt.classList.toggle('is-off', !live)
-  if (sv && live && (!sv.textContent || sv.textContent === t('docs.offlineRetry'))) sv.textContent = t('docs.saved') // back from offline: Yjs already converged, drop the stale retry note quietly
+  if (sv && live && !fileLive?.dirty && (!sv.textContent || sv.textContent === t('docs.offlineRetry'))) sv.textContent = t('docs.saved') // back from offline: Yjs already converged, drop the stale retry note quietly
 }
 function updConn() { // calm: live/offline paint at once, getrennt after 1200ms grace (reconnect inside cancels it)
   paintSuggestionControls()
@@ -1012,7 +1013,7 @@ async function saveNow(force, auto) {
   const saveErr = e => navigator.onLine === false ? t('docs.offlineRetry') : t('docs.saveError', { msg: e.message })
   if (tplName) { await flushTpl(); return } // explicit save: flushTpl carries status + conflict toasts
   if (activeFile && docId) { // file/template tab: save that text, not main
-    if (await flushTab()) { $('save').textContent = t('docs.saved'); queueRender() }
+    if (await flushTab() && !fileLive?.dirty) { $('save').textContent = t('docs.saved'); queueRender() }
     return
   }
   if (!docId || docRole === 'reviewer' || !ytext) return

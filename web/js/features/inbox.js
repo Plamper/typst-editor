@@ -22,13 +22,14 @@ function inboxText(it) {
   return it.type === 'mention' ? t('inbox.mention', v)
     : it.type === 'comment' ? t('inbox.comment', v)
     : it.type === 'share' ? t('inbox.share', v)
+    : it.type === 'joined' ? t('inbox.joined', v)
     : it.type === 'proposal' ? t('inbox.proposal', v)
     : it.type === 'changes' ? t('inbox.changes', v) : it.text
 }
 function inboxSub(it) {
   if (it.type === 'mention' || it.type === 'comment') return it.text
   if (it.type === 'changes') return t('inbox.changesSub')
-  if (it.type === 'share') return ({ editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[it.text] || ''
+  if (it.type === 'share' || it.type === 'joined') return ({ editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[it.text] || ''
   return ''
 }
 function renderInbox() {
@@ -49,7 +50,7 @@ function renderInbox() {
     if (it.type === 'mention') ty.textContent = '@'
     else ty.innerHTML = it.type === 'proposal' ? ICO_EDIT
       : it.type === 'comment' ? ICO_COMMENT
-      : it.type === 'share' ? ICO_SHARE_IN
+      : it.type === 'share' || it.type === 'joined' ? ICO_SHARE_IN
       : '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5V8l1.8 1.2"/></svg>'
     const tx = el('span', 'tx'); tx.appendChild(el('span', 'ln', inboxText(it)))
     const sub = inboxSub(it)
@@ -79,7 +80,7 @@ async function goInbox(it) {
     const s = window.changeSession, pkg = it.package_id || ''
     if (s && s.package?.id !== pkg && !await inboxLeaveSession()) return
     if (it.doc_id !== docId) { await openDoc(it.doc_id); if (docId !== it.doc_id) return }
-    if (activeFile && !await switchTab('')) return
+    if (activeFile !== (it.path || '') && !await switchTab(it.path || '')) return // a module comment opens its file
     if (pkg && window.changeSession?.package?.id !== pkg) {
       const proposal = await api('GET', `/api/projects/${it.project_id}/proposals/${pkg}`).catch(e => { if (e.status === 404) return null; throw e })
       if (!proposal) { toast(t('inbox.gone')); return }
@@ -98,7 +99,7 @@ async function goInbox(it) {
     return
   }
   if (it.type === 'changes') { if (await openProjectChanges(it.project_id, it.project_title)) read(); return }
-  if (it.type === 'share') {
+  if (it.type === 'share' || it.type === 'joined') {
     if (it.doc_id) { if (await inboxLeaveSession()) { await openDoc(it.doc_id); if (docId === it.doc_id) read() } return }
     let row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { await sidebar(); row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id) }

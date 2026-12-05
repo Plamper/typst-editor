@@ -25,6 +25,7 @@ function context(extra = {}) {
     tabVersions: new Map(), fileCache: new Map(), text: 'Draft', navigator: { onLine: true },
     tabCanEdit: () => true, tabName: k => k, tabReq: key => key, lastFiles: [], TextEncoder,
     putFile: (url, body) => c.api('PUT', url, body),
+    fileLive: null, mainThreads: null, canFileLive: () => false, liveTab: () => false, closeFileLive() {}, pushPresence() {}, renderPeers() {},
     toast: () => {}, t: (key, args) => key + (args?.msg || ''), wc: () => '',
     clearTimeout, fileT: null, myTpl: [], localStorage: { removeItem: () => {} }, saveDocScroll() {},
     fileStashKey: (doc, key) => doc + key, queueFileSave: () => { c.rearmed++ }, rearmed: 0,

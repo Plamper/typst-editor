@@ -17,32 +17,54 @@ const deltaMap = delta => (p, end) => { // position mapper from a Y delta (start
   }
   return n + (p - o)
 }
-function setYText(v) { // replace Y content with minimal edit (never delete+reinsert everything: keeps peers' work outside the span)
-  const old = ytext.toString(), { a, b } = diffSpan(old, v)
+function setYText(v, yd = ydoc, yt = ytext) { // replace Y content with minimal edit (never delete+reinsert everything: keeps peers' work outside the span)
+  const old = yt.toString(), { a, b } = diffSpan(old, v)
   if (a + b === old.length && a + b === v.length) return
-  ydoc.transact(() => {
-    if (a + b < old.length) ytext.delete(a, old.length - a - b)
-    if (a + b < v.length) ytext.insert(a, v.slice(a, v.length - b))
+  yd.transact(() => {
+    if (a + b < old.length) yt.delete(a, old.length - a - b)
+    if (a + b < v.length) yt.insert(a, v.slice(a, v.length - b))
   }, 'local')
 }
 function pushLocal(changes, oldLen) {
   if (window.suggestionDraft || window.changeSession) return
-  if (changes && ytext.length === oldLen && shadow.length === oldLen && ytext.toString() === shadow) { // in sync: apply CM changes 1:1
-    ydoc.transact(() => {
+  yPush(ydoc, ytext, shadow, changes, oldLen)
+  shadow = getT()
+}
+function yPush(yd, yt, base, changes, oldLen) { // editor changes -> Y text; base: the text editor and Y shared before this edit
+  if (changes && yt.length === oldLen && base.length === oldLen && yt.toString() === base) { // in sync: apply CM changes 1:1
+    yd.transact(() => {
       let adj = 0 // later changes shift by earlier ones (iterChanges reports old-doc positions)
       changes.iterChanges((fromA, toA, _fb, _tb, ins) => {
         const s = ins.toString(), del = toA - fromA
-        if (del) ytext.delete(fromA + adj, del)
-        if (s) ytext.insert(fromA + adj, s)
+        if (del) yt.delete(fromA + adj, del)
+        if (s) yt.insert(fromA + adj, s)
         adj += s.length - del
       })
     }, 'local') // own edits: skip pullRemote via observer (see openDoc)
-    shadow = getT()
-    if (ytext.length !== shadow.length || ytext.toString() !== shadow) setYText(shadow) // the editor started from another text than Y (a session left it behind): the diff repairs it
+    const now = getT()
+    if (yt.length !== now.length || yt.toString() !== now) setYText(now, yd, yt) // the editor started from another text than Y (a session left it behind): the diff repairs it
     return
   }
-  setYText(getT()) // drift: diff fallback
-  shadow = getT()
+  setYText(getT(), yd, yt) // drift: diff fallback
+}
+function editorTake(v, old, delta) { // a peer's text into the editor: exact delta when editor and Y agree, else a minimal replace
+  applying = true
+  try {
+    if (delta && getT() !== v && cm.state.doc.length === old.length) { // an accepted proposal may already display the echoed text: keep its selection and scroll
+      const changes = []; let pos = 0
+      for (const d of delta) {
+        if (d.retain) pos += d.retain
+        else if (d.delete) { changes.push({ from: pos, to: pos + d.delete }); pos += d.delete }
+        else if (typeof d.insert === 'string') changes.push({ from: pos, insert: d.insert })
+      }
+      cm.dispatch({ changes, annotations: NO_HIST })
+    }
+    if (getT() !== v) { // drift fallback: minimal replace, selection mapped by hand
+      const sel = cm.state.selection.main, cur = getT(), { a, b } = diffSpan(cur, v), m = diffMap(cur, v)
+      cm.dispatch({ changes: { from: a, to: cur.length - b, insert: v.slice(a, v.length - b) }, annotations: NO_HIST,
+        selection: { anchor: Math.min(m(sel.anchor, false), v.length), head: Math.min(m(sel.head, true), v.length) } })
+    }
+  } finally { applying = false }
 }
 function pullRemote(ev) {
   const v = ytext.toString()
@@ -71,32 +93,16 @@ function pullRemote(ev) {
   shadow = v
   if (window.suggestionDraft || window.changeSession) {
     if (window.changeSession) sessionRemote(old, v, delta)
-    if (threads.length) mapThreads(map, false, old.length, ranges)
+    withMainThreads(() => { if (threads.length) mapThreads(map, false, old.length, ranges) }) // a main-room delta only moves the document's comments
     refreshHl(); queueRender()
     return
   }
   if (activeFile) { // file tab open: buffer main only, editor shows file
-    if (threads.length) mapThreads(map, false, old.length, ranges)
+    withMainThreads(() => { if (threads.length) mapThreads(map, false, old.length, ranges) })
     queueRender()
     return
   }
-  applying = true
-  try {
-    if (delta && getT() !== v && cm.state.doc.length === old.length) { // an accepted proposal may already display the echoed text: keep its selection and scroll
-      const changes = []; let pos = 0
-      for (const d of delta) {
-        if (d.retain) pos += d.retain
-        else if (d.delete) { changes.push({ from: pos, to: pos + d.delete }); pos += d.delete }
-        else if (typeof d.insert === 'string') changes.push({ from: pos, insert: d.insert })
-      }
-      cm.dispatch({ changes, annotations: NO_HIST })
-    }
-    if (getT() !== v) { // drift fallback: minimal replace, selection mapped by hand
-      const sel = cm.state.selection.main, cur = getT(), { a, b } = diffSpan(cur, v), m = diffMap(cur, v)
-      cm.dispatch({ changes: { from: a, to: cur.length - b, insert: v.slice(a, v.length - b) }, annotations: NO_HIST,
-        selection: { anchor: Math.min(m(sel.anchor, false), v.length), head: Math.min(m(sel.head, true), v.length) } })
-    }
-  } finally { applying = false }
+  editorTake(v, old, delta)
   if (threads.length) mapThreads(map, true, old.length, ranges)
   reanchor()
   paintOutline()

@@ -744,11 +744,29 @@ def _migrate_v43(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE sessions ADD COLUMN os TEXT NOT NULL DEFAULT ''")
 
 
+def _migrate_v44(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS project_invites ("
+                "token TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, "
+                "role TEXT NOT NULL DEFAULT 'reviewer', hint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_project_invites_project ON project_invites(project_id)")
+
+
+def _migrate_v45(con: sqlite3.Connection) -> None:
+    # Live rooms for project text files: CRDT state + the file version it was saved with (services/file_rooms.py).
+    con.execute("CREATE TABLE IF NOT EXISTS file_rooms ("
+                "project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, path TEXT NOT NULL, "
+                "yjs BLOB NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id, path))")
+    # Comments on a module file: path = the project file, doc_id = the document they were written from.
+    if "path" not in _cols(con, "comments"):
+        con.execute("ALTER TABLE comments ADD COLUMN path TEXT NOT NULL DEFAULT ''")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_comments_path ON comments(path) WHERE path<>''")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
     _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8, _migrate_v9, _migrate_v10,
     _migrate_v11, _migrate_v12, _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16, _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20, _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24, _migrate_v25, _migrate_v26, _migrate_v27, _migrate_v28, _migrate_v29, _migrate_v30, _migrate_v31, _migrate_v32, _migrate_v33, _migrate_v34, _migrate_v35, _migrate_v36,
-    _migrate_v37, _migrate_v38, _migrate_v39, _migrate_v40, _migrate_v41, _migrate_v42, _migrate_v43,
+    _migrate_v37, _migrate_v38, _migrate_v39, _migrate_v40, _migrate_v41, _migrate_v42, _migrate_v43, _migrate_v44, _migrate_v45,
 )
 
 

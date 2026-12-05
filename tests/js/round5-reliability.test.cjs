@@ -20,7 +20,7 @@ test('loadComments dedupe-skip still repaints not-yet-derived comment ranges', a
   const run = async (synced, anchors, activeFile = '') => {
     const counts = {}
     const hit = n => { counts[n] = (counts[n] || 0) + 1 }
-    const c = vm.createContext({
+    const c = vm.createContext({ mainThreads: null,
       window: {}, docId: 'd1', openN: 1, activeFile, synced, ytext: synced ? {} : null, lastC: '[]', threads: anchors,
       api: async () => ({ comments: [] }),
       initRanges: () => hit('initRanges'), reanchor: () => hit('reanchor'), gutter: () => hit('gutter'), refreshHl: () => hit('refreshHl'),
@@ -42,7 +42,7 @@ test('synced event re-runs the whole comment pass once the WS text arrives', () 
   const handlers = {}
   const pp = { on: (ev, fn) => { handlers[ev] = fn } }
   const calls = []
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     pp, prov: pp, synced: false, threads: [{ a: null, b: null }], window: {},
     updConn: () => calls.push('updConn'), scrollApplyEditor: () => calls.push('scrollApplyEditor'), reanchor: () => calls.push('reanchor'),
     loadComments: async () => { calls.push('loadComments') },
@@ -68,7 +68,7 @@ test('synced event re-runs the whole comment pass once the WS text arrives', () 
 // Round 5 High #2: stale positions must be clamped to the changeset length BEFORE mapPos
 test('editor edits map thread anchors against the pre-edit length, never past the changeset', async () => {
   const { EditorState } = await import(pathToFileURL(path.resolve('vendor-cm.js')).href)
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: {}, ytext: {}, tplName: '', docRole: 'owner', activeFile: '', popAnchor: null,
     sessionRecord: () => { throw Error('no session here') }, recordSuggestionEdit: () => { throw Error('no draft here') },
     closePop() {}, gutter() {}, paintOutline() {}, pushLocal() {}, queueRender() {}, queueSave() {}, reanchor() {}, refreshHl() {},
@@ -105,7 +105,7 @@ test('session mapping falls back to clamped positions on empty-base entries inst
   })
   const f = { kind: 'file', doc_id: 'd1', path: 'pic.png', action: 'add', base: null, content: 'x', binary: false, delta: mapper(0) }
   const s = { files: new Map([['file:d1:pic.png', f]]) }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: s }, activeFile: '', shadow: '',
     sourceToEditor: () => { throw Error('original used') }, editorToSource: () => { throw Error('original used') },
     sessionCurrent: () => ({ kind: 'file', doc_id: 'd1', path: 'pic.png' }),
@@ -126,7 +126,7 @@ test('draft mapping clamps stale positions against the draft changeset', () => {
     invertedDesc: { length: len, mapPos: p => { seen.push(p); if (p > len) throw new RangeError(`inverted ${p} > ${len}`); return p } },
   })
   const draft = { base: '', baseState: {}, changes: mapper(0), commentRanges: new Map([['t', { from: 9, to: 12 }]]) }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { suggestionDraft: draft }, shadow: '', cm: { state: { doc: { length: 4 } } }, posOfLine: () => 0,
   })
   vm.runInContext(sync.slice(sync.indexOf('function diffSpan'), sync.indexOf('const deltaMap')), c)
@@ -147,7 +147,7 @@ test('draft edits remap stale popover targets after clamping to the old document
   const base = EditorState.create({ doc: text })
   const cs = base.changes({ from: 2, insert: 'XY' }) // old length 10
   const draft = { base: text, baseState: base, changes: base.changes([]), commentRanges: new Map([['t', { from: 60, to: 5 }]]) }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { suggestionDraft: draft }, getT: () => 'abXYcdefghij',
     closePop() {}, queueRender() {}, paintOutline() {}, queueMicrotask() {},
   })
@@ -160,7 +160,7 @@ test('draft edits remap stale popover targets after clamping to the old document
 })
 
 test('corrupt null-base entries raise the conflict message, not a TypeError', () => {
-  const c = vm.createContext({ t: k => k, diffSpan: () => ({ a: 0, b: 0 }), sessionSequence: 0,
+  const c = vm.createContext({ mainThreads: null, t: k => k, diffSpan: () => ({ a: 0, b: 0 }), sessionSequence: 0,
     EditorState: { create: () => ({ changes: () => ({}) }) } })
   vm.runInContext(zz.slice(zz.indexOf('function sessionRuntime'), zz.indexOf('function sessionChanged')), c)
   assert.throws(() => c.sessionRuntime({ action: 'modify', base: null, content: 'x', changes: [{ old_string: 'a', new_string: 'b' }] }), /comments\.suggestionConflict/)
@@ -171,7 +171,7 @@ test('a broken package file degrades: entry dropped once, then a clean session c
   const toasts = [], ended = []
   const s = { project: 'p', files: new Map(), original: false, busy: false, dirty: false, previewRevision: 0, commentRanges: new Map() }
   s.files.set('file:d1:a.typ', { kind: 'file', doc_id: 'd1', path: 'a.typ', action: 'modify', base: 'b', content: 'b', binary: false, changes: [] })
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: s }, docProject: 'p', docId: 'd1', activeFile: 'a.typ',
     sessionKey: k => [k.kind, k.doc_id || '', k.path].join(':'),
     sessionCurrent: () => ({ kind: 'file', doc_id: 'd1', path: 'a.typ' }),
@@ -198,7 +198,7 @@ test('a broken package file degrades: entry dropped once, then a clean session c
 
 // Round 5 High #3: the purple painted set must be exactly the files the package really carries
 test('painted package set = only files the package really carries', () => {
-  const c = vm.createContext({ window: { changeSession: undefined } })
+  const c = vm.createContext({ mainThreads: null, window: { changeSession: undefined } })
   vm.runInContext(zz.slice(zz.indexOf('function sessionChanged'), zz.indexOf('const sessionStashKey')), c)
   const file = patch => ({ kind: 'file', doc_id: 'd1', path: 'x', action: 'modify', id: 7, base: 'b', content: 'b', delta: { empty: true }, ...patch })
   assert.equal(c.sessionChanged(file({ content: 'b2', id: 9 })), true) // server-level entry with a real diff
@@ -217,7 +217,7 @@ test('painted package set = only files the package really carries', () => {
 
 // Round 5 #4(b): suggest-mode uploads/deletes stage into a package, never write the live project
 test('suggest-mode uploads and deletes stage into a package, never touch the live project', async () => {
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { suggestionDraft: { busy: false } },
     docProject: 'p', docId: 'd', activeFile: '',
     TEXT_EXT: /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i, lastFiles: [], effTpl: () => [],
@@ -267,7 +267,7 @@ test('sessionReplaceFile swaps an existing file inside the package, add-over-nam
   const data = new Uint8Array([255, 0, 99])
   const want = Buffer.from(data).toString('base64')
   const s = { project: 'p', files: new Map(), original: false, busy: false, dirty: false, commentRanges: new Map(), previewRevision: 0 }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: s }, docId: 'd', activeFile: '', lastFiles: [{ path: 'pic.png', size: 2 }],
     TEXT_EXT: /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i,
     sessionKey: k => [k.kind, k.doc_id || '', k.path].join(':'),
@@ -301,7 +301,7 @@ test('media manager gains a replace chip for binary files only while a change se
   const mk = (cls, text) => ({ className: cls || '', textContent: text == null ? '' : String(text), children: [], append(x) { this.children.push(x) }, appendChild(x) { return this.append(x) }, setAttribute() {}, title: '', onclick: null, click() { this.clicked = true } })
   const bar = { style: {}, children: [], replaceChildren() { bar.children = [] }, appendChild(x) { bar.children.push(x) } }
   const input = mk('input', '')
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     $: id => (id === 'media' ? bar : input), t: k => k, docRole: 'owner', openedTrashed: false, mediaOpen: true, paintTabs() {},
     window: { changeSession: { original: false } }, pendingReplace: '',
     TEXT_EXT: /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i, ICO_DUP: 'dup', ICO_X: 'x',
@@ -327,7 +327,7 @@ test('media manager gains a replace chip for binary files only while a change se
 test('imgPick performs the one-shot swap in a session and the plain upload otherwise', async () => {
   const input = { files: [], listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn }, onchange: null, value: '' }
   let swaps, picked
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     $: () => input, docId: 'd', imgIns: false, TEXT_UP: /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i,
     window: { changeSession: { original: false } }, pendingReplace: '',
     toast() {}, queueRender() {}, switchTab: async () => {}, insImage: () => { throw Error('no insert during swap') },

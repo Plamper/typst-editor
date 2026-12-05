@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from backend import db, deps
 from backend.schemas import AnchorSet, CommentEdit, CommentNew, ResolveSet, SuggestionBatch, SuggestionNew
 from backend.services import change_packages as packages
-from backend.services import notifications, projects
+from backend.services import notifications, project_files, projects
 from backend.services.sidebar import emit_doc
 
 router = APIRouter()
@@ -35,6 +35,38 @@ def _need_package(con: sqlite3.Connection, doc_id: str, package_id: str, user: s
     if write and not row["open"]:
         raise HTTPException(409, "This proposal is completed")
     return row
+
+
+def _file_scope(con: sqlite3.Connection, doc_id: str, path: str, user: str) -> str:
+    """A module file of this document's project: comments on it are for project members only."""
+    d = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+    if not d or not d["project_id"]:
+        raise HTTPException(404, "File not found")
+    projects.require(con, d["project_id"], user)
+    if not con.execute("SELECT 1 FROM project_files WHERE project_id=? AND path=?", (d["project_id"], path)).fetchone():
+        raise HTTPException(404, "File not found")
+    return d["project_id"]
+
+
+def _home(con: sqlite3.Connection, doc_id: str, cid: str, user: str) -> str:
+    """The document a comment is stored under: this one, or for a module-file comment any document of the project."""
+    r = con.execute("SELECT c.doc_id, c.path, d.project_id FROM comments c JOIN docs d ON d.id=c.doc_id WHERE c.id=?", (cid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "Comment gone")
+    if r["doc_id"] != doc_id:
+        here = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+        if not r["path"] or not here or here["project_id"] != r["project_id"]:
+            raise HTTPException(404, "Comment gone")
+    if r["path"]:
+        projects.require(con, r["project_id"], user)
+    return r["doc_id"]
+
+
+def _emit(con: sqlite3.Connection, doc_id: str, user: str) -> None:
+    """Comment event of a module file: it concerns every document of the project (members only)."""
+    p = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+    for (did,) in con.execute("SELECT id FROM docs WHERE project_id=?", (p[0],)).fetchall():
+        emit_doc(did, "comment", exclude=user, guests=False)
 
 
 def _suggestion_view(row: sqlite3.Row) -> dict:
@@ -89,19 +121,27 @@ def reject_suggestion(doc_id: str, cid: str, req: Request, user: str = Depends(d
     return suggestions.reject(user, doc_id, cid)
 
 
+_COLS = ("id, username, author, anchor, quote, text, parent_id, resolved, created_at, suggestion_old, replacement, "
+         "suggestion_status, package_id, anchor_quote, anchor_range, replaces_id, deleted, resolve, path")
+
+
 @router.get("/api/docs/{doc_id}/comments")
-def list_comments(doc_id: str, req: Request, package_id: str = "", user: str = Depends(deps.me)) -> dict:
+def list_comments(doc_id: str, req: Request, package_id: str = "", path: str = "", user: str = Depends(deps.me)) -> dict:
     deps.limited(req, "files_list")
     deps.check_doc_id(doc_id)
     deps.need_access(user, doc_id)
     pkg = package_id.strip()
     con = db.connect()
     try:
-        _need_package(con, doc_id, pkg, user)
-        rows = con.execute("SELECT id, username, author, anchor, quote, text, parent_id, resolved, created_at, "
-                           "suggestion_old, replacement, suggestion_status, package_id, anchor_quote, anchor_range, "
-                           "replaces_id, deleted, resolve FROM comments WHERE doc_id=? AND package_id=? ORDER BY created_at",
-                           (doc_id, pkg)).fetchall()
+        if path:  # a module file: its comments from every document of the project
+            project_id = _file_scope(con, doc_id, path, user)
+            rows = con.execute(f"SELECT {_COLS} FROM comments WHERE path=? AND package_id='' AND doc_id IN "
+                               "(SELECT id FROM docs WHERE project_id=?) ORDER BY created_at", (path, project_id)).fetchall()
+            pkg = ""
+        else:
+            _need_package(con, doc_id, pkg, user)
+            rows = con.execute(f"SELECT {_COLS} FROM comments WHERE doc_id=? AND package_id=? AND path='' ORDER BY created_at",
+                               (doc_id, pkg)).fetchall()
         tops = []
         reps: dict[str, list] = {}
         changes = []
@@ -138,6 +178,8 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
     cid = db.new_id("c_")
     ref = cid
     pkg = b.package_id.strip()
+    if b.path and (pkg or b.replaces_id):
+        raise HTTPException(400, "Module comments are live comments")
     if b.replaces_id:
         if not pkg or b.parent_id:
             raise HTTPException(400, "Comment changes belong to a proposal")
@@ -151,13 +193,19 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
         projects.notify(row["project_id"])
         emit_doc(doc_id, "comment", exclude=user, guests=False)
         return {"id": change, "package": package}
+    path = b.path
     with db.tx() as con:
         deps._tx_role(con, user, doc_id)  # the role on this write tx: an unshare or trash after the early check must not let it commit
+        if path and not b.parent_id:
+            path = project_files.clean(path, new=False)
+            _file_scope(con, doc_id, path, user)
         if b.parent_id:
-            p = con.execute("SELECT parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
+            doc_id = _home(con, doc_id, b.parent_id, user)  # a reply lives next to its thread
+            p = con.execute("SELECT parent_id, package_id, replaces_id, path FROM comments WHERE id=? AND doc_id=?",
                             (b.parent_id, doc_id)).fetchone()
             if not p:
                 raise HTTPException(404, "Thread gone")
+            path = p["path"]
             if p["parent_id"] or p["replaces_id"]:
                 raise HTTPException(400, "Nested replies not allowed")
             if p["package_id"]:
@@ -172,13 +220,16 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
         anchor = max(1, b.anchor)  # 1-based (UI); 0 = top alias -> line 1
         con.execute(
             "INSERT INTO comments (id, doc_id, username, author, anchor, quote, text, parent_id, package_id, anchor_quote, "
-            "anchor_range, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "anchor_range, path, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (cid, doc_id, user, "", anchor, q if q.strip() else "", text, b.parent_id, pkg,
-             b.anchor_quote, None if pkg or b.parent_id else b.anchor_range, db.now_iso()),
+             b.anchor_quote, None if pkg or b.parent_id else b.anchor_range, path, db.now_iso()),
         )
+        if path:
+            _emit(con, doc_id, user)
     mentioned = notifications.notify_mentions(doc_id, user, text, ref)
     notifications.notify_comment(doc_id, user, text, ref, parent_id=b.parent_id, skip=mentioned)
-    emit_doc(doc_id, "comment", exclude=user, guests=not pkg)
+    if not path:
+        emit_doc(doc_id, "comment", exclude=user, guests=not pkg)
     return {"id": cid}
 
 
@@ -190,7 +241,8 @@ def delete_comment(doc_id: str, cid: str, req: Request, user: str = Depends(deps
     changed = False  # the proposals' pending comment changes moved
     with db.tx() as con:
         role = deps._tx_role(con, user, doc_id)
-        t = con.execute("SELECT username, parent_id, suggestion_status, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
+        doc_id = _home(con, doc_id, cid, user)
+        t = con.execute("SELECT username, parent_id, suggestion_status, package_id, replaces_id, path FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not t:
             raise HTTPException(404, "Comment gone")
@@ -211,9 +263,12 @@ def delete_comment(doc_id: str, cid: str, req: Request, user: str = Depends(deps
         else:
             con.execute("DELETE FROM comments WHERE id=? OR parent_id=?", (cid, cid))
         project = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+        if t["path"]:
+            _emit(con, doc_id, user)
     if changed and project and project[0]:
         projects.notify(project[0])
-    emit_doc(doc_id, "comment", exclude=user, guests=not t["package_id"])
+    if not t["path"]:
+        emit_doc(doc_id, "comment", exclude=user, guests=not t["package_id"])
     return out
 
 
@@ -226,6 +281,7 @@ def move_comment(doc_id: str, cid: str, b: AnchorSet, req: Request, user: str = 
         raise HTTPException(400, "Anchor < 0")
     with db.tx() as con:
         role = deps._tx_role(con, user, doc_id)
+        doc_id = _home(con, doc_id, cid, user)
         r = con.execute("SELECT username, suggestion_status, package_id FROM comments WHERE id=? AND doc_id=? AND parent_id IS NULL",
                         (cid, doc_id)).fetchone()
         if not r:
@@ -252,7 +308,8 @@ def edit_comment(doc_id: str, cid: str, b: CommentEdit, req: Request, user: str 
         raise HTTPException(400, "Comment: 1-2000 chars")
     with db.tx() as con:
         deps._tx_role(con, user, doc_id)
-        r = con.execute("SELECT username, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
+        doc_id = _home(con, doc_id, cid, user)
+        r = con.execute("SELECT username, package_id, replaces_id, path FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not r or r["replaces_id"]:
             raise HTTPException(404, "Comment gone")
@@ -261,8 +318,11 @@ def edit_comment(doc_id: str, cid: str, b: CommentEdit, req: Request, user: str 
             raise HTTPException(403, "Only author")
         before = con.execute("SELECT text FROM comments WHERE id=?", (cid,)).fetchone()["text"]
         con.execute("UPDATE comments SET text=? WHERE id=?", (b.text.strip(), cid))
+        if r["path"]:
+            _emit(con, doc_id, user)
     notifications.notify_mentions(doc_id, user, b.text, cid, before)
-    emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
+    if not r["path"]:
+        emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
     return {"ok": True}
 
 
@@ -273,7 +333,8 @@ def resolve_comment(doc_id: str, cid: str, b: ResolveSet, req: Request, user: st
     role = deps.need_access(user, doc_id)
     with db.tx() as con:
         role = deps._tx_role(con, user, doc_id)
-        r = con.execute("SELECT username, parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
+        doc_id = _home(con, doc_id, cid, user)
+        r = con.execute("SELECT username, parent_id, package_id, replaces_id, path FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not r or r["replaces_id"]:
             raise HTTPException(404, "Comment gone")
@@ -287,5 +348,8 @@ def resolve_comment(doc_id: str, cid: str, b: ResolveSet, req: Request, user: st
         if a and a["suggestion_status"]:
             raise HTTPException(400, "Use accept/reject for suggestions")
         con.execute("UPDATE comments SET resolved=? WHERE id=?", (1 if b.resolved else 0, top))
-    emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
+        if r["path"]:
+            _emit(con, doc_id, user)
+    if not r["path"]:
+        emit_doc(doc_id, "comment", exclude=user, guests=not r["package_id"])
     return {"ok": True}

@@ -163,6 +163,7 @@ def test_auth_config_modes(c, monkeypatch):
         "oidc": {"enabled": False, "provider_name": "SSO", "auto_redirect": False},
         "password_login": True,
         "registration": "open",
+        "invite_links": True,
     }
 
     monkeypatch.setenv("OIDC_ISSUER_URL", "https://idp.example.com")
@@ -176,6 +177,7 @@ def test_auth_config_modes(c, monkeypatch):
         "oidc": {"enabled": True, "provider_name": "Kanidm", "auto_redirect": True},
         "password_login": False,
         "registration": "closed",
+        "invite_links": False,
     }
 
 

@@ -105,6 +105,7 @@ def user_bytes(user: str, con: sqlite3.Connection | None = None) -> int:
             "FROM project_files f JOIN projects p ON p.id=f.project_id WHERE p.owner=?", (user,)
         ).fetchone()
         total += int(pr["n"] or 0)
+        total += int(con.execute("SELECT COALESCE(SUM(LENGTH(fr.yjs)),0) FROM file_rooms fr JOIN projects p ON p.id=fr.project_id WHERE p.owner=?", (user,)).fetchone()[0])
         ps = con.execute("SELECT COALESCE(SUM(LENGTH(CAST(s.content AS BLOB))),0) AS n FROM project_snapshots s JOIN projects p ON p.id=s.project_id WHERE p.owner=?", (user,)).fetchone()
         total += int(ps["n"] or 0)
         total += int(con.execute("SELECT COALESCE(SUM(LENGTH(content)),0) FROM trash_entries WHERE owner=?", (user,)).fetchone()[0])

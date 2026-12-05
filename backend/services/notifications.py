@@ -19,7 +19,7 @@ from backend.services.sidebar import emit
 
 log = logging.getLogger("typst.notifications")
 
-NOTIF_TYPES = ("comment", "file", "member", "share", "system", "mention", "proposal", "changes", "reviewed")
+NOTIF_TYPES = ("comment", "file", "member", "share", "system", "mention", "proposal", "changes", "reviewed", "joined")
 LEVELS = ("mentions", "proposals", "all")
 DEFAULT_LEVEL = "proposals"
 MENTION = re.compile(r"(?<![\w@])@([\w-]{1,64})")
@@ -178,10 +178,10 @@ def _notify_mentions(doc_id: str, author: str, text: str, ref: str, before: str 
     con = db.connect()
     try:
         d = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
-        thread = con.execute("SELECT package_id FROM comments WHERE id=? AND doc_id=?", (ref, doc_id)).fetchone()
+        thread = con.execute("SELECT package_id, path FROM comments WHERE id=? AND doc_id=?", (ref, doc_id)).fetchone()
         if not thread:
             return set()  # deleted meanwhile: without it the audience is unknown
-        if d and thread["package_id"]:
+        if d and (thread["package_id"] or thread["path"]):  # proposals and module files: the project's members
             audience = [r[0] for r in con.execute(
                 "SELECT owner FROM projects WHERE id=? UNION SELECT username FROM project_members WHERE project_id=?",
                 (d["project_id"], d["project_id"]),
@@ -220,12 +220,12 @@ def _notify_comment(doc_id: str, author: str, text: str, ref: str, parent_id: st
     try:
         root_id = parent_id or ref
         d = con.execute("SELECT owner, project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
-        thread = con.execute("SELECT username, package_id FROM comments WHERE id=? AND doc_id=?", (root_id, doc_id)).fetchone()
+        thread = con.execute("SELECT username, package_id, path FROM comments WHERE id=? AND doc_id=?", (root_id, doc_id)).fetchone()
         written = con.execute("SELECT package_id FROM comments WHERE id=? AND doc_id=?", (ref, doc_id)).fetchone()
         if not d or not thread or not written:
             return
         project_id = d["project_id"] or ""
-        if written["package_id"]:  # the new comment decides who may read it: a proposal's reply to a live thread stays with members
+        if written["package_id"] or thread["path"]:  # the new comment decides who may read it: a proposal's reply to a live thread stays with members
             audience = {r[0] for r in con.execute(
                 "SELECT owner FROM projects WHERE id=? UNION SELECT username FROM project_members WHERE project_id=?",
                 (project_id, project_id),
@@ -247,9 +247,12 @@ def _notify_comment(doc_id: str, author: str, text: str, ref: str, parent_id: st
         _safely("comment", create_notification, user, "comment", doc_id, text.strip()[:140], project_id, ref, author)
 
 
-def _notify_share(recipient: str, actor: str, project_id: str = "", doc_id: str = "", role: str = "") -> None:
+def _notify_share(recipient: str, actor: str, project_id: str = "", doc_id: str = "", role: str = "",
+                  joined: bool = False) -> None:
+    """joined: the actor redeemed the recipient's invite link (recipient = owner)."""
     if recipient and recipient != actor:
-        create_notification(recipient, "share", doc_id, role, project_id, doc_id or project_id, actor, True)
+        create_notification(recipient, "joined" if joined else "share", doc_id, role, project_id,
+                            doc_id or project_id, actor, not joined)
 
 
 def _notify_proposal(project_id: str, author: str, package_id: str, title: str) -> None:

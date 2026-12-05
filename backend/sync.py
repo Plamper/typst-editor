@@ -15,12 +15,13 @@ from __future__ import annotations
 import asyncio
 import difflib
 import logging
+import re
 import sqlite3
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, WebSocket
@@ -67,6 +68,35 @@ _pending: set[WebSocket] = set()  # registered sockets whose access is still bei
 # Guards the rooms dict and pin counts only: never held across DB I/O (a room
 # loads under its own named lock, saves under the room's save_lock).
 _ROOMS_LOCK = threading.RLock()
+
+
+FILE_ROOM = "f:"  # room key of a project text file: f:<project_id>/<path> (services/file_rooms.py)
+
+
+def _is_file(key: str) -> bool:
+    return key.startswith(FILE_ROOM)
+
+
+def _store(key: str) -> Any:
+    """Where a room loads, saves and checks access: the docs table or a project file."""
+    if _is_file(key):
+        from backend.services import file_rooms
+        return file_rooms
+    return db
+
+
+def _owner(key: str) -> str:
+    return _store(key).owner(key, "") if _is_file(key) else _quota.doc_owner(key, "")
+
+
+def _save(key: str, r: dict, yjs: bytes, text: str) -> None:
+    if not _is_file(key):
+        db.save_room(key, yjs, text)
+        return
+    from backend.services import file_rooms
+    v = file_rooms.save_room(key, yjs, text, r.get("base"))  # RuntimeError: written elsewhere since, the flusher merges first
+    if v:
+        r["base"], r["file_text"] = v, text
 
 
 def _doc_lock(r: dict) -> threading.Lock:
@@ -122,7 +152,7 @@ def _quota_ok_sync(doc_id: str) -> bool:
     the identical verdict. Fail-closed: any DB error -> False (keep dirty).
     """
     try:
-        owner = _quota.doc_owner(doc_id, "")
+        owner = _owner(doc_id)
     except Exception as e:
         log.warning("quota_sync owner failed for %s: %s", doc_id, e)
         return False
@@ -173,7 +203,8 @@ def _load(doc_id: str) -> dict:
     """A room from the DB: the stored CRDT state brought up to the stored text by spans. The text is
     authoritative (a REST save or restore that died before its CRDT write leaves it newer), and spans keep
     the CRDT identities, so a client still holding that state never gets the text twice."""
-    yjs, content = db.get_room_state(doc_id)
+    # A file's state, text and version come as one snapshot: a write in between would be seeded over.
+    yjs, content, *version = _store(doc_id).get_room_state(doc_id)
     doc: Doc = Doc()
     if yjs:
         try:
@@ -188,12 +219,13 @@ def _load(doc_id: str) -> dict:
         with doc.transaction():
             apply_spans(text, old, spans)
     try:
-        trashed_now = db.is_trashed(doc_id)
+        trashed_now = _store(doc_id).is_trashed(doc_id)
     except Exception as e:
         log.warning("room %s: trashed check failed, assume open: %s", doc_id, e)
         trashed_now = False
     now = time.monotonic()
-    return {"doc": doc, "conns": set(), "users": {}, "tokens": {}, "sess_at": {},
+    extra = {"base": version[0], "file_text": content, "max_len": _store(doc_id).max_len(doc_id)} if _is_file(doc_id) else {}
+    return {**extra, "doc": doc, "conns": set(), "users": {}, "tokens": {}, "sess_at": {},
             "saved": now, "dirty": bool(spans), "dirty_since": now if spans else 0.0,
             "role_cache": {}, "trashed": trashed_now, "trashed_at": now,
             "text_len": len(content.encode("utf-8")), "doc_lock": threading.RLock(), "save_lock": threading.RLock(),
@@ -325,7 +357,7 @@ async def _role_async(r: dict, user: str, doc_id: str) -> str | None:
     if hit and now - hit[1] < CACHE_TTL:
         return hit[0]
     try:
-        role = await asyncio.to_thread(db.doc_role, user, doc_id)
+        role = await asyncio.to_thread(_store(doc_id).doc_role, user, doc_id)
     except Exception as e:
         log.warning("role_async %s/%s failed: %s", doc_id, user, e)
         return hit[0] if hit else None
@@ -356,7 +388,7 @@ async def _session_async(token: str) -> str | None:
 def fresh_trashed(doc_id: str) -> bool:
     """Trashed, or gone: a deleted doc has nothing to save into either."""
     try:
-        return db.trashed_or_gone(doc_id)
+        return _store(doc_id).is_trashed(doc_id) if _is_file(doc_id) else db.trashed_or_gone(doc_id)
     except Exception as e:
         log.warning("trashed check failed for %s, keep open/dirty: %s", doc_id, e)
         return False
@@ -369,7 +401,7 @@ async def _trashed_async(doc_id: str, r: dict | None = None) -> bool:
         if now - float(r.get("trashed_at", 0.0)) < TRASH_CACHE_TTL and "trashed" in r:
             return bool(r["trashed"])
     try:
-        trashed = await asyncio.to_thread(db.is_trashed, doc_id)
+        trashed = await asyncio.to_thread(_store(doc_id).is_trashed, doc_id)
     except Exception as e:
         log.warning("trashed_async failed for %s: %s", doc_id, e)
         if r is not None and "trashed" in r:
@@ -448,7 +480,7 @@ async def _quota_ok_cached_async(doc_id: str) -> bool:
     services/quota.py.
     """
     try:
-        owner = await asyncio.to_thread(_quota.doc_owner, doc_id, "")
+        owner = await asyncio.to_thread(_owner, doc_id)
     except Exception as e:
         log.warning("quota_async owner failed for %s: %s", doc_id, e)
         return False
@@ -469,7 +501,7 @@ async def _quota_ok_cached_async(doc_id: str) -> bool:
     return not over
 
 
-def _size_ok(room_or_doc: Any, payload: bytes, cached_len: int | None = None) -> bool:
+def _size_ok(room_or_doc: Any, payload: bytes, cached_len: int | None = None, limit: int = MAX_TXT) -> bool:
     """Cheaper size gate replacing the per-update full doc copy.
 
     Old path copied the whole doc (trial.apply_update(doc.get_update())) per
@@ -482,14 +514,14 @@ def _size_ok(room_or_doc: Any, payload: bytes, cached_len: int | None = None) ->
     apply path. A bare Doc keeps the legacy lock-free path (tests only).
     """
     try:
-        if cached_len is not None and cached_len + len(payload) <= MAX_TXT:
+        if cached_len is not None and cached_len + len(payload) <= limit:
             return True
         if isinstance(room_or_doc, dict) and "doc" in room_or_doc:
             r = room_or_doc
             doc = r["doc"]
             with _doc_lock(r):
                 cur_len = len(str(doc.get("typst", type=Text)).encode("utf-8"))
-                if cur_len + len(payload) <= MAX_TXT:
+                if cur_len + len(payload) <= limit:
                     return True
                 try:
                     src = doc.get_update()
@@ -503,7 +535,7 @@ def _size_ok(room_or_doc: Any, payload: bytes, cached_len: int | None = None) ->
             # bytes over-estimate added chars (Yjs metadata), so this never
             # falsely rejects small edits; near-limit edits fall through to the
             # exact check below.
-            if cur_len + len(payload) <= MAX_TXT:
+            if cur_len + len(payload) <= limit:
                 return True
             # Near the limit: exact check via trial copy (rare).
             try:
@@ -520,7 +552,7 @@ def _size_ok(room_or_doc: Any, payload: bytes, cached_len: int | None = None) ->
         except Exception as e:
             log.warning("size check trial failed, reject: %s", e)
             return False
-        return exact <= MAX_TXT
+        return exact <= limit
     except Exception as e:
         log.warning("size check failed, reject: %s", e)
         return False
@@ -539,6 +571,12 @@ async def _flush_one(doc_id: str, r: dict) -> bool:
         return True
     if not await asyncio.to_thread(_persist, doc_id, r):
         return False
+    if _is_file(doc_id):
+        try:
+            await asyncio.to_thread(_store(doc_id).note_writers, doc_id, frozenset(u for u in r.pop("writers", ()) if u))
+        except Exception as e:
+            log.warning("file room %s writers failed: %s", doc_id, e)
+        return True
     try:
         from backend.services.project_history import auto_document
         writers = frozenset(u for u in r.pop("writers", ()) if u)
@@ -558,6 +596,10 @@ async def _flusher_loop() -> None:
             except Exception as e:
                 log.warning("flusher sleep failed: %s", e)
                 break
+            try:
+                await sync_file_rooms()
+            except Exception as e:
+                log.warning("file room sync failed: %s", e)
             # B1-1: snapshot + pops take _ROOMS_LOCK (creator holds it too).
             with _ROOMS_LOCK:
                 _snapshot = list(rooms.items())
@@ -575,6 +617,131 @@ async def _flusher_loop() -> None:
         log.debug("flusher loop cancelled: %s", e)
     except Exception as e:
         log.warning("flusher loop died: %s", e)
+
+
+MERGE_BUDGET = 10_000_000  # token comparisons per merge: past it, changed blocks stay whole (fast, coarser)
+_TOKEN = re.compile(r"\w+|\s+|.", re.S)
+
+
+def _fine_spans(old: str, new: str) -> list[tuple[int, int, str]]:
+    """text_spans split into changed words inside each changed block: two edits on one line stay apart,
+    while one word changed on both sides stays one span (a clash, never a mix of both)."""
+    out = []
+    budget = MERGE_BUDGET
+    for s, e, n in text_spans(old, new):
+        a, b = _TOKEN.findall(old[s:e]), _TOKEN.findall(n)
+        budget -= len(a) * len(b)
+        if budget < 0:
+            out.append((s, e, n))
+            continue
+        pos = [0]
+        for t in a:
+            pos.append(pos[-1] + len(t))
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag != "equal":
+                out.append((s + pos[i1], s + pos[i2], "".join(b[j1:j2])))
+    return out
+
+
+def merge3(base: str, ours: str, theirs: str) -> str:
+    """Their changes (base -> theirs) on top of ours (base -> ours); where both touched the same span, ours wins."""
+    if ours == base or theirs == ours:
+        return theirs
+    if theirs == base:
+        return ours
+    mine = _fine_spans(base, ours)
+
+    def clash(ts: int, te: int) -> bool:
+        return any(max(ts, ms) < min(te, me) or (ts == te and ms <= ts <= me) or (ms == me and ts <= ms <= te)
+                   for ms, me, _ in mine)
+
+    out = ours
+    for ts, te, new in sorted(_fine_spans(base, theirs), reverse=True):
+        if clash(ts, te):
+            continue
+        d = sum(len(n) - (me - ms) for ms, me, n in mine if me <= ts)
+        out = out[:ts + d] + new + out[te + d:]
+    return out
+
+
+def _merge_file(key: str, r: dict, version: str, theirs: str, force: bool) -> bytes | None:
+    """Merge the file text written elsewhere into the room; returns the update to broadcast. Where the write
+    and live edits touch the same span the write wins: it was acknowledged to its writer (accept, MCP, restore).
+    The diffs run outside doc_lock (sockets take it on the event loop); the last try, still typed over, runs under it."""
+    for attempt in range(3):
+        with _doc_lock(r):
+            ours = str(r["doc"].get("typst", type=Text))
+        merged = theirs if force else merge3(r.get("file_text", ""), theirs, ours)
+        spans = text_spans(ours, merged)
+        with _doc_lock(r):
+            text = r["doc"].get("typst", type=Text)
+            if str(text) != ours:
+                if attempt < 2:
+                    continue
+                ours = str(text)
+                merged = theirs if force else merge3(r.get("file_text", ""), theirs, ours)
+                spans = text_spans(ours, merged)
+            return _apply_merge(key, r, text, ours, merged, spans, version, theirs)
+    return None
+
+
+def _apply_merge(key: str, r: dict, text: Text, ours: str, merged: str, spans: list, version: str, theirs: str) -> bytes | None:
+    if spans:
+        with r["doc"].transaction():
+            apply_spans(text, ours, spans)
+    r["base"], r["file_text"] = version, theirs
+    r["text_len"] = len(merged.encode("utf-8"))
+    if spans or merged != theirs:
+        _mark_dirty(key, r)  # new CRDT identities are saved too, even when the file bytes stay
+    return r["doc"].get_update() if spans else None
+
+
+def _catch_up(key: str, r: dict, force: bool) -> bytes | None | Literal[False]:
+    """Bring a file room up to the file; False when the file is gone. The merge is saved before it is broadcast,
+    so a reload after eviction never recreates the same insertion with other CRDT identities."""
+    with _save_lock(r):
+        now = _store(key).current(key)
+        if now is None:
+            return False
+        if now[0] == r.get("base") and not force:
+            return None
+        update = _merge_file(key, r, now[0], now[1], force)
+        if r.get("dirty"):
+            _persist(key, r)
+        return update
+
+
+async def sync_file_rooms(prefix: str = FILE_ROOM, force: bool = False) -> None:
+    """Live file rooms follow writes from elsewhere (upload, proposal, MCP, restore); a gone file closes its room.
+    force: the file text replaces the live text (a project restore)."""
+    with _ROOMS_LOCK:
+        live = [(k, r) for k, r in rooms.items() if k.startswith(prefix) and _is_file(k)]
+    for key, r in live:
+        update = await asyncio.to_thread(_catch_up, key, r, force)
+        if update is False:
+            r["dirty"] = False  # deleted, moved or no longer text: nothing to save it into
+            await drop(key)
+        elif update is not None:
+            await bcast(r["conns"], None, blob(write_var(MSG_SYNC), write_var(UPDATE), write_var(len(update)), update))
+
+
+async def flush_files(project_id: str) -> bool:
+    """Save the project's open file rooms now (archive); False when one still holds unsaved text."""
+    prefix = f"{FILE_ROOM}{project_id}/"
+    await sync_file_rooms(prefix)  # a room behind its file merges first, else its save is refused
+    with _ROOMS_LOCK:
+        live = [(k, r) for k, r in rooms.items() if k.startswith(prefix)]
+    for key, r in live:
+        await asyncio.to_thread(_persist, key, r)
+    return not any(r.get("dirty") for _, r in live)
+
+
+async def kick_project_files(project_id: str, username: str) -> None:
+    """Membership changed: the user's file-room connections reconnect with the new role (or not at all)."""
+    with _ROOMS_LOCK:
+        keys = [k for k in rooms if k.startswith(f"{FILE_ROOM}{project_id}/")]
+    for k in keys:
+        await kick_user(k, username)
 
 
 def ensure_flusher() -> None:
@@ -810,7 +977,7 @@ def _persist(doc_id: str, r: dict) -> bool:
         with _doc_lock(r):
             yjs, text = r["doc"].get_update(), str(r["doc"].get("typst", type=Text))
         try:
-            db.save_room(doc_id, yjs, text)
+            _save(doc_id, r, yjs, text)
         except Exception as e:
             log.warning("persist %s: save failed, keep dirty: %s", doc_id, e)
             _mark_dirty(doc_id, r)
@@ -838,6 +1005,8 @@ def flush_all() -> None:
         _snapshot = list(rooms.items())
     for doc_id, r in _snapshot:
         if r.get("dirty") and rooms.get(doc_id) is r:
+            if _is_file(doc_id) and _catch_up(doc_id, r, False) is not None:
+                continue  # merged a write from elsewhere and saved (or the file is gone); the flusher may be stopped already
             _persist(doc_id, r)
 
 
@@ -1020,8 +1189,8 @@ async def handle(ws: WebSocket, doc_id: str) -> None:
     token = auth.cookie_token(ws.cookies, ws.headers.get("host", ""))
     try:
         user = await asyncio.to_thread(auth.verify_session, token)
-        role = await asyncio.to_thread(db.doc_role, user or "", doc_id) if user else None
-        trashed = await asyncio.to_thread(db.is_trashed, doc_id) if role else True
+        role = await asyncio.to_thread(_store(doc_id).doc_role, user or "", doc_id) if user else None
+        trashed = await asyncio.to_thread(_store(doc_id).is_trashed, doc_id) if role else True
     except sqlite3.OperationalError as e:
         log.warning("handle %s: initial check busy: %s", doc_id, e)
         await ws.accept()
@@ -1073,7 +1242,7 @@ async def handle(ws: WebSocket, doc_id: str) -> None:
     aware_win = time.monotonic()
     try:
         # A revocation between the handshake and the registration above missed this socket: check again.
-        role = await asyncio.to_thread(db.doc_role, user or "", doc_id)
+        role = await asyncio.to_thread(_store(doc_id).doc_role, user or "", doc_id)
         if not role or await asyncio.to_thread(auth.verify_session, token) != user or await _trashed_async(doc_id, r):
             await _close(ws, doc_id, 4403, "revoked")
             return
@@ -1169,7 +1338,7 @@ async def handle(ws: WebSocket, doc_id: str) -> None:
                         continue
                     # Cheaper size gate (no full doc copy unless near limit).
                     # Room-locked variant (serializes vs flusher snapshots).
-                    if not _size_ok(r, payload, r.get("text_len")):
+                    if not _size_ok(r, payload, r.get("text_len"), r.get("max_len", MAX_TXT)):
                         await _close(ws, doc_id, 4409, "MAX_TXT")
                         break
                     try:

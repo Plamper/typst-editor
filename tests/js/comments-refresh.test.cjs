@@ -6,7 +6,7 @@ const vm = require('node:vm')
 const source = fs.readFileSync('web/js/70-comments-popovers.js', 'utf8')
 function setup() { // focus sits in the card (the clicked button), like right after resolve or delete
   const answers = []
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     docId: 'd', openN: 1, window: { changeSession: null }, threads: [], lastC: '', activeFile: 'x', shadow: '', getT: () => '', renders: 0, document: { activeElement: null },
     popAnchor: 1, paintBadge() {}, repaintCommentRanges() {}, proposalComments: live => live,
     api: () => new Promise(resolve => answers.push(resolve)),

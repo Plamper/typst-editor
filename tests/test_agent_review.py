@@ -285,3 +285,15 @@ def test_handled_proposals_leave_no_unread_notification(shared):
     rev = package(c, pid, pkg)["revision"]
     assert c.post(f"/api/projects/{pid}/proposals/{pkg}/accept", json={"revision": rev}).status_code == 200
     assert not [n for n in c.get("/api/notifications").json()["items"] if n["type"] == "proposal" and not n["is_read"]]
+
+
+def test_agent_reply_to_a_module_thread_stays_in_that_thread(shared):
+    c, pid = shared
+    did = doc(c, pid, "Notes", "alpha\n")
+    assert c.put(f"/api/projects/{pid}/files/ch.typ", content=b"= Chapter\n").status_code == 200
+    thread = c.post(f"/api/docs/{did}/comments", json={"text": "@claude look", "anchor": 1, "path": "ch.typ"}).json()["id"]
+    a = make_agent(c, name="claude")
+    a("comment", path="/Report/Notes", text="on it", reply_to=thread)
+    th = c.get(f"/api/docs/{did}/comments", params={"path": "ch.typ"}).json()["comments"][0]
+    assert [r["text"] for r in th["replies"]] == ["on it"]
+    assert c.get(f"/api/docs/{did}/comments").json()["comments"] == []  # nothing leaks into the document's own list

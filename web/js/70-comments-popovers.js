@@ -1,26 +1,34 @@
 // --- Inline comments: select -> card at line ---
 const cols = ['#c2410c', '#059669', '#7c3aed', '#0369a1', '#be123c', '#a16207', '#0f766e', '#4338ca', '#b91c1c', '#15803d', '#9333ea', '#0e7490'] // AA on white + dark
 const colOf = n => cols[[...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % cols.length]
-const relPos = p => Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(ytext, p)) // sticks to text, not to an index
-function absPos(j) { // peer pos -> index (legacy clients send plain numbers)
+const relPos = (p, yt = ytext) => Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(yt, p)) // sticks to text, not to an index
+function absPos(j, yd = ydoc) { // peer pos -> index (legacy clients send plain numbers)
   if (typeof j === 'number') return j
-  if (!j || !ydoc) return null
-  try { const a = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(j), ydoc); return a ? a.index : null } catch (e) { return null }
+  if (!j || !yd) return null
+  try { const a = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(j), yd); return a ? a.index : null } catch (e) { return null }
+}
+function presRoom() { // whose carets the editor shows: the document's room, a live file tab's room, or none (other buffers)
+  if (tplName || window.suggestionDraft || window.changeSession) return null
+  if (!activeFile) return prov && ytext ? { prov, ytext, ydoc } : null
+  return liveTab(activeFile) ? fileLive : null
 }
 let lastPres = ''
 function pushPresence() { // u/sel always (online dot), active only on editor focus (cursor bar)
   if (!prov || !prov.awareness || !ytext) return
-  const m = cm.state.selection.main
-  const inMain = !activeFile && !tplName && !window.suggestionDraft && !window.changeSession // file tab: positions would point into the document text
-  const active = inMain && cm.hasFocus && document.hasFocus()
-  const st = { u: { name: user, color: colOf(user || '?') }, sel: inMain ? { a: relPos(m.anchor), h: relPos(m.head) } : null, active: !!active }
-  const key = JSON.stringify(st)
+  const m = cm.state.selection.main, room = presRoom()
+  const active = !!room && cm.hasFocus && document.hasFocus()
+  const st = r => ({ u: { name: user, color: colOf(user || '?') }, sel: room === r ? { a: relPos(m.anchor, r.ytext), h: relPos(m.head, r.ytext) } : null, active: room === r && active }) // other buffers: positions would point into another text
+  const main = { prov, ytext, ydoc }, rooms = fileLive?.synced ? [main, fileLive] : [main]
+  if (room && room !== fileLive) rooms[0] = room
+  const states = rooms.map(st)
+  const key = JSON.stringify(states) + (fileLive?.path || '')
   if (key === lastPres) return // no duplicate broadcasts per keystroke
   lastPres = key
-  prov.awareness.setLocalState({ ...(prov.awareness.getLocalState() || {}), ...st }) // one update, not three
+  rooms.forEach((r, i) => r.prov.awareness.setLocalState({ ...(r.prov.awareness.getLocalState() || {}), ...states[i] })) // one update, not three
 }
 function renderPeers() { // bar only when editor active, dot for all online in doc (hover = name)
   if (!prov || !prov.awareness) return
+  const room = presRoom(), aw = (room || { prov }).prov.awareness // a live file tab lists who is in that file (people from other documents too)
   const rs = [], dots = $('peers')
   dots.replaceChildren()
   const mkDot = (n, c, me) => {
@@ -32,14 +40,14 @@ function renderPeers() { // bar only when editor active, dot for all online in d
     return s
   }
   dots.appendChild(mkDot(user || '?', colOf(user || '?'), true)) // own blob first
-  for (const [id, st] of prov.awareness.getStates()) {
-    if (id === prov.awareness.clientID) continue
+  for (const [id, st] of aw.getStates()) {
+    if (id === aw.clientID) continue
     const c = (st.u && st.u.color) || '#ff5f57', n = (st.u && st.u.name) || '?'
     dots.appendChild(mkDot(n, c, false))
-    if (!st.active || !st.sel || activeFile || tplName || window.suggestionDraft || window.changeSession) continue // file tab shows other text: no ghost carets
-    const len = cm.state.doc.length, h = absPos(st.sel.h)
+    if (!st.active || !st.sel || !room) continue // other text in the editor: no ghost carets
+    const len = cm.state.doc.length, h = absPos(st.sel.h, room.ydoc)
     if (h == null) continue
-    const p = Math.max(0, Math.min(len, h)), an = absPos(st.sel.a)
+    const p = Math.max(0, Math.min(len, h)), an = absPos(st.sel.a, room.ydoc)
     if (an != null && an !== h) { // peer selection: tinted range in their color
       const from = Math.max(0, Math.min(len, Math.min(an, h))), to = Math.max(0, Math.min(len, Math.max(an, h)))
       if (to > from) rs.push(Decoration.mark({ class: 'peerSel', attributes: { style: 'background-color:' + c + '2e' } }).range(from, to))
@@ -79,12 +87,13 @@ function renderPeerEdges() {
   const boxes = { top: $('peerTop'), bottom: $('peerBottom') }
   const active = document.activeElement && document.activeElement.closest ? document.activeElement.closest('#peerTop button[data-peer], #peerBottom button[data-peer]') : null
   const keepFocus = active && active.dataset.peer
-  if (!prov || !prov.awareness || !ytext || !docId || tplName || activeFile || openedTrashed || window.suggestionDraft || window.changeSession || $('cmWrap').hidden) { clearPeerEdges(); return }
+  const room = presRoom()
+  if (!room || !docId || openedTrashed || $('cmWrap').hidden) { clearPeerEdges(); return }
   const len = cm.state.doc.length, lists = { top: [], bottom: [] }
   const rect = cm.scrollDOM.getBoundingClientRect() // one layout read per frame, not one per peer
-  for (const [id, st] of prov.awareness.getStates()) {
-    if (id === prov.awareness.clientID || !st.active || !st.sel) continue // same gate as the caret/label
-    const h = absPos(st.sel.h)
+  for (const [id, st] of room.prov.awareness.getStates()) {
+    if (id === room.prov.awareness.clientID || !st.active || !st.sel) continue // same gate as the caret/label
+    const h = absPos(st.sel.h, room.ydoc)
     if (h == null) continue
     const p = Math.max(0, Math.min(len, h)), side = edgeSide(p, rect)
     if (!side) continue
@@ -118,7 +127,7 @@ function renderPeerEdges() {
   if (keepFocus) focusEdgeChip(keepFocus) // position updates must never drop keyboard focus
 }
 function jumpPeer(id) { // edge chip: centre that peer, own selection stays put
-  const st = prov && prov.awareness.getStates().get(id), h = st && st.sel && absPos(st.sel.h)
+  const room = presRoom(), st = room && room.prov.awareness.getStates().get(id), h = st && st.sel && absPos(st.sel.h, room.ydoc)
   if (h == null) return
   const p = Math.max(0, Math.min(cm.state.doc.length, h))
   cm.dispatch({ effects: EditorView.scrollIntoView(p, { y: 'center' }) })
@@ -630,7 +639,7 @@ function newBox() {
     ok.disabled = true
     try {
       if (draft) { target.doc = doc; draft.commentRanges.set(target, target) }
-      const body = { anchor, text: inp.value, quote, anchor_quote: anchorQuote.trim() ? anchorQuote : '', anchor_range: anchorRange, package_id: pkg }
+      const body = { anchor, text: inp.value, quote, anchor_quote: anchorQuote.trim() ? anchorQuote : '', anchor_range: anchorRange, package_id: pkg, path: mainThreads !== null ? activeFile : '' }
       const result = draft ? await postReviewComment(draft, doc, body, target) : await api('POST', `/api/docs/${doc}/comments`, body)
       if (draft) { draft.commentRanges.delete(target); draft.commentRanges.set(result.id, target) }
       if (doc === docId && epoch === openN && pkg === commentPackage()) {
@@ -826,7 +835,7 @@ function threadCard(th) {
 }
 function invalidateCommentCache() { lastC = '' } // clears the poll dedupe key: the next loadComments re-derives ranges even though the comment list itself is unchanged (e.g. after a package accept)
 function repaintCommentRanges() { // self-healing: threads beat the first sync text and the list never changes again - without this pass the marks stay missing while the badge counts them
-  if (activeFile || !synced || !ytext || !threads.length || !threads.some(x => x.a == null)) return
+  if ((activeFile && mainThreads === null) || !synced || !ytext || !threads.length || !threads.some(x => x.a == null)) return
   initRanges(); reanchor(); gutter(); refreshHl() // same pass as the fresh-list branch below; dedupe only skips rendering, never the range derivation
 }
 function proposalComments(live, items) {
@@ -855,14 +864,14 @@ async function loadComments(force) {
   const session = window.changeSession, pkg = commentPackage()
   const scoped = threads.filter(th => !th.package_id || th.package_id === pkg)
   if (scoped.length !== threads.length) { threads = scoped; paintBadge() }
-  const url = `/api/docs/${doc}/comments`
-  const liveRequest = api('GET', url)
+  const url = `/api/docs/${doc}/comments`, scope = mainThreads !== null ? activeFile : ''
+  const liveRequest = api('GET', scope ? url + '?path=' + encodeURIComponent(scope) : url)
   const [live, proposed] = await Promise.all([
     pkg === 'draft' ? liveRequest.catch(() => ({ comments: scoped.filter(th => !th.package_id) })) : liveRequest,
     pkg === 'draft' ? (session.draftComments || []).filter(th => th.doc_id === doc)
       : pkg ? api('GET', `${url}?package_id=${encodeURIComponent(pkg)}`).then(data => [...data.comments, ...(data.changes || [])]) : [],
   ])
-  if (doc !== docId || epoch !== openN || session !== window.changeSession || pkg !== commentPackage()) return
+  if (doc !== docId || epoch !== openN || session !== window.changeSession || pkg !== commentPackage() || scope !== (mainThreads !== null ? activeFile : '')) return
   const paintPop = () => {
     const draft = [...$('pop').querySelectorAll('input,textarea')].some(i => i.value.trim())
     if (popAnchor != null && !draft && (force || !$('pop').contains(document.activeElement))) renderPop()
@@ -875,7 +884,7 @@ async function loadComments(force) {
   const prevById = new Map(threads.map(th => [th.id, th]))
   lastC = s; threads = combined
   for (const th of threads) {
-    const docLen = (!th.package_id && (activeFile || window.suggestionDraft || session) ? shadow : getT()).length
+    const docLen = (!th.package_id && ((activeFile && !scope) || window.suggestionDraft || session) ? shadow : getT()).length
     th.anchor = Math.max(1, +th.anchor || 1) // heal legacy anchor 0 -> 1
     const prev = prevById.get(th.id)
     if (prev && !th.suggestion_status && th.quote === prev.quote && th.anchor_quote === prev.anchor_quote) {
@@ -883,7 +892,7 @@ async function loadComments(force) {
       else if (prev.a != null && prev.b != null && prev.b >= prev.a && prev.b <= docLen) { th.a = prev.a; th.b = prev.b }
     }
   }
-  if (!activeFile) { initRanges(); reanchor(); gutter(); refreshHl() } // file tab: do not touch main anchors
+  if (!activeFile || scope) { initRanges(); reanchor(); gutter(); refreshHl() } // file tab: do not touch main anchors
   paintBadge()
   paintPop()
 }
@@ -972,7 +981,7 @@ $('cBadge').onclick = e => {
 $('eBadge').onclick = showErrList
 function reanchor() { // keep live ranges on edits; suggestions track exact unique match; deleted quotes never resurrect onto unrelated text
   const t = getT()
-  if (!docId || !ytext || activeFile || window.suggestionDraft || window.changeSession) return // file tab: anchors belong to main
+  if (!docId || !ytext || (activeFile && mainThreads === null) || window.suggestionDraft || window.changeSession) return // file tab: anchors belong to main
   let moved = !!initRanges() // capture whether first sync just derived ranges so highlights always paint after reload
   for (const th of threads) {
     const before = th.a + '|' + th.b
@@ -1023,8 +1032,9 @@ function reanchor() { // keep live ranges on edits; suggestions track exact uniq
 }
 async function jumpThread(t) {
   const id = docId, epoch = openN
-  if (activeFile) await switchTab('') // jump lives in main, not in file tab
-  if (id !== docId || epoch !== openN || activeFile) return
+  const where = t.path || ''
+  if (activeFile !== where) await switchTab(where) // jump lives in main, not in file tab (a module comment: in its file)
+  if (id !== docId || epoch !== openN || activeFile !== where) return
   const doc = getT()
   let { from: a, to: b } = threadEditorRange(t)
   if (b < a) b = a
@@ -1052,7 +1062,7 @@ function updCNewTip() {
   $('cNew').title = tip; $('cNew').setAttribute('aria-label', tip)
 }
 $('cNew').onclick = () => {
-  if (!docId || activeFile || commentsReadOnly()) return
+  if (!docId || (activeFile && mainThreads === null) || commentsReadOnly()) return
   const m = cm.state.selection.main // anchor at selection start so multi-line comments sit on their opening line
   openPop(lineOf(m.from), true)
 }

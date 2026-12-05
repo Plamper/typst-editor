@@ -104,6 +104,15 @@ def test_bib_draft_marks_and_opens_changed_input_immediately(page):
     assert file_text(page.request, project, 'sources.bib') == base
 
 
+def _wait_file(page, project, path, needle):
+    """The module tab is live: its text reaches the server through the file's room, not a PUT."""
+    for _ in range(75):
+        if needle in file_text(page.request, project, path):
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError(f'{needle!r} never reached {path}')
+
+
 def test_bib_form_adds_custom_field(page):
     register(page, 'bib_add_field')
     create_doc(page, 'Added field')
@@ -120,9 +129,8 @@ def test_bib_form_adds_custom_field(page):
     isbn = page.locator('.bibField[data-field="isbn"]')
     expect(isbn.locator('input')).to_be_focused()
     expect(page.locator('#cm .cm-content')).not_to_contain_text('isbn')  # the empty row never reaches the document
-    with page.expect_response(lambda r: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and 'isbn = {978-3-16-148410-0}' in (r.request.post_data or ''), timeout=15_000) as saved:
-        isbn.locator('input').fill('978-3-16-148410-0')
-    assert saved.value.ok
+    isbn.locator('input').fill('978-3-16-148410-0')
+    _wait_file(page, project, 'sources.bib', 'isbn = {978-3-16-148410-0}')
     assert 'isbn = {978-3-16-148410-0}' in file_text(page.request, project, 'sources.bib')
 
 
@@ -145,9 +153,8 @@ def test_bib_form_pending_field_survives_entry_rename(page):
     entries.nth(0).click()
     isbn = page.locator('.bibField[data-field="isbn"]')
     expect(isbn.locator('input')).to_have_value('')
-    with page.expect_response(lambda r: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and 'isbn = {978-3-16-148410-0}' in (r.request.post_data or ''), timeout=15_000) as saved:
-        isbn.locator('input').fill('978-3-16-148410-0')
-    assert saved.value.ok
+    isbn.locator('input').fill('978-3-16-148410-0')
+    _wait_file(page, project, 'sources.bib', 'isbn = {978-3-16-148410-0}')
     content = file_text(page.request, project, 'sources.bib')
     assert content.startswith('@book{renamed,')
     assert 'isbn = {978-3-16-148410-0}' in content
@@ -203,9 +210,8 @@ def test_bib_form_add_field_accepts_ui_label_names(page):
         expect(row.locator('input')).to_have_count(1)
         expect(row.locator('label').first).to_have_text(name)
         expect(row).to_be_visible()
-        with page.expect_response(lambda r, name=name, value=value: r.request.method == 'PUT' and f'/api/projects/{project}/files/' in r.url and f'{name} = {{{value}}}' in (r.request.post_data or ''), timeout=15_000) as saved:
-            row.locator('input').fill(value)
-        assert saved.value.ok
+        row.locator('input').fill(value)
+        _wait_file(page, project, 'sources.bib', f'{name} = {{{value}}}')
     content = file_text(page.request, project, 'sources.bib')
     assert 'Type = {article}' in content
     assert 'constructor = {value}' in content

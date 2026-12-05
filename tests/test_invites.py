@@ -129,3 +129,15 @@ def test_stored_invite_hash_is_no_credential(c):
     login(c, "carol")
     assert c.post("/api/join", json={"token": auth.sha(tok)}).status_code == 404
     assert c.post("/api/join", json={"token": tok}).json()["id"] == did
+
+
+def test_trashed_doc_link_admits_no_account(c, monkeypatch):
+    register_user(c, "alice")
+    did = make_doc(c, "Trash")
+    tok = c.post(f"/api/docs/{did}/invite", json={"role": "editor"}).json()["token"]
+    assert c.delete(f"/api/docs/{did}").status_code == 200
+    c.post("/api/logout")
+    monkeypatch.setenv("REGISTRATION", "invite-only")
+    monkeypatch.setenv("REGISTRATION_INVITE_LINKS", "true")
+    assert c.post("/api/register", json={"username": "carol", "password": "pass1234", "invite": tok}).status_code == 403
+    assert c.post("/api/login", json={"username": "carol", "password": "pass1234"}).status_code == 401

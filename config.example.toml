@@ -7,6 +7,7 @@ FORWARDED_ALLOW_IPS = "127.0.0.1,::1" # Peers allowed to send X-Forwarded-* (com
 COOKIE_SECURE = "auto" # auto|true|false.
 REGISTRATION = "invite-only" # closed|invite-only|open. open only for local tests, never on the public internet.
 REGISTRATION_INVITE_TOKEN = "" # Invite code for accounts after the first; if set, even the first account needs it. Set before first start on public servers. Min 16 chars (generate: openssl rand -hex 32); a shorter non-empty value refuses to start.
+REGISTRATION_INVITE_LINKS = false # With invite-only: a document/project invite link also admits sign-up (any owner can then mint accounts); the account is created only if the link redeems.
 OIDC_ISSUER_URL = "" # OIDC issuer URL (e.g. https://auth.example.com/application/o/typst/). Leave empty to disable OIDC login.
 OIDC_CLIENT_ID = "" # OIDC client ID (both OIDC_ISSUER_URL and OIDC_CLIENT_ID must be set to enable OIDC).
 OIDC_CLIENT_SECRET = "" # OIDC client secret (leave empty for public PKCE clients).

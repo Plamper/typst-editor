@@ -49,21 +49,24 @@
 .sTop button { min-width: 28px; height: 28px; padding: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .row input, .row select { flex: 1; min-width: 0; width: auto; }
+#sharePop { width: 300px; padding: 12px; }
 #sharePop b { font-size: 11.5px; }
-#sharePop b.shareSec { display: block; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); }
+#sharePop b.shareSec { display: block; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 600; color: var(--sub); cursor: help; }
+#sharePop .shareGo { flex: none; width: 32px; min-height: 32px; padding: 0; background: var(--ink); color: var(--on-ink); border-color: transparent; }
 #sharePop > .row > input { flex: 1 1 110px; }
 #sharePop > .row > select { flex: 0 0 auto; }
-#sharePop .readCreateRow, #sharePop .readLinkBox { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; gap: 6px; margin-top: 6px; }
+#sharePop .readCreateRow, #sharePop .readLinkBox { display: grid; grid-template-columns: minmax(0, 1fr) 32px; align-items: center; gap: 6px; margin-top: 6px; }
+#sharePop .readCreateRow button, #sharePop .readLinkBox button { min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 #sharePop .readCreateRow select, #sharePop .readCreateRow button, #sharePop .readLinkBox button { width: 100%; }
-#sharePop #shares, #sharePop #readList { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
-#sharePop #shares > div, #sharePop #readList > div { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--r-sm); }
-#sharePop #readList > div:hover { background: var(--hover); }
-#sharePop #shares .who, #sharePop #readList .who { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#sharePop #readList .who { color: var(--sub); }
+#sharePop #shares, #sharePop #readList, #sharePop #invList { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
+#sharePop #shares > div, #sharePop #readList > div, #sharePop #invList > div { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--r-sm); }
+#sharePop #readList > div:hover, #sharePop #invList > div:hover { background: var(--hover); }
+#sharePop #shares .who, #sharePop #readList .who, #sharePop #invList .who { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sharePop #readList .who, #sharePop #invList .who { color: var(--sub); }
 #sharePop .readRowIco { display: inline-flex; color: var(--faint); flex: none; }
 #sharePop #shares select { flex: none; width: auto; min-height: 28px; font-size: 12.5px; }
-#sharePop #shares button, #sharePop #readList button { background: none; border: 0; border-radius: var(--r-xs); padding: 0 6px; color: var(--sub); min-height: 26px; box-shadow: none; }
-#sharePop #shares button:hover, #sharePop #readList button:hover { background: var(--hover); color: var(--text); }
+#sharePop #shares button, #sharePop #readList button, #sharePop #invList button { background: none; border: 0; border-radius: var(--r-xs); padding: 0 6px; color: var(--sub); min-height: 26px; box-shadow: none; }
+#sharePop #shares button:hover, #sharePop #readList button:hover, #sharePop #invList button:hover { background: var(--hover); color: var(--text); }
 #sharePop .readLinkUrl { display: block; min-width: 0; min-height: 32px; padding: 5px 10px; background: var(--hover); border-radius: var(--r-sm); font: 11.5px/22px var(--mono); color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; cursor: pointer; }
 #readView { display: flex; flex-direction: column; min-height: 100vh; background: var(--bg); color: var(--text); }
 #readView[hidden] { display: none; }

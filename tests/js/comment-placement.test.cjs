@@ -10,7 +10,7 @@ function placement(top, bottom, height = 200, popUp = null, popup = null, dom = 
   const bounds = { top: 0, bottom: 700, left: 0, width: 800 }
   const cm = { state: { selection: { main: { empty: true } } }, contentDOM: { style: {} }, scrollDOM: { getBoundingClientRect: () => bounds },
     coordsAtPos: pos => pos === 10 ? { top, bottom: top + 20, left: 100 } : { top: bottom - 20, bottom, left: 300 }, dispatch: () => {}, dom }
-  const c = vm.createContext({ window: { suggestionPopup: popup }, CSS: { escape: v => v }, popAnchor: 1, popFresh: false, popLayoutTries: 0, popThreadId: 'c', popHomeId: 'c', popUp, getT: () => 'x'.repeat(100),
+  const c = vm.createContext({ mainThreads: null, window: { suggestionPopup: popup }, CSS: { escape: v => v }, popAnchor: 1, popFresh: false, popLayoutTries: 0, popThreadId: 'c', popHomeId: 'c', popUp, getT: () => 'x'.repeat(100),
     threads: [{ id: 'c', a: 10, b: 50 }], threadEditorRange: th => ({ from: th.a, to: th.b }),
     cm, $: id => id === 'pop' ? pop : { getBoundingClientRect: () => bounds }, requestAnimationFrame: () => {}, EditorView: { scrollIntoView: () => ({}) } })
   vm.runInContext(source.slice(source.indexOf('function connectedNode'), source.indexOf('function renderPop()')), c)
@@ -54,7 +54,7 @@ test('session edits remap every comment range, including popover targets keyed w
   const target = { doc: 'd1', from: 10, to: 14 } // newBox keeps a posting comment under the object key it stored while awaiting the POST
   commentRanges.set(target, target)
   const s = { files: new Map([['current', file]]), commentRanges, original: false, busy: false, dirty: false, previewRevision: 0 }
-  const c = vm.createContext({ window: { changeSession: s }, docId: 'd1', activeFile: '', threads: [{ id: 'comment-old', package_id: 'pkg' }, { id: 'c-new', package_id: 'pkg', a: 4, b: 8 }], popAnchor: null,
+  const c = vm.createContext({ mainThreads: null, window: { changeSession: s }, docId: 'd1', activeFile: '', threads: [{ id: 'comment-old', package_id: 'pkg' }, { id: 'c-new', package_id: 'pkg', a: 4, b: 8 }], popAnchor: null,
     sessionKey: () => 'current', sessionCurrent: () => ({ kind: 'document', doc_id: 'd1' }),
     getT: () => cs.apply(EditorState.create({ doc: base }).doc).toString(),
     queueRender: () => {}, queueMicrotask: () => {}, sessionStash: () => {},
@@ -74,7 +74,7 @@ test('session edits remap every comment range, including popover targets keyed w
 })
 
 test('package accept can force comment re-derivation: the cache helper clears the poll dedupe key', () => {
-  const c = vm.createContext({ lastC: 'same' })
+  const c = vm.createContext({ mainThreads: null, lastC: 'same' })
   vm.runInContext(source.slice(source.indexOf('function invalidateCommentCache'), source.indexOf('async function loadComments')), c)
   c.invalidateCommentCache()
   assert.equal(c.lastC, '')
@@ -84,7 +84,7 @@ test('hover previews never stack with an open inline card', () => {
   const comp = fs.readFileSync('web/js/20-completions.js', 'utf8')
   const line = comp.slice(comp.indexOf('const hoverAll'), comp.indexOf('\n', comp.indexOf('const hoverAll')))
   const run = (display, comment, typst) => {
-    const c = vm.createContext({ commentHover: () => comment, typstHover: () => typst, $: () => ({ style: { display } }) })
+    const c = vm.createContext({ mainThreads: null, commentHover: () => comment, typstHover: () => typst, $: () => ({ style: { display } }) })
     return vm.runInContext(line + '\nhoverAll', c)(null, 0)
   }
   assert.equal(run('none', 'comment', 'typst'), 'comment') // no card open: the comment preview shows
@@ -98,7 +98,7 @@ test('reanchor repaints highlights when first sync arrives after comments loaded
   const comp = fs.readFileSync('web/js/20-completions.js', 'utf8')
   let text = '', gutters = 0, hls = 0
   const threads = [{ id: 'c1', anchor: 1, quote: 'hello world', text: 'note', resolved: false }]
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: {}, docId: 'd1', ytext: {}, activeFile: '', popAnchor: null, shadow: '', threads,
     getT: () => text, gutter: () => { gutters++ }, refreshHl: () => { hls++ }, movePop: () => {}, dirtyAnchor: () => {},
   })
@@ -124,7 +124,7 @@ test('editing inside commented text keeps tight range, typing outside stays out,
   const comp = fs.readFileSync('web/js/20-completions.js', 'utf8')
   let state = EditorState.create({ doc: 'start word end' })
   const threads = [{ id: 'c1', anchor: 1, quote: 'word', text: 'fix', resolved: false }]
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: {}, docId: 'd1', ytext: {}, activeFile: '', popAnchor: null, shadow: '', threads,
     getT: () => state.doc.toString(), gutter: () => {}, refreshHl: () => {}, movePop: () => {}, dirtyAnchor: () => {},
   })
@@ -164,7 +164,7 @@ test('editing inside commented text keeps tight range, typing outside stays out,
 
 test('exactQuotePos prefers a match on the anchored line over a closer-in-chars match on another line', () => {
   const comp = fs.readFileSync('web/js/20-completions.js', 'utf8')
-  const c = vm.createContext({})
+  const c = vm.createContext({ mainThreads: null,})
   vm.runInContext(comp.slice(comp.indexOf('const posOfLine'), comp.indexOf('function threadHighlights')), c)
   const text = 'prefix '.repeat(2) + 'same\n' + 'x'.repeat(80) + ' same\n'
   const line2Pos = text.lastIndexOf('same')
@@ -177,7 +177,7 @@ test('live ranges survive a shortened document, edited quotes and a fresh Yjs cl
   const hl = fs.readFileSync('web/js/30-highlight-theme.js', 'utf8')
   const ydoc = new Y.Doc(), ytext = ydoc.getText('typst')
   ytext.insert(0, '0123456789 word')
-  const c = vm.createContext({ Y, ydoc, ytext, synced: true, btoa, atob, window: {}, activeFile: '', getT: () => c.ytext.toString() })
+  const c = vm.createContext({ mainThreads: null, Y, ydoc, ytext, synced: true, btoa, atob, window: {}, activeFile: '', getT: () => c.ytext.toString() })
   vm.runInContext(hl.slice(hl.indexOf('function commentReplacement')), c)
   let anchor = c.saveCommentRange(11, 15)
   c.threads = [{ a: 11, b: 15, quote: 'word', anchor_range: anchor, anchor: 1 }]
@@ -216,7 +216,7 @@ test('live ranges survive a shortened document, edited quotes and a fresh Yjs cl
 test('a discussion on a deletion attaches to the patch, not identical surviving text', () => {
   const hl = fs.readFileSync('web/js/30-highlight-theme.js', 'utf8')
   const file = {}, thread = { package_id: 'pkg', anchor: 1, anchor_quote: '', quote: 'word' }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: { files: new Map([['doc', file]]) } }, threads: [thread],
     getT: () => 'word remains', sessionCurrent: () => 'doc', sessionKey: key => key,
     sessionChangeRanges: () => [{ a: 6, old: 'word', next: '' }], lineOf: () => 1,
@@ -230,7 +230,7 @@ test('review comments are stashed locally and publish the latest text at their d
   const pkg = fs.readFileSync('web/js/features/zz-change-packages.js', 'utf8')
   const session = { files: new Map([['d1', { content: 'Header\nbefore revised text after' }]]), draftComments: [] }
   let stashed = 0
-  const c = vm.createContext({ user: 'author', crypto: { randomUUID: () => 'test' },
+  const c = vm.createContext({ mainThreads: null, user: 'author', crypto: { randomUUID: () => 'test' },
     api: () => assert.fail('an unsent comment must not call the live comment API'),
     sessionStash: () => stashed++, paintSuggestionControls() {}, sessionKey: f => f.doc_id })
   vm.runInContext(pkg.slice(pkg.indexOf('async function postReviewComment'), pkg.indexOf('function sessionRecord')), c)
@@ -246,7 +246,7 @@ test('proposal comment edits, deletions and replies overlay live threads without
     { id: 'edit-me', text: 'old', replies: [{ id: 'reply-delete', text: 'gone' }] },
     { id: 'delete-me', text: 'remove', replies: [] },
   ]
-  const c = vm.createContext({})
+  const c = vm.createContext({ mainThreads: null,})
   vm.runInContext(source.slice(source.indexOf('function proposalComments'), source.indexOf('function commentPackage')), c)
   const result = c.proposalComments(live, [
     { id: 'p1', replaces_id: 'edit-me', text: 'new' },
@@ -274,7 +274,7 @@ test('loadComments preserves live edited ranges and deleted state across replies
     { id: 'c1', anchor: 1, quote: 'orig', text: 'note', a: 0, b: 6 },
     { id: 'c2', anchor: 2, quote: 'gone', text: 'note2', a: null, b: null, _deleted: true },
   ]
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: {}, docId: 'd1', openN: 1, activeFile: '', synced: true, ytext: {}, lastC: 'old', shadow: 'edited\ngone',
     threads: liveThreads, getT: () => 'edited\ngone',
     api: async () => ({ comments: [
@@ -302,7 +302,7 @@ test('proposal views project live comments onto the modified text and keep packa
   const delta = EditorState.create({ doc: base }).changes({ from: 13, to: 16, insert: 'replacement' })
   const session = { files: new Map([['doc', { base, delta }]]), commentRanges: new Map(),
     draftComments: [{ id: 'draft-note', package_id: 'draft', doc_id: 'doc', anchor: 2, a: 13, b: 24 }] }
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: session }, docId: 'doc', openN: 1, activeFile: '', shadow: base, threads: [], lastC: '',
     sessionKey: key => key, sessionCurrent: () => 'doc', getT: () => session.original ? base : proposed,
     api: async (_, url) => url.includes('package_id') ? { comments: [{ id: 'pkg-note', package_id: 'pkg', quote: 'replacement', anchor: 2 }] }
@@ -332,7 +332,7 @@ test('proposal views project live comments onto the modified text and keep packa
 test('visibleSelectionQuote excludes deleted draft text and reflects live pending replacements', () => {
   const comp = fs.readFileSync('web/js/20-completions.js', 'utf8')
   const sync = fs.readFileSync('web/js/40-editor-sync.js', 'utf8')
-  const c = vm.createContext({
+  const c = vm.createContext({ mainThreads: null,
     window: { changeSession: {} },
     getT: () => 'Sa man',
     threads: [],
@@ -359,7 +359,7 @@ test('a draft follows accepted live text without losing its own changes or comme
   let text = 'ALPHA old omega'
   const file = { id: 'f', base, content: text, state, delta, changes: [] }
   const session = { files: new Map([['doc', file]]), commentRanges: new Map([['c', { doc: 'd', from: 6, to: 9 }]]), draftComments: [], previewRevision: 0 }
-  const c = vm.createContext({ EditorState, window: { changeSession: session }, docId: 'd', activeFile: '', applying: false, NO_HIST: [],
+  const c = vm.createContext({ mainThreads: null, EditorState, window: { changeSession: session }, docId: 'd', activeFile: '', applying: false, NO_HIST: [],
     sessionKey: () => 'doc', sessionCurrent: () => 'doc', getT: () => text, sessionStash() {}, queueMicrotask() {},
     cm: { dispatch: tr => { text = tr.changes.apply(EditorState.create({ doc: text }).doc).toString() } } })
   vm.runInContext(sync.slice(sync.indexOf('function diffSpan'), sync.indexOf('const diffMap')), c)
@@ -389,7 +389,7 @@ test('a proposal line lists every change and comment as its own item', () => {
   const card = (cls, text = '') => ({ className: cls, textContent: text, children: [], dataset: {}, style: {}, classList: { add() {} },
     append(...items) { this.children.push(...items) }, appendChild(item) { this.children.push(item) }, setAttribute() {} })
   let items
-  const c = vm.createContext({ window: { changeSession: { files: new Map([['f', {}]]) } }, activeFile: '', openedTrashed: true, docRole: 'reader', user: 'u',
+  const c = vm.createContext({ mainThreads: null, window: { changeSession: { files: new Map([['f', {}]]) } }, activeFile: '', openedTrashed: true, docRole: 'reader', user: 'u',
     sessionKey: () => 'f', sessionCurrent() {}, sessionChangeRanges: () => ranges,
     threads: [{ id: 'on-change', a: 3, b: 4 }, { id: 'on-delete', a: 8, b: 8 }, { id: 'live-suggestion', suggestion_status: 'pending', a: 10, b: 12 }, { id: 'line-comment', a: 13, b: 14 }],
     threadEditorRange: th => ({ from: th.a, to: th.b }), cm: { state: { doc: { lines: 1, line: () => ({ from: 0, to: 20 }), lineAt: () => ({ number: 1 }) } } },
@@ -409,7 +409,7 @@ test('a draft keeps its base when live text changed the same passage', async () 
   const base = 'alpha beta gamma'
   const state = EditorState.create({ doc: base })
   const file = { base, content: 'alpha BETA gamma', state, delta: state.changes({ from: 6, to: 10, insert: 'BETA' }) }
-  const c = vm.createContext({ EditorState, window: { changeSession: { files: new Map([['doc', file]]) } }, docId: 'd',
+  const c = vm.createContext({ mainThreads: null, EditorState, window: { changeSession: { files: new Map([['doc', file]]) } }, docId: 'd',
     sessionKey: () => 'doc', diffSpan: () => assert.fail('the delta is used') })
   vm.runInContext(pkg.slice(pkg.indexOf('function sessionRemote'), pkg.indexOf('function sessionRecord')), c)
   c.sessionRemote(base, 'alpha replaced gamma', [{ retain: 6 }, { delete: 4 }, { insert: 'replaced' }])
@@ -419,7 +419,7 @@ test('a draft keeps its base when live text changed the same passage', async () 
 
 test('decided suggestions leave the comment list and whitespace changes stay readable', async () => {
   const sug = fs.readFileSync('web/js/features/suggestions.js', 'utf8')
-  const c = vm.createContext({ window: {}, docId: 'd', openN: 1, activeFile: 'x', shadow: '', getT: () => '', threads: [], lastC: '', paintBadge() {}, popAnchor: null,
+  const c = vm.createContext({ mainThreads: null, window: {}, docId: 'd', openN: 1, activeFile: 'x', shadow: '', getT: () => '', threads: [], lastC: '', paintBadge() {}, popAnchor: null,
     $: () => ({ querySelectorAll: () => [] }), api: async () => ({ comments: [
       { id: 'open', replies: [] }, { id: 'pending', suggestion_status: 'pending', replies: [] },
       { id: 'accepted', suggestion_status: 'accepted', replies: [] }, { id: 'rejected', suggestion_status: 'rejected', replies: [] },
@@ -435,7 +435,7 @@ test('decided suggestions leave the comment list and whitespace changes stay rea
 test('a comment card quotes the text its mark covers now, not the text it was written on', () => {
   const card = (tag, cls, text) => ({ tag, className: cls, textContent: text, children: [], dataset: {}, style: {}, classList: { add() {} },
     append(...items) { this.children.push(...items) }, appendChild(item) { this.children.push(item) }, setAttribute() {} })
-  const c = vm.createContext({ window: {}, docId: 'd', openN: 1, docRole: 'owner', openedTrashed: false, user: 'u', el: card, icoBtn: tag => card('button', tag), ICO_CHECK: '', ICO_UNDO: '', ICO_EDIT: '', ICO_TRASH: '', ICO_SEND: '',
+  const c = vm.createContext({ mainThreads: null, window: {}, docId: 'd', openN: 1, docRole: 'owner', openedTrashed: false, user: 'u', el: card, icoBtn: tag => card('button', tag), ICO_CHECK: '', ICO_UNDO: '', ICO_EDIT: '', ICO_TRASH: '', ICO_SEND: '',
     t: key => key, ago: () => '', colOf: () => '', paintAvatar() {}, wireMentions() {}, popDrafts: new Map(), richText: text => card('p', 'tx', text),
     threadEditorRange: th => ({ from: th.a, to: th.b }), cm: { state: { doc: { sliceString: (a, b) => 'Dies e Zele wird'.slice(a, b) } } } })
   vm.runInContext(source.slice(source.indexOf('function commentProposal'), source.indexOf('function invalidateCommentCache')), c)
@@ -446,7 +446,7 @@ test('a comment card quotes the text its mark covers now, not the text it was wr
 })
 
 test('a proposed resolve flips the shown state only when it differs from the live thread', () => {
-  const c = vm.createContext({})
+  const c = vm.createContext({ mainThreads: null,})
   vm.runInContext(source.slice(source.indexOf('function proposalComments'), source.indexOf('function commentPackage')), c)
   const live = [{ id: 'open', text: 'a', resolved: 0, replies: [] }, { id: 'done', text: 'b', resolved: 1, replies: [] }]
   const [open, done] = c.proposalComments(live, [
@@ -459,14 +459,14 @@ test('a proposed resolve flips the shown state only when it differs from the liv
 })
 
 test('replies to an unsent draft thread stay on that thread', () => {
-  const c = vm.createContext({})
+  const c = vm.createContext({ mainThreads: null,})
   vm.runInContext(source.slice(source.indexOf('function proposalComments'), source.indexOf('function commentPackage')), c)
   const [draft] = c.proposalComments([], [{ id: 'd1', text: 'note' }, { id: 'd2', parent_id: 'd1', text: 'reply' }])
   assert.equal(JSON.stringify([draft.id, draft.replies.map(r => r.text)]), JSON.stringify(['d1', ['reply']]))
 })
 
 test('an unsent proposal keeps one change per comment: text and done state combine, the live state withdraws', async () => {
-  const c = vm.createContext({ user: 'u', crypto: { randomUUID: () => 'x' }, sessionStash() {}, paintSuggestionControls() {} })
+  const c = vm.createContext({ mainThreads: null, user: 'u', crypto: { randomUUID: () => 'x' }, sessionStash() {}, paintSuggestionControls() {} })
   vm.runInContext(source.slice(source.indexOf('function proposeCommentChange'), source.indexOf('function saveCommentChange')), c)
   const s = { draftComments: [] }, live = { id: 'c', text: 'old', resolved: 0 }
   const change = () => JSON.stringify(s.draftComments.map(x => [x.replaces_id, x.text, x.resolve, x.deleted, x.base]))
@@ -490,7 +490,7 @@ test('a reviewer acts on the live comment under a proposal overlay', () => {
   const card = (tag, cls, text) => ({ tag, className: cls, textContent: text, children: [], dataset: {}, style: {}, classList: { add() {} },
     append(...items) { this.children.push(...items) }, appendChild(item) { this.children.push(item) }, setAttribute() {} })
   const calls = []
-  const c = vm.createContext({ docId: 'd', openN: 1, docRole: 'owner', openedTrashed: false, user: 'alice', el: card, icoBtn: (cls, icon) => ({ ...card('button', cls), icon }),
+  const c = vm.createContext({ mainThreads: null, docId: 'd', openN: 1, docRole: 'owner', openedTrashed: false, user: 'alice', el: card, icoBtn: (cls, icon) => ({ ...card('button', cls), icon }),
     ICO_CHECK: 'check', ICO_UNDO: 'undo', ICO_RESET: 'reset', ICO_EDIT: 'edit', ICO_TRASH: 'trash', ICO_SEND: '',
     window: { changeSession: { original: false, package: { id: 'p', author: 'bob', open: true } } },
     t: key => key, ago: () => '', colOf: () => '', paintAvatar() {}, wireMentions() {}, popDrafts: new Map(), richText: text => card('p', 'tx', text),
@@ -508,7 +508,7 @@ test('a reviewer acts on the live comment under a proposal overlay', () => {
 })
 
 test('a proposal shows an edit and a done state of the same comment together', () => {
-  const c = vm.createContext({})
+  const c = vm.createContext({ mainThreads: null,})
   vm.runInContext(source.slice(source.indexOf('function proposalComments'), source.indexOf('function commentPackage')), c)
   const [th] = c.proposalComments([{ id: 'c', text: 'old', resolved: 0, replies: [] }], [{ id: 'p', replaces_id: 'c', text: 'new', resolve: 1, username: 'u' }])
   assert.equal(JSON.stringify([th.text, th.resolved, th._proposedEdit, th._proposedResolve, th._live.text]), JSON.stringify(['new', 1, true, true, 'old']))

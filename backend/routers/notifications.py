@@ -62,7 +62,7 @@ def list_notifications(req: Request, user: str = Depends(deps.me)) -> dict:
     try:
         rows = con.execute(
             "SELECT n.id, n.type, n.project_id, COALESCE(p.title, d.title, '') AS project_title, n.doc_id, "
-            "COALESCE(c.parent_id, n.ref) AS ref, COALESCE(c.package_id, '') AS package_id,"
+            "COALESCE(c.parent_id, n.ref) AS ref, COALESCE(c.package_id, '') AS package_id, COALESCE(c.path, '') AS path,"
             " n.text, n.actor, n.is_read, n.created_at"
             " FROM notifications n LEFT JOIN projects p ON p.id=n.project_id"
             " LEFT JOIN docs d ON d.id=n.doc_id"

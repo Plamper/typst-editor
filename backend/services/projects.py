@@ -37,6 +37,16 @@ def require(con: sqlite3.Connection, project_id: str, user: str, edit: bool = Fa
     return r
 
 
+def keep_file_comments(con: sqlite3.Connection, doc_id: str) -> None:
+    """Module-file comments are stored under the document they were written from:
+    hand them to another live document of the project before that one leaves it."""
+    d = con.execute("SELECT project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
+    other = d and d[0] and con.execute("SELECT id FROM docs WHERE project_id=? AND id<>? AND trashed=0 ORDER BY created_at LIMIT 1",
+                                       (d[0], doc_id)).fetchone()
+    if other:
+        con.execute("UPDATE comments SET doc_id=? WHERE doc_id=? AND path<>''", (other[0], doc_id))
+
+
 def notify(project_id: str) -> None:
     from backend.services.sidebar import emit_doc, notify_sidebar
 

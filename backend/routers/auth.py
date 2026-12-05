@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from backend import auth, config, db, deps, sync
 from backend.constants import MAX_PW, MIN_PW, NAME_RE
+from backend.routers import share
 from backend.schemas import (
     AvatarSet,
     GitEmail,
@@ -124,6 +125,10 @@ def register(b: Register, res: Response, req: Request) -> dict:
     if not MIN_PW <= len(b.password) <= MAX_PW:
         raise HTTPException(400, "Password: 8-200 chars")
     pw_hash = auth.hash_password(b.password)
+    # Opt-in: a doc/project invite link admits its holder; the account exists only if the link redeems.
+    link = (cfg.REGISTRATION == "invite-only" and cfg.REGISTRATION_INVITE_LINKS and bool(b.invite.strip())
+            and not _invite_ok(b.invite, cfg.REGISTRATION_INVITE_TOKEN))
+    joined = None
     with _named_lock("register"):
         try:
             with db.tx() as con:
@@ -132,7 +137,7 @@ def register(b: Register, res: Response, req: Request) -> dict:
                 if cfg.REGISTRATION == "closed":
                     log.warning("register blocked (closed)%s", ctx)
                     raise HTTPException(403, "Registration disabled")
-                elif cfg.REGISTRATION == "invite-only" and not _invite_ok(b.invite, cfg.REGISTRATION_INVITE_TOKEN):
+                elif cfg.REGISTRATION == "invite-only" and not link and not _invite_ok(b.invite, cfg.REGISTRATION_INVITE_TOKEN):
                     if not cfg.REGISTRATION_INVITE_TOKEN:
                         log.warning("register blocked (invite-only, no token configured)%s", ctx)
                         raise HTTPException(403, "Registration disabled: no invite token configured")
@@ -141,6 +146,12 @@ def register(b: Register, res: Response, req: Request) -> dict:
                 if con.execute("SELECT 1 FROM users WHERE name=? COLLATE NOCASE", (name,)).fetchone():
                     raise HTTPException(400, "Registration failed")
                 auth.provision_user(con, name, pw_hash)
+                if link:
+                    try:
+                        joined = share.redeem(con, b.invite.strip(), name)
+                    except HTTPException as e:
+                        log.warning("register blocked (invite link)%s", ctx)
+                        raise HTTPException(403, "Invalid invite code") from e
                 if empty:
                     log.warning("first user created")
         except sqlite3.IntegrityError as e:
@@ -149,7 +160,7 @@ def register(b: Register, res: Response, req: Request) -> dict:
             raise deps.busy_503("register", e) from e
     token = auth.mint(name, auth.detect_os(req.headers))
     set_cookie(res, req, token)
-    return {"user": name}
+    return {"user": name, **share.joined(joined, name)} if joined else {"user": name}
 
 
 @router.post("/api/logout")

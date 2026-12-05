@@ -36,6 +36,7 @@ function paintAvatar(node, n, c) { // initials on the color blob; once the image
   })
 }
 let regMode = false
+const joinToken = () => new URLSearchParams(location.search).get('join') || '' // an invite link also admits its holder on an invite-only server
 $('showPw').onclick = () => {
   const on = $('p').type === 'password'
   $('p').type = on ? 'text' : 'password'
@@ -45,19 +46,24 @@ $('showPw').onclick = () => {
   $('showPw').setAttribute('aria-label', label)
   $('showPw').title = label
 }
+let linkSignup = false
+function paintRegFields() { // the join link itself admits the new account when the server says so (auth config)
+  const code = regMode && !(joinToken() && linkSignup)
+  $('inv').style.display = code ? '' : 'none'
+  $('regHint').style.display = code ? '' : 'none'
+}
 $('mode').onclick = e => {
   e.preventDefault(); regMode = !regMode
   $('go').textContent = regMode ? t('login.signUp') : t('login.signIn')
   $('mode').innerHTML = regMode ? t('login.haveAccount') : t('login.noAccount')
-  $('inv').style.display = regMode ? '' : 'none'
-  $('regHint').style.display = regMode ? '' : 'none'
+  paintRegFields()
   $('err').textContent = ''
 }
 async function login(u, p) {
   const go = $('go'), mode = $('mode'), old = go.textContent
   go.disabled = true; mode.disabled = true; go.textContent = regMode ? t('login.signingUp') : t('login.signingIn')
   try {
-    const body = regMode ? { username: u, password: p, invite: $('inv').value.trim() || undefined } : { username: u, password: p }
+    const body = regMode ? { username: u, password: p, invite: $('inv').value.trim() || joinToken() || undefined } : { username: u, password: p }
     const d = await api('POST', regMode ? '/api/register' : '/api/login', body)
     user = d.user // session via cookie only (HttpOnly)
     $('p').value = ''; $('inv').value = ''
@@ -289,7 +295,7 @@ setInterval(() => {
   }
 }, POLL_MS)
 const unsafeState = () => { // edits that may not have reached the server yet
-  if (window.changeSession?.dirty || window.suggestionDraft?.changed || tplDirty || tabDirty) return true
+  if (window.changeSession?.dirty || window.suggestionDraft?.changed || tplDirty || tabDirty || fileLive?.dirty) return true
   const s = $('save').textContent || ''
   if (!docId && !tplName) return false
   if (openedTrashed || docRole === 'reviewer') return false
@@ -300,10 +306,11 @@ const unsafeState = () => { // edits that may not have reached the server yet
 addEventListener('beforeunload', e => { if (unsafeState()) { e.preventDefault(); e.returnValue = '' } }) // offline/failed save: browser asks before closing
 addEventListener('pagehide', () => { // stash latest edits, 2s save may still be pending
   const live = !!(prov && prov.wsconnected), unsent = (prov?.ws?.bufferedAmount || 0) > 0 // typed but still in the socket's buffer: dies with the tab
-  if (!tplDirty && !tabDirty && !unsent && $('save').textContent.startsWith(t('docs.saved'))) return // nothing new to stash; an existing copy is cleared by the recovery offer on open (matching text, restore or expiry), never here
+  if (!tplDirty && !tabDirty && !fileLive?.dirty && !unsent && $('save').textContent.startsWith(t('docs.saved'))) return // nothing new to stash; an existing copy is cleared by the recovery offer on open (matching text, restore or expiry), never here
   try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!live || !synced || unsent)) { const c = ytext.toString(); if (c || unsent) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // live-but-unsynced too: WS bytes in flight die with the tab, keepalive below only runs when synced (openDoc offers restore, drops silently if converged)
   try { // file/template tab with unsaved edits: stash a copy (keepalive below may fail, switchTab offers restore)
     if (docId && activeFile && tabDirty && typeof fileStashKey === 'function') lsSet(fileStashKey(docId, activeFile), JSON.stringify({ t: Date.now(), c: getT() }))
+    stashFileLive(fileLive)
   } catch (e) {}
   const head = { 'Content-Type': 'application/json' }
   if (tplName && tplDirty) {
@@ -342,6 +349,7 @@ function consumeLoggedOut() {
 function loadAuthConfig(hadOidcErr, hadInvite, hadLogout = consumeLoggedOut(), badToken = false) {
   return api('GET', '/api/auth/config').then(cfg => {
     if (!cfg) return
+    linkSignup = !!cfg.invite_links; paintRegFields()
     const oidc = cfg.oidc || {}
     const joinTok = new URLSearchParams(location.search).get('join') || ''
     const oidcHref = '/api/oidc/login' + (joinTok ? '?join=' + encodeURIComponent(joinTok) : '')
@@ -376,6 +384,7 @@ const readTok = new URLSearchParams(location.search).get('read')
 if (readTok) {
   openReadView(readTok)
 } else {
+  $('joinNote').hidden = !joinToken()
   checkInvite() // ?invite=CODE: registration view + prefilled code (join handled separately by checkJoin)
   let tokenInvalid = false
   function bootSession() { // #token= stays in the URL: exchange it for a cookie, then use the normal session path

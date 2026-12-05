@@ -16,7 +16,6 @@ from fastapi import HTTPException
 from backend import db, sync
 from backend.constants import AUTO_SNAP_KEEP, AUTO_SNAP_MINUTES
 from backend.services import quota
-from backend.services.docfiles import store
 
 log = logging.getLogger("typst.main")
 
@@ -61,7 +60,8 @@ def capture(con: sqlite3.Connection, project_id: str) -> dict:
         if live is not None:
             doc['content'] = live
         documents.append(doc)
-    files = {r[0]: base64.b64encode(store.get(project_id, r[0])).decode('ascii')
+    from backend.services.project_files import read
+    files = {r[0]: base64.b64encode(read(project_id, r[0])).decode('ascii')  # a module's unsaved live edits belong in the version
              for r in con.execute("SELECT path FROM project_files WHERE project_id=? ORDER BY path", (project_id,))}
     return {'documents': documents, 'files': files}
 

@@ -36,6 +36,7 @@ def _wait_saved(page):
 
 
 def test_ui_save_failure_blocks_switch_and_keeps_dirty(page):
+    page.route_web_socket("**/ws/file/**", lambda ws: ws.close(code=4403))  # no live room: the tabs save through the REST fallback
     register(page, "e2e_ui_tabsave")
     create_doc(page, "UI tabsave doc")
     _new_file_tab(page, "afile")

@@ -103,6 +103,9 @@ async def set_member(project_id: str, b: Share, req: Request, user: str = Depend
         prev = con.execute("SELECT role FROM project_members WHERE project_id=? AND username=?", (project_id, b.username)).fetchone()
         con.execute("INSERT INTO project_members VALUES (?,?,?) ON CONFLICT(project_id,username) DO UPDATE SET role=excluded.role",
                     (project_id, b.username, b.role))
+        if prev and prev["role"] == "editor" and b.role == "reviewer":
+            # Links carry no username: whoever got an editor link from this person keeps it otherwise.
+            con.execute("DELETE FROM project_invites WHERE project_id=? AND role='editor'", (project_id,))
         ids = [r[0] for r in con.execute("SELECT id FROM docs WHERE project_id=?", (project_id,))]
     if b.role != "editor":
         from backend.services.zotero import abort_writes
@@ -110,6 +113,7 @@ async def set_member(project_id: str, b: Share, req: Request, user: str = Depend
     sync.drop_role_cache(b.username)
     for did in ids:
         await sync.kick_user(did, b.username)
+    await sync.kick_project_files(project_id, b.username)
     if not prev:
         notifications.notify_share(b.username, user, project_id=project_id, role=b.role)
     projects.notify(project_id)
@@ -129,11 +133,13 @@ async def remove_member(project_id: str, username: str, req: Request, user: str 
         for did in ids:
             con.execute("DELETE FROM shares WHERE doc_id=? AND username=?", (did, username))
             con.execute("DELETE FROM invites WHERE doc_id=?", (did,))
+        con.execute("DELETE FROM project_invites WHERE project_id=?", (project_id,))
     from backend.services.zotero import abort_writes
     abort_writes(project_id=project_id, user=username)
     sync.drop_role_cache(username)
     for did in ids:
         await sync.kick_user(did, username)
+    await sync.kick_project_files(project_id, username)
     notify_sidebar(username)
     projects.notify(project_id)
     return {"ok": True}
@@ -195,6 +201,16 @@ async def trash_project_documents(project_id: str, req: Request, user: str = Dep
                 shutil.rmtree(deps.get_files_dir() / project_id, ignore_errors=True)
         return ids
 
+    def owner() -> None:
+        con = db.connect()
+        try:
+            projects.require(con, project_id, user, owner=True)
+        finally:
+            con.close()
+
+    await asyncio.to_thread(owner)  # before touching rooms: a refused request disturbs no editor
+    if not await sync.flush_files(project_id):  # unsaved module edits reach the files before the archive closes their rooms
+        raise HTTPException(503, "Unsaved module edits could not be saved yet; try again")
     ids = await asyncio.to_thread(run)
     from backend.services.zotero import abort_writes
     abort_writes(project_id=project_id)

@@ -283,7 +283,7 @@ async function startChangeSession(proposal = null, project = docProject) { // pr
       } catch (e) {}
     }
     if (project !== docProject || docId !== current || openN !== epoch || window.changeSession || window.suggestionDraft) return
-    closePop(true)
+    closePop(true); closeFileLive() // a proposal edits through the session, not the module's room; its comments give way to the document's
     window.changeSession = s
     await sessionActivate()
     paintOwn(); paintShared(lastShared); paintTabs()

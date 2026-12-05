@@ -87,6 +87,7 @@ document.addEventListener('submit', function (e) { // form is parsed below: capt
 <form id="login">
   <div class="brand"><img src="./icon.svg?v=3" alt="" width="32" height="32" onerror="this.remove()"><h2>Typst Editor</h2></div>
   <p class="vp" data-i18n="shell.vp">Write and preview Typst documents together, live.</p>
+  <p class="joinNote" id="joinNote" role="status" hidden data-i18n="login.joinNote">You have been invited to a project. Sign in or create an account to join.</p>
   <div id="oidcBox" style="display:none">
     <a id="oidcBtn" class="btn oidcBtn" href="/api/oidc/login" data-i18n="login.signInSso">Sign in with SSO</a>
     <div id="oidcSep" class="oidcSep"><span data-i18n="login.or">or</span></div>

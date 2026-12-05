@@ -280,14 +280,22 @@ def comment(ctx: Ctx, path: str, text: str = "", quote: str = "", line: int = 0,
     cid, ref = db.new_id("c_"), None
     con = db.connect()
     try:
+        path = ""
         if reply_to:
-            p = con.execute("SELECT parent_id FROM comments WHERE id=? AND doc_id=? AND package_id=''", (reply_to, node["doc_id"])).fetchone()
+            p = con.execute("SELECT c.parent_id, c.path, d.project_id FROM comments c JOIN docs d ON d.id=c.doc_id "
+                            "WHERE c.id=? AND c.doc_id=? AND c.package_id=''", (reply_to, node["doc_id"])).fetchone()
             if not p:
                 raise err(404, "not_found", "That thread is gone")
             if p["parent_id"]:
                 raise err(400, "bad_request", "Reply to the first comment of a thread")
-        con.execute("INSERT INTO comments (id,doc_id,username,author,anchor,quote,text,parent_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (cid, node["doc_id"], ctx.user, ctx.author[:40], max(1, anchor), quote[:500], text.strip(), reply_to or None, db.now_iso()))
+            if p["path"]:  # a module-file thread: members only, and the reply stays in that thread
+                try:
+                    projects.require(con, p["project_id"], ctx.user)
+                except HTTPException:
+                    raise err(404, "not_found", "That thread is gone") from None
+                path = p["path"]
+        con.execute("INSERT INTO comments (id,doc_id,username,author,anchor,quote,text,parent_id,path,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (cid, node["doc_id"], ctx.user, ctx.author[:40], max(1, anchor), quote[:500], text.strip(), reply_to or None, path, db.now_iso()))
         con.commit()
         ref = reply_to or cid
     finally:

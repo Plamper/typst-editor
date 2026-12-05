@@ -68,6 +68,7 @@ class CommentNew(BaseModel):
     deleted: bool = False
     resolved: bool | None = None  # with replaces_id: proposed thread state, None = unchanged
     base: str | None = Field(default=None, max_length=2000)  # with replaces_id: the live text the author saw
+    path: str = Field(default="", max_length=240)  # a project text file (module) instead of the document text
 
 
 class AnchorSet(BaseModel):

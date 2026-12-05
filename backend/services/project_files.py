@@ -57,10 +57,21 @@ def listing(con: sqlite3.Connection, project_id: str) -> list[dict]:
 
 
 def read(project_id: str, path: str) -> bytes:
+    """The file's bytes; a text file open in a live room reads as its live text (the room saves it within seconds)."""
     try:
-        return store.get(project_id, path)
+        data = store.get(project_id, path)
     except FileNotFoundError:
         raise HTTPException(404, "File not found") from None
+    key = f"{sync.FILE_ROOM}{project_id}/{path}"
+    r, live = sync.rooms.get(key), sync.room_text(key)
+    if r is None or live is None:
+        return data
+    if r.get("base") == version(data):
+        return live.encode("utf-8")
+    try:  # written elsewhere since the room last saw it: read what the flusher will merge, so neither side is undone
+        return sync.merge3(r.get("file_text", ""), data.decode("utf-8"), live).encode("utf-8")
+    except UnicodeDecodeError:
+        return data
 
 
 def texts(con: sqlite3.Connection, project_id: str, suffixes: tuple[str, ...] = (".typ",)) -> dict[str, str]:
@@ -68,8 +79,8 @@ def texts(con: sqlite3.Connection, project_id: str, suffixes: tuple[str, ...] = 
     for (path,) in con.execute("SELECT path FROM project_files WHERE project_id=?", (project_id,)):
         if path.lower().endswith(suffixes):
             try:
-                out[path] = store.get(project_id, path).decode("utf-8", errors="replace")
-            except OSError:
+                out[path] = read(project_id, path).decode("utf-8", errors="replace")
+            except (OSError, HTTPException):
                 continue
     return out
 
@@ -147,7 +158,8 @@ def remove(con: sqlite3.Connection, project_id: str, path: str, backups: Backups
     data = read(project_id, path)
     con.execute("DELETE FROM project_files WHERE project_id=? AND path=?", (project_id, path))
     con.execute("DELETE FROM zotero_links WHERE project_id=? AND path=?", (project_id, path))
-    backups.setdefault((project_id, path), data)
+    con.execute("DELETE FROM file_rooms WHERE project_id=? AND path=?", (project_id, path))
+    backups.setdefault((project_id, path), _old(project_id, path))  # disk bytes: read() may serve a live room's text
     store.delete(project_id, path)
     if path.lower().endswith(".bib"):
         from backend.services.zotero import abort_writes
@@ -265,6 +277,7 @@ def relocate_files(con: sqlite3.Connection, project_id: str, moves: dict[str, st
         if old in saved_links and new.lower().endswith(".bib"):
             lnk = {**saved_links[old], "path": new}
             con.execute(f"INSERT INTO zotero_links({','.join(lnk)}) VALUES ({','.join('?' * len(lnk))})", tuple(lnk.values()))
+        con.execute("UPDATE comments SET path=? WHERE path=? AND doc_id IN (SELECT id FROM docs WHERE project_id=?)", (new, old, project_id))
     for p, text in typ.items():
         if (fixed := relocate_refs(text, posixpath.dirname(p), posixpath.dirname(p), moves, paths)) != text:
             put(con, project_id, p, fixed.encode(), backups)

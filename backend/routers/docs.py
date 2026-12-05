@@ -240,6 +240,7 @@ async def _delete_doc(doc_id: str, req: Request, user: str, trash_only: bool = F
             else:
                 # Permanent delete: comments go with the doc (FK cascade); the
                 # project and its files go once no document is left.
+                projects.keep_file_comments(con, doc_id)
                 con.execute("DELETE FROM docs WHERE id=?", (doc_id,))
                 con.execute("DELETE FROM trash_entries WHERE doc_id=?", (doc_id,))
                 if row["project_id"] and con.execute("DELETE FROM projects WHERE id=? AND archived=1 AND NOT EXISTS (SELECT 1 FROM docs WHERE project_id=?)",
@@ -401,6 +402,8 @@ async def empty_trash(req: Request, user: str = Depends(deps.me)) -> dict:
             audience.update(doc_users(document["id"]))
         con.execute("DELETE FROM trash_entries WHERE owner=? OR doc_id IN (SELECT id FROM docs WHERE owner=? AND trashed=1)",
                     (user, user))
+        for document in documents:
+            projects.keep_file_comments(con, document["id"])
         con.execute("DELETE FROM docs WHERE owner=? AND trashed=1", (user,))
         gone = [project for project in {d["project_id"] for d in documents if d["project_id"]}
                 if con.execute("DELETE FROM projects WHERE id=? AND archived=1 AND NOT EXISTS (SELECT 1 FROM docs WHERE project_id=?)",

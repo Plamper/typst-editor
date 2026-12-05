@@ -99,6 +99,7 @@ test('OIDC login config hides password fields and auto-redirects with join token
     $: id => nodes[id],
     t: (k, p) => (p && p.provider ? `${k}:${p.provider}` : k),
     URLSearchParams,
+    paintRegFields() {},
     regMode: false,
     console,
     history: { replaceState(_s, _t, url) { replaced = url } },
@@ -173,6 +174,7 @@ test('OIDC auto-redirect is suppressed once after sign-out and closed registrati
     $: id => nodes[id],
     t: (k, p) => (p && p.provider ? `${k}:${p.provider}` : k),
     URLSearchParams,
+    paintRegFields() {},
     regMode: true,
     console,
     sessionStorage,
@@ -206,4 +208,17 @@ test('a legacy ?token= login link leaves the address bar after the exchange', as
   })
   await vm.runInContext(restore, context)
   assert.equal(replaced, '/?x=1')
+})
+
+test('the admin invite-code field stays unless the join link itself admits sign-up', () => {
+  const src = source
+  const fields = { inv: { style: {} }, regHint: { style: {} } }
+  const c = vm.createContext({ $: id => fields[id], regMode: true, linkSignup: false, joinToken: () => 'tok' })
+  vm.runInContext(src.slice(src.indexOf('function paintRegFields('), src.indexOf("$('mode').onclick")), c)
+  c.paintRegFields()
+  assert.equal(fields.inv.style.display, '') // invite-only without REGISTRATION_INVITE_LINKS: the code is still needed
+  c.linkSignup = true; c.paintRegFields()
+  assert.equal(fields.inv.style.display, 'none')
+  c.joinToken = () => ''; c.paintRegFields()
+  assert.equal(fields.regHint.style.display, '')
 })
