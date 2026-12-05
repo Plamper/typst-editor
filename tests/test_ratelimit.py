@@ -207,3 +207,12 @@ def test_file_reads_have_a_configurable_separate_limit(c, monkeypatch):
         assert c.get(f'/api/projects/{pid}/files/image.png').status_code == 200
     assert c.get(f'/api/projects/{pid}/files/image.png').status_code == 429
     assert put_file(c, pid, 'extra.png', b'new').status_code == 200
+
+
+def test_full_table_never_evicts_a_live_bucket():
+    ratelimit.clear()
+    assert ratelimit.allow("victim", 1, 3600)
+    for i in range(20002):
+        ratelimit.allow(f"flood{i}", 1, 3600)
+    assert not ratelimit.allow("victim", 1, 3600)
+    ratelimit.clear()

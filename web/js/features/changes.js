@@ -79,8 +79,8 @@ function flyToFile(view, box) { // quick eased swoosh instead of an instant jump
 }
 
 // url: ".../snapshots" ; sid: the checkpoint the diff starts from (compared with the current project)
-async function openChanges({ url, sid, list = [], onClose = null }) {
-  if (!await flushTab() || !await flushTpl()) return
+async function openChanges({ url, sid, list = [], onClose = null }) { // false: a dirty tab could not be saved, nothing opened
+  if (!await flushTab() || !await flushTpl()) return false
   const prev = document.activeElement
   const ov = el('div', 'chgOverlay'), card = el('div', 'chgCard')
   ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', t('changes.title'))

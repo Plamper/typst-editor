@@ -195,3 +195,15 @@ test('OIDC auto-redirect is suppressed once after sign-out and closed registrati
   await context.loadAuthConfig(false, false)
   assert.deepEqual(assigned, ['/api/oidc/login'])
 })
+
+test('a legacy ?token= login link leaves the address bar after the exchange', async () => {
+  let replaced = null
+  const context = vm.createContext({
+    api: async () => ({ user: 'alice' }), loadSpell() {}, paintMe() {}, $: () => ({ style: {}, classList: { add() {} } }), cm: { measure() {} },
+    sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {},
+    checkJoin: async () => false, lastOwn: [], lastShared: [], openDoc() {}, bootDoc: null, docId: '', tplName: '', URLSearchParams, console,
+    location: { pathname: '/', search: '?token=tpl_abc&x=1', hash: '' }, history: { replaceState(_s, _t, url) { replaced = url } },
+  })
+  await vm.runInContext(restore, context)
+  assert.equal(replaced, '/?x=1')
+})

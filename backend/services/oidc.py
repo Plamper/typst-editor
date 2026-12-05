@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -115,6 +116,15 @@ def _validate_endpoint_url(url: str, *, allow_http: bool, name: str) -> str:
     return u
 
 
+def _loopback(url: str) -> bool:
+    """Plain HTTP to the IdP only on this machine: elsewhere codes, tokens and keys travel readable."""
+    host = urlsplit(url.strip()).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def redirect_uri(req: Request, cfg: config.Config) -> str:
     if cfg.OIDC_REDIRECT_URI:
         return _validate_endpoint_url(cfg.OIDC_REDIRECT_URI, allow_http=True, name="redirect_uri")
@@ -222,8 +232,7 @@ async def _fetch_json(url: str, *, headers: dict[str, str] | None = None) -> dic
 
 async def _get_discovery(issuer_url: str) -> dict[str, Any]:
     base = issuer_url.rstrip("/")
-    _validate_endpoint_url(base, allow_http=True, name="issuer")
-    allow_http = base.startswith("http://")
+    _validate_endpoint_url(base, allow_http=_loopback(base), name="issuer")
     now = time.monotonic()
     cached = _DISCOVERY_CACHE.get(base)
     if cached and now - cached[0] < CACHE_TTL_S:
@@ -235,9 +244,9 @@ async def _get_discovery(issuer_url: str) -> dict[str, Any]:
     if str(doc["issuer"]).rstrip("/") != base:
         raise OidcError("failed", "OIDC discovery issuer mismatch")
     for ep_key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
-        _validate_endpoint_url(str(doc[ep_key]), allow_http=allow_http, name=ep_key)
+        _validate_endpoint_url(str(doc[ep_key]), allow_http=_loopback(str(doc[ep_key])), name=ep_key)
     if doc.get("userinfo_endpoint"):
-        _validate_endpoint_url(str(doc["userinfo_endpoint"]), allow_http=allow_http, name="userinfo_endpoint")
+        _validate_endpoint_url(str(doc["userinfo_endpoint"]), allow_http=_loopback(str(doc["userinfo_endpoint"])), name="userinfo_endpoint")
     _DISCOVERY_CACHE[base] = (now, doc)
     return doc
 

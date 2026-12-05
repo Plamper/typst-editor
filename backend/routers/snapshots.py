@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -74,33 +75,43 @@ async def restore_snap(doc_id: str, sid: str, req: Request, user: str = Depends(
     deps.limited(req, "snapshots")
     deps.need_edit(user, doc_id)
     eff = force or (b.force if b else False)  # query or body flag, default safe
-    auto = sync.room_text(doc_id)
+
+    def write() -> tuple[str, str]:
+        # No room loads (and saves its older read) while the row changes, and no save or flush of the open
+        # room lands between the live check, this commit and the room taking the restored text.
+        with sync.loading(doc_id), sync.held(doc_id) as r:
+            auto = sync.room_text(doc_id)
+            with db.tx() as con:
+                # Outer need_edit is a fast-path only; re-check on the tx
+                # connection before restoring (role may change in the gap).
+                if deps._tx_role(con, user, doc_id) not in ("owner", "editor"):
+                    raise HTTPException(403, "Reviewer can only comment")
+                s = con.execute("SELECT content FROM snapshots WHERE id=? AND doc_id=?", (sid, doc_id)).fetchone()
+                if not s:
+                    raise HTTPException(404, "Version not found")
+                cur = con.execute("SELECT content, trashed FROM docs WHERE id=?", (doc_id,)).fetchone()
+                if not cur:
+                    raise HTTPException(404, "Doc gone")
+                if cur["trashed"]:
+                    raise HTTPException(410, "In trash - restore first")
+                if auto is not None and auto != (cur["content"] or "") and not eff:
+                    raise HTTPException(409, "Document changed meanwhile, retry with force")
+                before = auto if auto is not None else cur["content"]
+                owner = con.execute("SELECT owner FROM docs WHERE id=?", (doc_id,)).fetchone()[0]
+                con.execute("INSERT INTO snapshots (id, doc_id, content, label, created_at) VALUES (?,?,?,?,?)",
+                            (db.new_id("s_"), doc_id, before, "Before restore", db.now_iso()))
+                prune_snaps(con, doc_id)
+                quota.check_quota(owner, max(0, len((s["content"] or "").encode("utf-8")) - len((cur["content"] or "").encode("utf-8"))), con)
+                con.execute("UPDATE docs SET content=?, updated_at=? WHERE id=?", (s["content"], db.now_iso(), doc_id))
+            if r is not None:
+                sync.set_text(doc_id, r, s["content"])
+        return owner, s["content"]
+
     try:
-        with db.tx() as con:
-            # Outer need_edit is a fast-path only; re-check on the tx
-            # connection before restoring (role may change in the gap).
-            if deps._tx_role(con, user, doc_id) not in ("owner", "editor"):
-                raise HTTPException(403, "Reviewer can only comment")
-            s = con.execute("SELECT content FROM snapshots WHERE id=? AND doc_id=?", (sid, doc_id)).fetchone()
-            if not s:
-                raise HTTPException(404, "Version not found")
-            cur = con.execute("SELECT content, trashed FROM docs WHERE id=?", (doc_id,)).fetchone()
-            if not cur:
-                raise HTTPException(404, "Doc gone")
-            if cur["trashed"]:
-                raise HTTPException(410, "In trash - restore first")
-            if auto is not None and auto != (cur["content"] or "") and not eff:
-                raise HTTPException(409, "Document changed meanwhile, retry with force")
-            before = auto if auto is not None else cur["content"]
-            owner = con.execute("SELECT owner FROM docs WHERE id=?", (doc_id,)).fetchone()[0]
-            con.execute("INSERT INTO snapshots (id, doc_id, content, label, created_at) VALUES (?,?,?,?,?)",
-                        (db.new_id("s_"), doc_id, before, "Before restore", db.now_iso()))
-            prune_snaps(con, doc_id)
-            quota.check_quota(owner, max(0, len((s["content"] or "").encode("utf-8")) - len((cur["content"] or "").encode("utf-8"))), con)
-            con.execute("UPDATE docs SET content=?, updated_at=? WHERE id=?", (s["content"], db.now_iso(), doc_id))
+        owner, content = await asyncio.to_thread(write)
     except sqlite3.OperationalError as e:
         raise deps.busy_503("restore_snap", e) from e
-    await sync.replace_text(doc_id, s["content"])
+    await sync.publish(doc_id)
     quota.invalidate_quota_cache(owner)
     return {"ok": True}
 
@@ -272,7 +283,7 @@ def _restore_project_state(project_id: str, sid: str, b: SnapRestore, user: str)
                         con.execute('INSERT INTO docs(id,owner,title,folder,content,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
                                     (d['id'], owner, d['title'], d['folder'], d['content'], project_id, d.get('created_at') or db.now_iso(), db.now_iso()))
                     else:
-                        con.execute('UPDATE docs SET title=?,folder=?,content=?,trashed=0,yjs=NULL,updated_at=? WHERE id=?', (d['title'], d['folder'], d['content'], db.now_iso(), d['id']))
+                        con.execute('UPDATE docs SET title=?,folder=?,content=?,trashed=0,updated_at=? WHERE id=?', (d['title'], d['folder'], d['content'], db.now_iso(), d['id']))
                 for path in [r[0] for r in con.execute('SELECT path FROM project_files WHERE project_id=?', (project_id,))]:
                     if path not in state['files']:
                         project_files.remove(con, project_id, path, backups)
@@ -295,6 +306,7 @@ async def restore_project_snap(project_id: str, sid: str, b: SnapRestore, req: R
     state, current, owner = await asyncio.to_thread(_restore_project_state, project_id, sid, b, user)
     project_git.schedule(project_id)
     for d in state['documents']:
+        await asyncio.to_thread(sync.reopen, d['id'])
         await sync.replace_text(d['id'], d['content'])
     for did in set(current) - {d['id'] for d in state['documents']}:
         await sync.drop(did)
@@ -340,7 +352,10 @@ def set_versioning(project_id: str, b: VersionSettings, req: Request, user: str 
     remote = b.remote.strip() if b.remote.strip() == old["remote"] else project_git.check_remote(b.remote)  # resolving runs outside the tx
     with db.tx() as con:
         projects.require(con, project_id, user, owner=True)
-        token = old["token"] if b.token is None else project_git.seal(b.token.strip())
+        old = project_history.settings(con, project_id)
+        # A token is for its host: a new host never gets the previous one.
+        kept = old["token"] if urlsplit(remote).netloc == urlsplit(old["remote"]).netloc else ""
+        token = kept if b.token is None else project_git.seal(b.token.strip())
         con.execute("INSERT INTO project_versioning (project_id,auto,auto_minutes,auto_keep,git,remote,branch,token,push) VALUES (?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(project_id) DO UPDATE SET auto=excluded.auto,auto_minutes=excluded.auto_minutes,auto_keep=excluded.auto_keep,git=excluded.git,"
                     "remote=excluded.remote,branch=excluded.branch,token=excluded.token,push=excluded.push",

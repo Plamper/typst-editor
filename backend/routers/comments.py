@@ -142,6 +142,7 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
         if not pkg or b.parent_id:
             raise HTTPException(400, "Comment changes belong to a proposal")
         with db.tx() as con:
+            role = deps._tx_role(con, user, doc_id)
             row = _need_package(con, doc_id, pkg, user, write=True)
             if not row or row["author"] != user:
                 raise HTTPException(403, "Only the proposal's author proposes comment changes")
@@ -151,6 +152,7 @@ def add_comment(doc_id: str, b: CommentNew, req: Request, user: str = Depends(de
         emit_doc(doc_id, "comment", exclude=user, guests=False)
         return {"id": change, "package": package}
     with db.tx() as con:
+        deps._tx_role(con, user, doc_id)  # the role on this write tx: an unshare or trash after the early check must not let it commit
         if b.parent_id:
             p = con.execute("SELECT parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                             (b.parent_id, doc_id)).fetchone()
@@ -187,6 +189,7 @@ def delete_comment(doc_id: str, cid: str, req: Request, user: str = Depends(deps
     role = deps.need_access(user, doc_id)
     changed = False  # the proposals' pending comment changes moved
     with db.tx() as con:
+        role = deps._tx_role(con, user, doc_id)
         t = con.execute("SELECT username, parent_id, suggestion_status, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not t:
@@ -222,6 +225,7 @@ def move_comment(doc_id: str, cid: str, b: AnchorSet, req: Request, user: str = 
     if b.anchor < 0:
         raise HTTPException(400, "Anchor < 0")
     with db.tx() as con:
+        role = deps._tx_role(con, user, doc_id)
         r = con.execute("SELECT username, suggestion_status, package_id FROM comments WHERE id=? AND doc_id=? AND parent_id IS NULL",
                         (cid, doc_id)).fetchone()
         if not r:
@@ -247,6 +251,7 @@ def edit_comment(doc_id: str, cid: str, b: CommentEdit, req: Request, user: str 
     if not b.text.strip() or len(b.text.strip()) > 2000:
         raise HTTPException(400, "Comment: 1-2000 chars")
     with db.tx() as con:
+        deps._tx_role(con, user, doc_id)
         r = con.execute("SELECT username, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not r or r["replaces_id"]:
@@ -267,6 +272,7 @@ def resolve_comment(doc_id: str, cid: str, b: ResolveSet, req: Request, user: st
     deps.limited(req, "comments")
     role = deps.need_access(user, doc_id)
     with db.tx() as con:
+        role = deps._tx_role(con, user, doc_id)
         r = con.execute("SELECT username, parent_id, package_id, replaces_id FROM comments WHERE id=? AND doc_id=?",
                         (cid, doc_id)).fetchone()
         if not r or r["replaces_id"]:

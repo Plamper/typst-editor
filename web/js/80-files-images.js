@@ -360,7 +360,7 @@ function offerFileStash(dk, name) { // unsent pagehide copy vs fresh server text
   }
   if (o.c === getT()) return
   toast(t('presentation.fileStashFound'), () => {
-    if (activeFile === name && docId === dk) { setT(o.c); tabDirty = true; queueFileSave(); queueRender() }
+    if (activeFile === name && docId === dk && !window.changeSession && !window.suggestionDraft) { setT(o.c); tabDirty = true; queueFileSave(); queueRender() } // a proposal shows this path now: the stash must not land in it
   }, t('docs.restore'), 15000)
 }
 async function flushTab(allowStash = false) {
@@ -548,11 +548,11 @@ function insImage(name) { // #image() at cursor
   cm.focus()
 }
 const uploadName = n => n.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+/gu, '_').replace(/^\.+/, '') // what the server accepts as a path segment: any script, not the file system's delimiters
-async function upFile(f) { // upload into the document's folder, returns the project path ('' on error)
-  const path = (docFolder ? docFolder + '/' : '') + uploadName(f.name)
-  try { return (await putFile(fileUrl(path), f)).path }
-  catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f), t('common.retry')); return '' }
+async function upFile(f, url = fileUrl((docFolder ? docFolder + '/' : '') + uploadName(f.name))) { // upload into the document's folder, returns the project path ('' on error)
+  try { return (await putFile(url, f)).path }
+  catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f, url), t('common.retry')); return '' } // a retry goes where the first try went
 }
+const uploadHere = () => { const d = docId, n = openN, a = activeFile, s = window.changeSession, g = window.suggestionDraft; return () => d === docId && n === openN && a === activeFile && s === window.changeSession && g === window.suggestionDraft } // a finished upload only inserts/opens where it was started
 const TEXT_UP = /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i // text file: save + open as tab (no #image)
 const textCap = name => /\.bib$/i.test(name) ? 2000 * 1000 : 200 * 1024 // project text files: 200 KB, .bib up to 2 MB
 async function upText(f) { // text file next to the document
@@ -564,16 +564,16 @@ $('imgPick').addEventListener('cancel', () => { pendingReplace = '' }) // picker
 $('imgPick').onchange = async () => {
   const f = $('imgPick').files[0]; $('imgPick').value = ''
   if (!f || !docId) return
-  const swap = pendingReplace; pendingReplace = '' // one-shot: never leaks into the next pick
+  const swap = pendingReplace, same = uploadHere(); pendingReplace = '' // one-shot: never leaks into the next pick
   try {
     if (swap && window.changeSession) { // chip replace swaps the content inside the package
       if (await sessionReplaceFile(swap, f)) { imgIns = false; queueRender(); return }
     }
-    if (TEXT_UP.test(f.name)) { const n = await upText(f); if (n) switchTab(n) }
+    if (TEXT_UP.test(f.name)) { const n = await upText(f); if (n && same()) switchTab(n) }
     else {
       const name = await upFile(f)
       if (name && FONT_EXT.test(name)) toast(t('files.fontUploaded', { name }))
-      else if (name && imgIns) insImage(name)
+      else if (name && imgIns && same()) insImage(name)
     }
   } catch (e) { toast(e.message) }
   imgIns = false; queueRender()
@@ -583,11 +583,13 @@ cm.contentDOM.addEventListener('paste', async e => { // paste screenshot/image: 
   if (!imgs.length || !docId || tplName || openedTrashed || docRole === 'reviewer') return
   e.preventDefault()
   toast(imgs.length > 1 ? t('files.uploadingMany', { n: imgs.length }) : t('files.uploadingOne'))
+  const same = uploadHere()
   for (const f of imgs) {
+    if (!same()) break // navigated away: the remaining images would land in another document's folder or project
     const ext = ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*$/, '')).toLowerCase()
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
     const named = new File([f], (f.name && f.name !== 'image.png' ? uploadName(f.name) : `paste-${stamp}-${Math.random().toString(36).slice(2, 6)}.${ext}`), { type: f.type })
-    try { const name = await upFile(named); if (name) insImage(name) } catch (err) { toast(err.message) }
+    try { const name = await upFile(named); if (name && same()) insImage(name) } catch (err) { toast(err.message) }
   }
   queueRender()
 })

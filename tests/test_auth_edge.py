@@ -61,3 +61,18 @@ def test_delete_me_with_shares_and_invites(c):
     login(c, "bob")
     assert c.get(f"/api/docs/{did}").status_code == 404
     assert c.post("/api/join", json={"token": tok}).status_code == 404
+
+
+def test_logout_reports_a_session_it_could_not_revoke(c, monkeypatch):
+    import sqlite3
+
+    from backend import auth
+    register_user(c, "zed")
+
+    def busy(_tok):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(auth, "delete_session", busy)
+        assert c.post("/api/logout").status_code == 503
+    assert c.get("/api/me").json()["user"] == "zed"

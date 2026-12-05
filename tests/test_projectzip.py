@@ -92,6 +92,24 @@ def test_zip_import_rolls_back_when_storage_write_fails(c, monkeypatch):
     assert c.get("/api/projects").json()["projects"] == before
 
 
+def test_failed_zip_import_undoes_its_files_before_releasing_the_lock(c, monkeypatch):
+    from backend.services import project_files
+
+    register_user(c, "alice")
+    pid = project_of(c, make_doc(c, "Main"))
+    original, held = project_files.undo, []
+
+    def undo(backups):
+        held.append(project_files.lock(pid).locked())
+        original(backups)
+
+    monkeypatch.setattr(project_files, "undo", undo)
+    put_file(c, pid, "b.typ", b"mine")
+    data = bundle([("a.typ", "A"), ("b.typ", "B")])
+    assert c.post(f"/api/projects/{pid}/import-zip", files={"f": ("x.zip", data, "application/zip")}, data={"documents": "[]"}).status_code == 409
+    assert held == [True] and files_of(c, pid) == {"b.typ": b"mine"}
+
+
 def test_source_zip_preserves_generic_binary_files(c):
     register_user(c, "zipgeneric")
     result = import_zip(c, bundle([("main.typ", "Main"), ("assets/data.bin", b"\x00\xff")]), ["main.typ"])

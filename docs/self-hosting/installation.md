@@ -106,7 +106,7 @@ cd typst-editor
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 cp config.example.toml config.toml   # optional, edit as needed
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8978 --workers 1
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8978 --workers 1 --no-proxy-headers
 ```
 
 Notes:

@@ -22,3 +22,26 @@ def test_invite_only(c, monkeypatch):
     assert c.post("/api/register", json=b).status_code == 403
     assert c.post("/api/register", json={**b, "invite": "falsch"}).status_code == 403
     assert c.post("/api/register", json={**b, "invite": "geheim"}).status_code == 200
+
+
+def test_broken_config_reload_keeps_last_valid(tmp_path, monkeypatch):
+    import os
+
+    import pytest
+
+    p = tmp_path / "config.toml"
+    monkeypatch.setattr(config, "CONFIG_PATH", p)
+    monkeypatch.setattr(config, "_HAVE_RAW", False)
+    monkeypatch.setattr(config, "_RAW", {})
+    monkeypatch.setattr(config, "_CACHE", None)
+    monkeypatch.delenv("DISABLE_PASSWORD_LOGIN", raising=False)
+    p.write_text("DISABLE_PASSWORD_LOGIN = [", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        config.load()
+    p.write_text("DISABLE_PASSWORD_LOGIN = true\n", encoding="utf-8")
+    assert config.load().DISABLE_PASSWORD_LOGIN
+    p.write_text("DISABLE_PASSWORD_LOGIN = tru", encoding="utf-8")
+    os.utime(p, (1, 1))
+    assert config.load().DISABLE_PASSWORD_LOGIN
+    p.unlink()
+    assert config.load().DISABLE_PASSWORD_LOGIN

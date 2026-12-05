@@ -184,3 +184,22 @@ def test_events_route_beats_fallback():
 def test_events_unauthed(c):
     c.post("/api/logout")
     assert c.get("/api/events").status_code == 401
+
+
+def test_a_burst_of_producers_never_passes_the_queue_cap():
+    import asyncio
+
+    from backend.services import sidebar
+
+    async def burst():
+        q: asyncio.Queue = asyncio.Queue()
+        sidebar._SIDEBAR_Q["burst"] = {(asyncio.get_running_loop(), q)}
+        try:
+            for i in range(sidebar._TYPED_CAP * 3):
+                sidebar.emit("burst", "comment", f"d_{i}")  # all scheduled before any insert runs
+            await asyncio.sleep(0)
+            return q.qsize()
+        finally:
+            sidebar._SIDEBAR_Q.pop("burst", None)
+
+    assert asyncio.run(burst()) == sidebar._TYPED_CAP

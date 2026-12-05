@@ -149,10 +149,21 @@ def _rename_folder(project_id: str, old: str, new: str, user: str, fix_refs: boo
                 parts = new.split("/")
                 for p in ["/".join(parts[:i]) for i in range(1, len(parts) + 1)] + [_moved_depth(p, old, new, folder=True) for p in rows if _within(p, old)]:
                     con.execute("INSERT OR IGNORE INTO project_folders VALUES (?,?,?)", (project_id, p, now))
+                owner = project_files.owner_of(con, project_id)
+                quota.check_quota(owner, 0, con)  # rewritten references can grow many files, like a single move
         except Exception:
             project_files.undo(backups)
             raise
+    quota.invalidate_quota_cache(owner)
     return docs, paths, moves
+
+
+def _folder_docs(project_id: str, folder: str) -> list[str]:
+    con = db.connect()
+    try:
+        return [r[0] for r in con.execute("SELECT id,folder FROM docs WHERE project_id=? AND trashed=0", (project_id,)) if r[1] and _within(r[1], folder)]
+    finally:
+        con.close()
 
 
 @router.delete("/api/projects/{project_id}/folders")
@@ -169,12 +180,21 @@ async def delete_folder(project_id: str, path: str, req: Request, user: str = De
         folders: list[str] = []
         with project_files.lock(project_id):
             try:
-                with db.tx() as con:
+                # Room locks before the write lock, like the accepts: the trash copies read the live text.
+                con = db.connect()
+                try:
+                    projects.require(con, project_id, user, edit=True)  # before touching rooms: a refused request disturbs no editor
+                finally:
+                    con.close()
+                planned = _folder_docs(project_id, folder)
+                with sync.trash_snapshots(planned) as snaps, db.tx() as con:
                     projects.require(con, project_id, user, edit=True)
                     owner = project_files.owner_of(con, project_id)
                     docs = [r[0] for r in con.execute("SELECT id,folder FROM docs WHERE project_id=? AND trashed=0", (project_id,)) if r[1] and _within(r[1], folder)]
+                    if set(docs) != set(planned):  # a document moved in or out meanwhile: its live text was not snapshotted
+                        raise HTTPException(409, "Folder changed meanwhile; try again")
                     for did in docs:
-                        con.execute("UPDATE docs SET trashed=1,updated_at=? WHERE id=?", (db.now_iso(), did))
+                        sync.trash_row(con, did, snaps)
                     for (p,) in con.execute("SELECT path FROM project_files WHERE project_id=?", (project_id,)).fetchall():
                         if _within(p, folder):
                             trash_ids.append(trash.archive(con, owner, "file", p, project_files.remove(con, project_id, p, backups), project_id=project_id))

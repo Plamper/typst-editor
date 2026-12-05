@@ -70,8 +70,11 @@ $('inboxBtn').onclick = e => { e.stopPropagation(); if (showPop('inboxPop')) { r
 async function inboxLeaveSession() { return !window.changeSession || await endChangeSession() }
 async function goInbox(it) {
   hidePops()
-  if (!it.is_read) { api('POST', `/api/notifications/${it.id}/read`).then(loadInbox).catch(() => {}) }
-  if (it.type === 'proposal') return openTopPackage({ project: it.project_id, id: it.ref })
+  const read = () => { if (!it.is_read) api('POST', `/api/notifications/${it.id}/read`).then(loadInbox).catch(() => {}) } // only once the user got there: a declined leave keeps it unread
+  if (it.type === 'proposal') {
+    if (await openTopPackage({ project: it.project_id, id: it.ref })) read()
+    return
+  }
   if (it.type === 'mention' || it.type === 'comment') {
     const s = window.changeSession, pkg = it.package_id || ''
     if (s && s.package?.id !== pkg && !await inboxLeaveSession()) return
@@ -80,12 +83,13 @@ async function goInbox(it) {
     if (pkg && window.changeSession?.package?.id !== pkg) {
       const proposal = await api('GET', `/api/projects/${it.project_id}/proposals/${pkg}`).catch(e => { if (e.status === 404) return null; throw e })
       if (!proposal) { toast(t('inbox.gone')); return }
-      if (it.doc_id !== docId || !await startChangeSession(proposal)) return
+      if (it.doc_id !== docId || !await startChangeSession(proposal, it.project_id)) return
     }
     if (pkg && window.changeSession?.original) {
       window.changeSession.original = false
       await sessionActivate()
     }
+    read()
     await loadComments(true)
     if (it.doc_id !== docId || pkg !== commentPackage()) return
     const th = threads.find(x => x.id === it.ref) || threads.find(x => (x.replies || []).some(r => r.id === it.ref))
@@ -93,32 +97,36 @@ async function goInbox(it) {
     await jumpThread(th)
     return
   }
-  if (it.type === 'changes') return openProjectChanges(it.project_id, it.project_title)
+  if (it.type === 'changes') { if (await openProjectChanges(it.project_id, it.project_title)) read(); return }
   if (it.type === 'share') {
-    if (it.doc_id) { if (await inboxLeaveSession()) await openDoc(it.doc_id); return }
+    if (it.doc_id) { if (await inboxLeaveSession()) { await openDoc(it.doc_id); if (docId === it.doc_id) read() } return }
     let row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { await sidebar(); row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id) }
     if (!row) { toast(t('projects.openLinkedDoc')); return }
-    if (await inboxLeaveSession()) await openDoc(row.id)
+    if (await inboxLeaveSession()) { await openDoc(row.id); if (docProject === it.project_id) read() }
     return
   }
   if (it.type === 'reviewed' && docProject !== it.project_id) { // verdict on your proposal: the package is usually gone, the project is where it landed
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { toast(t('projects.openLinkedDoc')); return }
-    if (await inboxLeaveSession()) await openDoc(row.id)
+    if (!await inboxLeaveSession()) return
+    await openDoc(row.id)
+    if (docProject !== it.project_id) return // declined leaving a draft: stays unread
   }
+  read()
 }
 async function openProjectChanges(pid, name = '') { // everything that changed since the user last looked
   if (docProject !== pid) { // show the project behind the dialog
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === pid)
-    if (row && (!window.changeSession || await endChangeSession())) await openDoc(row.id)
+    if (row && window.changeSession && !await endChangeSession()) return false // stayed in the session: no dialog, nothing marked seen
+    if (row) { await openDoc(row.id); if (docProject !== pid) return false } // declined leaving a draft
   }
   const url = `/api/projects/${pid}/snapshots`
   const w = await api('GET', `/api/projects/${pid}/watch`)
   if (!w.base) { toast(t('inbox.noBase')); return }
   const list = (await api('GET', url)).snapshots
-  await openChanges({ url, sid: w.base, list,
-    onClose: () => api('POST', `/api/projects/${pid}/watch/seen`).then(loadInbox).catch(() => {}) })
+  return await openChanges({ url, sid: w.base, list,
+    onClose: () => api('POST', `/api/projects/${pid}/watch/seen`).then(loadInbox).catch(() => {}) }) !== false
 }
 // --- watch level per project: bell on the project row, small check-mark menu (like GitHub "Watch") ---
 let watchLevels = {} // project id -> 'mentions' | 'proposals' | 'all' (missing = default)

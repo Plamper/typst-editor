@@ -78,7 +78,8 @@ async function login(u, p) {
   } finally { go.disabled = false; mode.disabled = false; go.textContent = regMode ? t('login.signUp') : t('login.signIn') }
 }
 $('login').onsubmit = e => { e.preventDefault(); login($('u').value, $('p').value).catch(err => $('err').textContent = err.message) }
-$('out').onclick = () => { try { clearTimeout(sideESTimer); sideES?.close(); sideES = null } catch (e) {}; api('POST', '/api/logout').finally(() => {
+$('out').onclick = () => api('POST', '/api/logout').then(() => { // a failed logout keeps the session: say so, never reload into it as if signed out
+  try { clearTimeout(sideESTimer); sideES?.close(); sideES = null } catch (e) {}
   try { sessionStorage.setItem('typst_logged_out', '1') } catch (e) {}
   try { // an explicit logout drops #token (or the legacy ?token) from this tab; a bookmark still has it
     const q = new URLSearchParams(location.search), h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
@@ -91,7 +92,7 @@ $('out').onclick = () => { try { clearTimeout(sideESTimer); sideES?.close(); sid
     }
   } catch (e) {}
   location.reload()
-}) }
+}).catch(e => toast(e.message))
 let renBusy = false // double-click: no second dialog/POST while one rename flies
 $('renBtn').onclick = async () => { // pencil behind title (owner only, template too) -> renames inline in sidebar
   if (renBusy) return; renBusy = true
@@ -298,9 +299,9 @@ const unsafeState = () => { // edits that may not have reached the server yet
 }
 addEventListener('beforeunload', e => { if (unsafeState()) { e.preventDefault(); e.returnValue = '' } }) // offline/failed save: browser asks before closing
 addEventListener('pagehide', () => { // stash latest edits, 2s save may still be pending
-  const live = !!(prov && prov.wsconnected)
-  if (!tplDirty && !tabDirty && $('save').textContent.startsWith(t('docs.saved'))) { try { if (docId) localStorage.removeItem('typst-pending-' + docId) } catch (e) {} return }
-  try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!live || !synced)) { const c = ytext.toString(); if (c) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // live-but-unsynced too: WS bytes in flight die with the tab, keepalive below only runs when synced (openDoc offers restore, drops silently if converged)
+  const live = !!(prov && prov.wsconnected), unsent = (prov?.ws?.bufferedAmount || 0) > 0 // typed but still in the socket's buffer: dies with the tab
+  if (!tplDirty && !tabDirty && !unsent && $('save').textContent.startsWith(t('docs.saved'))) return // nothing new to stash; an existing copy is cleared by the recovery offer on open (matching text, restore or expiry), never here
+  try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!live || !synced || unsent)) { const c = ytext.toString(); if (c || unsent) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // live-but-unsynced too: WS bytes in flight die with the tab, keepalive below only runs when synced (openDoc offers restore, drops silently if converged)
   try { // file/template tab with unsaved edits: stash a copy (keepalive below may fail, switchTab offers restore)
     if (docId && activeFile && tabDirty && typeof fileStashKey === 'function') lsSet(fileStashKey(docId, activeFile), JSON.stringify({ t: Date.now(), c: getT() }))
   } catch (e) {}
@@ -311,10 +312,7 @@ addEventListener('pagehide', () => { // stash latest edits, 2s save may still be
       body: JSON.stringify({ name: tplName, content: getT(), ...(tplVer ? { version: tplVer } : {}) }), keepalive: true })
   } else if (docId && activeFile && tabDirty && tabCanEdit(activeFile)) {
     fetch(tabReq(activeFile), { method: 'PUT', body: getT(), keepalive: true })
-  }
-  else if (docId && ytext && synced && docRole !== 'reviewer' && live)
-    fetch(`/api/docs/${docId}/save`, { method: 'POST', headers: head,
-      body: JSON.stringify({ content: ytext.toString(), force: live }), keepalive: true }) // live only: offline text lives in Yjs + stash, REST would fork it (double on reconnect)
+  } // the live document text: Yjs persists it; a forced REST save of this tab's snapshot could overwrite a peer's newer edit
 })
 
 function oidcErrMsg(code) {
@@ -385,6 +383,8 @@ if (readTok) {
     try {
       const h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
       token = h.get('token') || new URLSearchParams(location.search).get('token') || ''
+      const q = new URLSearchParams(location.search)
+      if (q.has('token')) { q.delete('token'); const rest = q.toString(); history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash) } // the legacy query form reaches request logs and history: drop it, the cookie carries the session
     } catch (e) {}
     if (!token) return api('GET', '/api/me')
     return api('POST', '/api/login/token', { token })

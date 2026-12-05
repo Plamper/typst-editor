@@ -116,9 +116,18 @@ class LocalFileStore(FileStore):
         p = self.doc_path(doc_id, path)
         try:
             p.unlink()
-            return True
         except FileNotFoundError:
             return False
+        # Folders exist only through their files: an empty one left behind would block a file of that name.
+        root = self.doc_path(doc_id, "")
+        for parent in p.parents:
+            if parent == root:
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+        return True
 
     def list(self, doc_id: str) -> list[FileEntry]:
         d = self._root() / doc_id

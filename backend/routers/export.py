@@ -203,7 +203,7 @@ def export_doc(doc_id: str, req: Request, format: str = "pdf", pdf_standard: str
     if not lock.acquire(blocking=False):
         raise HTTPException(429, "Export already running")
     try:
-        main_text, files, skipped = _mt._collect_export_source(doc_id)
+        main_text, files, skipped = _mt._collect_export_source(doc_id, user)
         payload, mime, filename = _mt.build_export_payload(
             row["title"], main_text, files, fmt, skipped, std, pg, res)
     finally:

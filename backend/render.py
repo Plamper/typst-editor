@@ -630,7 +630,7 @@ def _write_root(root: Path, main_text: str, files: list[tuple[str, bytes]]) -> s
     return entry
 
 
-def _collect_export_source(doc_id: str, max_bytes: int | None = None,
+def _collect_export_source(doc_id: str, user: str, max_bytes: int | None = None,
                            skip_oversize: bool = True) -> tuple[str, list[tuple[str, bytes]], list[str]]:
     """(main_text, files, skipped) for one doc: live room text wins, then DB content.
 
@@ -638,6 +638,7 @@ def _collect_export_source(doc_id: str, max_bytes: int | None = None,
     project file at its path, so references resolve folder-relative and "/x" from the project root.
     Files over UPLOAD_MAX land in skipped when `skip_oversize`; the total is capped at `max_bytes`
     (default EXPORT_MAX, 413 beyond). REST export, MCP export and view all compile this set.
+    Only files `user` may see go in: a guest of single documents gets what those reach.
     """
     from backend.services import project_files
 
@@ -648,6 +649,7 @@ def _collect_export_source(doc_id: str, max_bytes: int | None = None,
         if not row:
             raise _bad("Doc gone", 404)
         rows = project_files.listing(con, row["project_id"]) if row["project_id"] else []
+        allowed = project_files.visible(con, row["project_id"], user) if rows else None
     finally:
         con.close()
     main_text = project_files.doc_text(doc_id, row["content"] or "")
@@ -655,6 +657,8 @@ def _collect_export_source(doc_id: str, max_bytes: int | None = None,
     skipped: list[str] = []
     total = len(files[0][1])
     for r in rows:
+        if allowed is not None and r["path"] not in allowed:
+            continue
         if skip_oversize and r["size"] > UPLOAD_MAX:
             skipped.append(r["path"])
             continue
@@ -822,11 +826,11 @@ def build_export_payload(title: str, main_text: str, files: list[tuple[str, byte
     return payload, mime, name
 
 
-def _export_doc_sync(doc_id: str, title: str, fmt: str, pdf_standard: str = "",
+def _export_doc_sync(doc_id: str, user: str, title: str, fmt: str, pdf_standard: str = "",
                      pages: str = "", ppi: int = 0) -> tuple[bytes, str, str]:
     """Blocking collect + compile. Callers must offload (B13): the REST
     endpoint is sync (worker thread), op_export uses asyncio.to_thread."""
-    main_text, files, skipped = _collect_export_source(doc_id)
+    main_text, files, skipped = _collect_export_source(doc_id, user)
     return build_export_payload(title, main_text, files, fmt, skipped, pdf_standard, pages, ppi)
 
 

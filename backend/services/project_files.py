@@ -156,7 +156,8 @@ def remove(con: sqlite3.Connection, project_id: str, path: str, backups: Backups
 
 
 def undo(backups: Backups) -> None:
-    for (project_id, path), data in backups.items():
+    # New files first: one may sit in a folder where an original file has to come back.
+    for (project_id, path), data in sorted(backups.items(), key=lambda b: b[1] is not None):
         try:
             if data is None:
                 store.delete(project_id, path)
@@ -361,7 +362,11 @@ def _move_files(project_id: str, path: str, target: str, user: str, version_: st
 async def edit_doc_refs(doc_id: str, fn, label: str) -> None:
     from backend.services import snapshots
 
-    old, new = await sync.edit_doc(doc_id, fn)
+    try:
+        old, new = await sync.edit_doc(doc_id, fn)
+    except HTTPException as e:  # the rewrite is live and the flusher retries it: the committed move must not stop halfway
+        log.warning("reference rewrite of %s not saved yet: %s", doc_id, e.detail)
+        return
     if old != new:
         try:
             snapshots.auto_snap(doc_id, old, label=label)

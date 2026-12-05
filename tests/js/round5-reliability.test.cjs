@@ -331,7 +331,7 @@ test('imgPick performs the one-shot swap in a session and the plain upload other
     $: () => input, docId: 'd', imgIns: false, TEXT_UP: /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i,
     window: { changeSession: { original: false } }, pendingReplace: '',
     toast() {}, queueRender() {}, switchTab: async () => {}, insImage: () => { throw Error('no insert during swap') },
-    imgPick: () => {}, sessionReplaceFile: async (n, f) => { swaps.push([n, f.name]); return n },
+    imgPick: () => {}, uploadHere: () => () => true, sessionReplaceFile: async (n, f) => { swaps.push([n, f.name]); return n },
     upFile: async f => { picked.push(['up', f.name]); return 'x' },
     upText: async f => { picked.push(['txt', f.name]); return 'x' },
   })

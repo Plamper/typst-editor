@@ -104,6 +104,8 @@ def test_version_settings_are_for_the_owner_and_hide_the_token(c, monkeypatch):
     assert (project_git.repo_dir(pid).parent.parent / ".secret_key").stat().st_mode & 0o077 == 0
     kept = c.put(f"/api/projects/{pid}/versioning", json=_settings(remote="https://example.org/repo.git")).json()
     assert kept["has_token"] and not kept["push"]  # no token in the body keeps the stored one
+    assert c.put(f"/api/projects/{pid}/versioning", json=_settings(remote="https://example.org/other.git")).json()["has_token"]
+    assert not c.put(f"/api/projects/{pid}/versioning", json=_settings(remote="https://evil.example/repo.git", push=True)).json()["has_token"]
     assert not c.put(f"/api/projects/{pid}/versioning", json=_settings(token="")).json()["has_token"]
     assert c.put(f"/api/projects/{pid}/versioning", json=_settings(branch="../main")).status_code == 400
     login(c, "bob")
@@ -113,7 +115,7 @@ def test_version_settings_are_for_the_owner_and_hide_the_token(c, monkeypatch):
 
 def test_remote_must_be_routable_https(c):
     for url in ("http://example.org/r.git", "https://user:pw@example.org/r.git", "file:///tmp/r", "ext::sh -c id", "https://127.0.0.1/r.git",
-                "https://169.254.169.254/r.git", "https://[::ffff:127.0.0.1]/r.git"):
+                "https://169.254.169.254/r.git", "https://[::ffff:127.0.0.1]/r.git", "https://192.168.1.10/r.git\n[core]", 'https://192.168.1.10/r"x'):
         with pytest.raises(Exception) as error:
             project_git.check_remote(url)
         assert getattr(error.value, "status_code", None) == 400, url
@@ -122,6 +124,14 @@ def test_remote_must_be_routable_https(c):
 def test_remote_may_be_on_a_private_network(c):
     for url in ("https://192.168.1.10/r.git", "https://10.0.0.5:8443/r.git", "https://172.17.0.1/r.git"):
         assert project_git.check_remote(url) == url
+
+
+def test_push_pins_the_checked_address_and_refuses_redirects():
+    assert project_git._pin("https://10.0.0.5:8443/r.git") == ["-c", "http.followRedirects=false"]  # an address literal: nothing to pin
+    assert project_git._pin("https://[fd00::1]/r.git") == ["-c", "http.followRedirects=false"]
+    with pytest.raises(Exception) as error:
+        project_git.check_remote("https://git.bücher.example/r.git")  # Unicode host: punycode only
+    assert getattr(error.value, "status_code", None) == 400
 
 
 def test_tree_lays_out_documents_next_to_files():
@@ -176,6 +186,7 @@ def test_push_to_remote(c, tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
     monkeypatch.setattr(project_git, "PROTOCOLS", "file")
     monkeypatch.setattr(project_git, "check_remote", lambda url: url.strip())
+    monkeypatch.setattr(project_git, "_pin", lambda url: [])
     saved = c.put(f"/api/projects/{pid}/versioning", json=_settings(git=True, remote=remote.as_uri(), branch="drafts", push=True)).json()
     assert saved["git"] and saved["push"]
     project_git.drain()  # turning Git on with automatic push commits and pushes the newest version
@@ -224,6 +235,7 @@ def test_commit_and_push_single_versions(c, tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
     monkeypatch.setattr(project_git, "PROTOCOLS", "file")
     monkeypatch.setattr(project_git, "check_remote", lambda url: url.strip())
+    monkeypatch.setattr(project_git, "_pin", lambda url: [])
     old = c.post(f"/api/projects/{pid}/snapshots", json={"label": "Before Git"}).json()["id"]
     assert c.post(f"/api/projects/{pid}/snapshots/{old}/commit").status_code == 400  # Git is off
     assert c.post(f"/api/docs/{did}/save", json={"content": "two"}).status_code == 200
@@ -340,3 +352,31 @@ def test_imported_git_config_hooks_and_alternates_are_ignored(c, tmp_path):
     assert not (repo / ".git" / "objects" / "info" / "alternates").exists() and not (repo / ".git" / "hooks" / "post-commit").exists()
     assert not marker.exists()
     assert "Old" in _git(out["project_id"], "log", "--format=%s")
+
+
+def test_bad_imported_remote_does_not_fail_the_committed_import(c):
+    import json
+    register_user(c, "alice")
+    login(c, "alice")
+    files = {"Main.typ": b"hi", ".git/HEAD": b"ref: refs/heads/main\n", ".git/config": b'[remote "origin"]\n\turl = https://example.org:99999/x.git\n'}
+    r = c.post("/api/docs/import-zip", files={"f": ("x.zip", _zip(files))}, data={"name": "x.zip", "documents": json.dumps(["Main.typ"])})
+    assert r.status_code == 200, r.text
+    project_git.drain()
+
+
+@needs_git
+def test_a_full_git_mirror_stops_committing(c, monkeypatch):
+    pid, _did = _project(c)
+    assert c.put(f"/api/projects/{pid}/versioning", json=_settings(git=True)).status_code == 200
+    project_git.drain()
+    monkeypatch.setattr(project_git, "GIT_MAX_BYTES", 0)
+    assert c.post(f"/api/projects/{pid}/snapshots", json={"label": "Big"}).status_code == 200
+    project_git.drain()
+    assert _git(pid, "log", "--format=%s").splitlines() == ["Automatic version"]
+
+
+def test_push_refuses_a_git_that_would_ignore_the_address_pin(monkeypatch):
+    monkeypatch.setattr(project_git, "_pins_supported", lambda: False)
+    with pytest.raises(Exception) as error:
+        project_git._pin("https://10.0.0.5/r.git")
+    assert getattr(error.value, "status_code", None) == 400

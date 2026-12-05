@@ -7,6 +7,7 @@ right however the saves raced, and picks up versions a failed run left behind.
 from __future__ import annotations
 
 import base64
+import functools
 import ipaddress
 import logging
 import os
@@ -32,6 +33,7 @@ log = logging.getLogger("typst.main")
 
 COMMITTER = ("Typst Editor", "noreply@typst-editor.invalid")
 PROTOCOLS = "https"  # GIT_ALLOW_PROTOCOL: never file://, ssh or ext:: from a user-supplied remote
+GIT_MAX_BYTES = 256 * 1024 * 1024  # per mirror: Git keeps every generation of every file, outside the storage quota
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="git")
 _queued: set[str] = set()
@@ -80,13 +82,13 @@ def _internal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved
 
 
-def check_remote(url: str) -> str:
-    """An https URL without credentials whose host resolves to routable addresses (private networks are fine, loopback and link-local such as cloud metadata are not)."""
-    url = url.strip()
-    if not url:
-        return ""
+def _address(url: str) -> str:
+    """The address Git may connect to for an https URL without credentials whose host resolves to routable
+    addresses (private networks are fine, loopback and link-local such as cloud metadata are not)."""
     parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+    # No whitespace, quotes or backslashes: the URL goes verbatim into an exported .git/config.
+    # ASCII host only (punycode for international names): Git's resolve pin matches the ASCII name, a Unicode one would miss it.
+    if parts.scheme != "https" or not parts.hostname or not parts.hostname.isascii() or parts.username or parts.password or re.search(r'[\x00-\x20\x7f"\\]', url):
         raise HTTPException(400, "Remote must be an https:// URL without credentials")
     try:
         infos = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
@@ -94,7 +96,38 @@ def check_remote(url: str) -> str:
         raise HTTPException(400, "Remote host not found") from e
     if any(_internal(ipaddress.ip_address(str(info[4][0]).split("%")[0])) for info in infos):
         raise HTTPException(400, "Remote host must not be a loopback or link-local address")
+    return str(infos[0][4][0]).split("%")[0]
+
+
+def check_remote(url: str) -> str:
+    url = url.strip()
+    if url:
+        _address(url)
     return url
+
+
+@functools.cache
+def _pins_supported() -> bool:
+    """http.curloptResolve exists from Git 2.37 on; older Git ignores it silently."""
+    found = re.search(r"(\d+)\.(\d+)", subprocess.run(["git", "--version"], capture_output=True, text=True).stdout)
+    return found is not None and (int(found[1]), int(found[2])) >= (2, 37)
+
+
+def _pin(url: str) -> list[str]:
+    """Resolve again (the host may point elsewhere since it was saved) and make Git connect to exactly that
+    address, without following a redirect elsewhere."""
+    if not _pins_supported():
+        raise HTTPException(400, "Pushing needs Git 2.37 or newer on the server")
+    address = ipaddress.ip_address(_address(url))
+    parts = urlsplit(url)
+    no_redirect = ["-c", "http.followRedirects=false"]
+    try:
+        ipaddress.ip_address(parts.hostname or "")
+        return no_redirect  # an address literal: nothing to resolve, nothing to pin
+    except ValueError:
+        pass
+    pin = f"{parts.hostname}:{parts.port or 443}:{f'[{address}]' if address.version == 6 else address}"
+    return ["-c", f"http.curloptResolve={pin}", *no_redirect]
 
 
 def check_branch(name: str) -> str:
@@ -162,6 +195,10 @@ def _head(repo: Path) -> str:
         return ""  # no commit yet
 
 
+def _full(repo: Path) -> bool:
+    return sum(p.stat().st_size for p in (repo / ".git" / "objects").rglob("*") if p.is_file()) > GIT_MAX_BYTES
+
+
 def _commit(con: sqlite3.Connection, repo: Path, row: sqlite3.Row, owner: str) -> str:
     """Commit a version as the project owner; everyone else who wrote is a co-author. Returns the commit holding it."""
     from backend.services import project_history
@@ -194,8 +231,7 @@ def _push(repo: Path, s: dict, rev: str = "HEAD") -> str:
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{parts.scheme}://{parts.netloc}/.extraHeader",
                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {auth}"}
     try:
-        check_remote(s["remote"])  # resolve again: the host may point elsewhere since it was saved
-        _git(repo, "push", "-q", "--porcelain", s["remote"], f"{rev}:refs/heads/{s['branch']}", env=env, timeout=120)
+        _git(repo, *_pin(s["remote"]), "push", "-q", "--porcelain", s["remote"], f"{rev}:refs/heads/{s['branch']}", env=env, timeout=120)
     except HTTPException as e:
         return str(e.detail)
     except subprocess.TimeoutExpired:
@@ -260,6 +296,9 @@ def sync(project_id: str) -> None:
         if not s["git_head"]:
             rows = rows[-1:]  # Git was just turned on: start from the newest version, not the whole history
         for row in rows:
+            if _full(repo):
+                log.warning("Git mirror of %s is full; versions are no longer committed", project_id)
+                break
             _record(con, row["id"], _commit(con, repo, row, owner))
             con.execute("UPDATE project_versioning SET git_head=? WHERE project_id=?", (row["created_at"], project_id))
             con.commit()
@@ -285,6 +324,8 @@ def commit_version(project_id: str, sid: str) -> str:
         if s["git_head"] and row["created_at"] > s["git_head"]:  # still queued: commit the backlog in order instead
             sync(project_id)
             return ""
+        if _full(repo):
+            return "The Git history of this project is full"
         _record(con, sid, _commit(con, repo, row, owner))
         if s["remote"] and s["push"]:
             return _pushed(con, project_id, repo, s, owner)
@@ -418,13 +459,13 @@ def remote_of(git: dict[str, bytes]) -> tuple[str, str]:
 def adopt(project_id: str, git: dict[str, bytes]) -> None:
     """Take over an imported .git: its history (objects and refs only, never config, hooks or alternates, which
     could run commands or reach other repositories on the server) and its remote and branch. Git stays on, push off."""
-    remote, branch = remote_of(git)
     try:
+        remote, branch = remote_of(git)
         remote = check_remote(remote) if remote else ""
-    except HTTPException:
-        remote = ""
+    except (HTTPException, ValueError):  # optional metadata: the project is already committed
+        remote, branch = "", "main"
     history = False
-    if available():
+    if available() and sum(map(len, git.values())) <= GIT_MAX_BYTES:
         repo = repo_dir(project_id)
         try:
             shutil.rmtree(repo, ignore_errors=True)

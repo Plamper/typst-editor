@@ -274,3 +274,20 @@ def test_proposal_thread_reply_notifies_participants_and_two_doc_shares_stay_sep
     c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'package_id': pkg, 'parent_id': root, 'text': 'Looks good'})
     bob_comments = [i for i in _inbox(c, 'bob')['items'] if i['type'] == 'comment']
     assert [(i['actor'], i['package_id']) for i in bob_comments] == [('carol', pkg)]
+
+
+def test_a_proposal_reply_to_a_live_thread_never_reaches_document_only_guests(c):
+    did, pid = _project(c)
+    register_user(c, 'guest')
+    login(c, 'alice')
+    assert c.post(f'/api/docs/{did}/share', json={'username': 'guest', 'role': 'reviewer'}).status_code == 200
+    package = c.post(f'/api/projects/{pid}/proposals', json={'title': 'Review', 'files': [
+        {'kind': 'document', 'doc_id': did, 'action': 'modify', 'base': 'one\ntwo', 'content': 'ONE\ntwo',
+         'changes': [{'old_string': 'one', 'new_string': 'ONE'}]},
+    ]}).json()['id']
+    login(c, 'guest')
+    root = c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'text': 'guest thread'}).json()['id']
+    login(c, 'alice')
+    r = c.post(f'/api/docs/{did}/comments', json={'anchor': 1, 'parent_id': root, 'package_id': package, 'text': 'secret plan'})
+    assert r.status_code == 200, r.text
+    assert [n for n in _inbox(c, 'guest')['items'] if 'secret' in (n.get('snippet') or n.get('text') or str(n))] == []

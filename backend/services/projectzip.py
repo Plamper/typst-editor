@@ -139,43 +139,45 @@ def import_project_zip(user: str, data: bytes, documents: list[str], *, folder: 
         raise HTTPException(400, f"Title: 1-{TITLE_MAX} chars")
     backups: project_files.Backups = {}
     created: list[str] = []
-    try:
-        # A new project's id is unknown yet, but nobody else can write to it either.
-        with project_files.lock(project_id or ""), db.tx() as con:
-            if project_id:
-                projects.require(con, project_id, user, edit=True)
-                pid = project_id
-            else:
-                title = (name.strip().removesuffix(".zip").removesuffix(".ZIP").strip() or "Import")[:TITLE_MAX]
-                pid = projects.create(con, user, title)
-            owner = project_files.owner_of(con, pid)
-            if con.execute("SELECT COUNT(*) FROM docs WHERE owner=?", (owner,)).fetchone()[0] + len(docs) > config.load().MAX_DOCS_PER_USER:
-                raise HTTPException(400, "Too many docs")
-            now = db.now_iso()
-            for doc_folder, title, text in docs:
-                if con.execute("SELECT 1 FROM docs WHERE project_id=? AND folder=? AND title=? COLLATE NOCASE AND trashed=0", (pid, doc_folder, title)).fetchone():
-                    raise HTTPException(409, f"Document title already exists in this folder: {title}")
-                did = db.new_id("d_")
-                con.execute("INSERT INTO docs(id,owner,title,content,folder,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                            (did, owner, title, text, doc_folder, pid, now, now))
-                created.append(did)
-            for n, content in files:
-                if n in documents:
-                    continue
-                path = project_files.clean(posixpath.join(folder, n), new=False)
-                if con.execute("SELECT 1 FROM project_files WHERE project_id=? AND path=? COLLATE NOCASE", (pid, path)).fetchone():
-                    raise HTTPException(409, f"Name already exists in this project: {path}")
-                project_files.put(con, pid, path, content, backups)
-            quota.check_quota(owner, 0, con)
-    except sqlite3.IntegrityError as e:
-        project_files.undo(backups)
-        raise HTTPException(409, "Document title already exists") from e
-    except sqlite3.OperationalError as e:
-        project_files.undo(backups)
-        raise deps.busy_503("import_project_zip", e) from e
-    except Exception:
-        project_files.undo(backups)
-        raise
+    # A new project's id is unknown yet, but nobody else can write to it either. Undo runs under the lock:
+    # after it, another request may write the same paths.
+    with project_files.lock(project_id or ""):
+        try:
+            with db.tx() as con:
+                if project_id:
+                    projects.require(con, project_id, user, edit=True)
+                    pid = project_id
+                else:
+                    title = (name.strip().removesuffix(".zip").removesuffix(".ZIP").strip() or "Import")[:TITLE_MAX]
+                    pid = projects.create(con, user, title)
+                owner = project_files.owner_of(con, pid)
+                if con.execute("SELECT COUNT(*) FROM docs WHERE owner=?", (owner,)).fetchone()[0] + len(docs) > config.load().MAX_DOCS_PER_USER:
+                    raise HTTPException(400, "Too many docs")
+                now = db.now_iso()
+                for doc_folder, title, text in docs:
+                    if con.execute("SELECT 1 FROM docs WHERE project_id=? AND folder=? AND title=? COLLATE NOCASE AND trashed=0", (pid, doc_folder, title)).fetchone():
+                        raise HTTPException(409, f"Document title already exists in this folder: {title}")
+                    did = db.new_id("d_")
+                    con.execute("INSERT INTO docs(id,owner,title,content,folder,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                                (did, owner, title, text, doc_folder, pid, now, now))
+                    created.append(did)
+                for n, content in files:
+                    if n in documents:
+                        continue
+                    path = project_files.clean(posixpath.join(folder, n), new=False)
+                    if con.execute("SELECT 1 FROM project_files WHERE project_id=? AND path=? COLLATE NOCASE", (pid, path)).fetchone():
+                        raise HTTPException(409, f"Name already exists in this project: {path}")
+                    project_files.put(con, pid, path, content, backups)
+                quota.check_quota(owner, 0, con)
+        except sqlite3.IntegrityError as e:
+            project_files.undo(backups)
+            raise HTTPException(409, "Document title already exists") from e
+        except sqlite3.OperationalError as e:
+            project_files.undo(backups)
+            raise deps.busy_503("import_project_zip", e) from e
+        except Exception:
+            project_files.undo(backups)
+            raise
     quota.invalidate_quota_cache(owner)
     if git and not project_id:  # a whole project with its Git history: keep history, remote and branch
         from backend.services import project_git

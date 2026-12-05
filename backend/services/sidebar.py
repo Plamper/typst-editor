@@ -28,14 +28,19 @@ def _push(user: str, item: str, coalesce: bool = False) -> None:
         return  # set mutated concurrently; the next mutation notifies again
     for _loop, _q in _targets:
         try:
-            if coalesce and not _q.empty():
-                continue
-            if _q.qsize() >= _TYPED_CAP:
-                log.warning("sidebar queue full for %s, dropping %r", user, item)
-                continue
-            _loop.call_soon_threadsafe(_q.put_nowait, item)
+            _loop.call_soon_threadsafe(_put, _q, item, coalesce)
         except Exception as e:
             log.debug("sidebar push dropped: %s", e)
+
+
+def _put(q, item: str, coalesce: bool) -> None:
+    """On the stream's loop: check and insert in one step, so a burst of producers cannot pass the cap."""
+    if coalesce and not q.empty():
+        return
+    if q.qsize() >= _TYPED_CAP:
+        log.warning("sidebar queue full, dropping %r", item)
+        return
+    q.put_nowait(item)
 
 
 def notify_sidebar(user: str) -> None:

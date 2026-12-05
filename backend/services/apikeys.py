@@ -61,7 +61,8 @@ def verify_api_key(key: str) -> dict | None:
             con.commit()
         except Exception as e:
             log.warning("api key last_used failed: %s", e)
-        return {"id": r["id"], "user": r["username"], "role": r["role"], "mode": r["mode"], "key_name": r["name"] or ""}
+        return {"id": r["id"], "user": r["username"], "role": r["role"], "mode": r["mode"], "key_name": r["name"] or "",
+                "expires_at": r["expires_at"] or ""}
     finally:
         con.close()
 
@@ -75,6 +76,7 @@ def me_with_key(req: Request) -> tuple[str, str]:
         if not hit:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key")
         req.state.key_mode = hit["mode"]
+        req.state.key_expires = hit["expires_at"]
         return hit["user"], hit["role"]
     user = auth.verify_session(deps.session_token(req))
     if not user:

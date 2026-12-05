@@ -65,6 +65,7 @@ from backend.services.sidebar import _SIDEBAR_Q  # noqa: F401
 log = logging.getLogger("typst.main")
 
 
+config.load()  # an invalid config.toml refuses to start here, before the DB path is derived from it
 try:
     db.init_db()
 except (OSError, sqlite3.DatabaseError) as e:
@@ -133,6 +134,7 @@ async def _app_lifespan(app: FastAPI):
     except Exception as e:
         log.warning("git sweep failed: %s", e)
     zotero_task = asyncio.create_task(zotero_svc.auto_sync_loop(), name="zotero-auto-sync")
+    sync.ensure_flusher()  # retries failed saves (quota, busy DB) even before any socket connects
     try:
         yield
     finally:
@@ -140,6 +142,7 @@ async def _app_lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await zotero_task
         try:
+            await sync.stop_flusher()
             sync.flush_all()
         except Exception:
             pass

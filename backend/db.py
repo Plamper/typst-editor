@@ -331,8 +331,6 @@ def _migrate_v13(con: sqlite3.Connection) -> None:
                     logging.getLogger(__name__).warning("v13 scan skipped %s: %s", d.name, e)
                     continue
                 scanned += 1
-                if scanned % 200 == 0:
-                    con.commit()  # chunk-commits, no giant txn
         except OSError as e:
             logging.getLogger(__name__).warning("v13 scan skipped dir %s: %s", d.name, e)
             continue
@@ -805,6 +803,9 @@ def migrate(con: sqlite3.Connection) -> None:
     for i, step in pending:
         for attempt in range(_MIGRATE_RETRIES):
             _begin_immediate(con)
+            if con.execute("SELECT 1 FROM schema_version WHERE v=?", (i,)).fetchone():
+                _rollback_quiet(con)  # a parallel starter applied it since the list above: never replay (v34 publishes files)
+                break
             try:
                 step(con)
             except sqlite3.OperationalError as e:
@@ -890,6 +891,15 @@ def clear_room_state(doc_id: str) -> None:
     try:
         con.execute("UPDATE docs SET yjs=NULL WHERE id=?", (doc_id,))
         con.commit()
+    finally:
+        con.close()
+
+
+def trashed_or_gone(doc_id: str) -> bool:
+    con = connect()
+    try:
+        r = con.execute("SELECT trashed FROM docs WHERE id=?", (doc_id,)).fetchone()
+        return not r or bool(r["trashed"])
     finally:
         con.close()
 

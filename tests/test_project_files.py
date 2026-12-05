@@ -6,6 +6,7 @@ import zipfile
 
 import pytest
 from conftest import login, register_user
+from fastapi import HTTPException
 
 from backend import db, render
 from backend.services import project_files
@@ -112,6 +113,22 @@ def test_guest_sees_only_what_their_document_reaches(c):
     assert _put(c, pid, "x.txt", b"x").status_code == 404
 
 
+def test_guest_export_holds_only_what_their_document_reaches(c):
+    register_user(c, "alice")
+    pid, did = _project(c, content='#include "a.typ"')
+    _put(c, pid, "a.typ", b"a")
+    _put(c, pid, "secret.txt", b"s")
+    register_user(c, "bob")
+    login(c, "alice")
+    assert c.post(f"/api/docs/{did}/share", json={"username": "bob", "role": "reviewer"}).status_code == 200
+    login(c, "bob")
+    r = c.post(f"/api/docs/{did}/export", params={"format": "zip"})
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert "secret.txt" not in z.namelist() and "a.typ" in z.namelist()
+    assert "secret.txt" not in dict(render._collect_export_source(did, "bob")[1])
+
+
 def test_compile_root_is_folder_relative(c):
     register_user(c, "alice")
     pid, did = _project(c, content='#include "part.typ"')
@@ -119,14 +136,14 @@ def test_compile_root_is_folder_relative(c):
     sub = next(d["id"] for d in c.get(f"/api/projects/{pid}").json()["documents"] if d["title"] == "Sub")
     _put(c, pid, "Chapters/part.typ", b"part")
     _put(c, pid, "data.txt", b"data")
-    main, files, skipped = render._collect_export_source(sub)
+    main, files, skipped = render._collect_export_source(sub, "alice")
     assert files[0] == ("Chapters/__doc__.typ", main.encode())
     assert dict(files)["Chapters/part.typ"] == b"part" and skipped == []
     payload, _mime, name = render.build_export_payload("Sub", main, files, "zip")
     with zipfile.ZipFile(io.BytesIO(payload)) as z:
         assert sorted(z.namelist()) == ["Chapters/Sub.typ", "Chapters/part.typ", "data.txt"]
     assert name == "Sub.zip"
-    assert render._entry(render._collect_export_source(did)[1]) == "__doc__.typ"
+    assert render._entry(render._collect_export_source(did, "alice")[1]) == "__doc__.typ"
 
 
 @pytest.mark.skipif(not shutil.which("typst"), reason="typst CLI missing")
@@ -302,3 +319,29 @@ def test_document_move_preview_and_move_only(c):
     r = c.post(f"/api/projects/{pid}/docs/{did}/folder", json={"folder": "sub", "fix_refs": False})
     assert r.json() == {"folder": "sub", "updated_references": 0}
     assert c.get(f"/api/docs/{did}").json()["content"] == '#include "a.typ"'
+
+
+def test_failed_move_below_itself_keeps_the_file_and_a_file_can_replace_its_folder(c, monkeypatch):
+    register_user(c, "alice")
+    pid, _ = _project(c)
+    _put(c, pid, "img/a.png", b"png")
+
+    def full(*args, **kwargs):
+        raise HTTPException(413, "Storage quota exceeded")
+
+    with monkeypatch.context() as m:
+        m.setattr(project_files.quota, "check_quota", full)
+        r = c.post(f"/api/projects/{pid}/files-move", json={"path": "img/a.png", "target": "img/a.png/b.png", "version": project_files.version(b"png")})
+    assert r.status_code == 413
+    assert c.get(f"/api/projects/{pid}/files/img/a.png").content == b"png"
+    r = c.post(f"/api/projects/{pid}/files-move", json={"path": "img/a.png", "target": "img", "version": project_files.version(b"png")})
+    assert r.status_code == 200, r.text
+    assert c.get(f"/api/projects/{pid}/files/img").content == b"png"
+
+
+def test_folder_rename_checks_the_final_quota(c, monkeypatch):
+    register_user(c, "alice")
+    pid, _ = _project(c)
+    _put(c, pid, "A/a.typ", b"a")
+    monkeypatch.setattr(project_files.quota, "quota_cap", lambda: 1)
+    assert c.post(f"/api/projects/{pid}/folders/rename", json={"path": "A", "target": "B"}).status_code == 413

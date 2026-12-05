@@ -16,6 +16,7 @@ from backend import auth, deps
 from backend.services.sidebar import _SIDEBAR_Q
 
 router = APIRouter()
+RECHECK_S = 25  # session recheck and idle ping interval, seconds
 
 
 def split_event(item: str) -> tuple[str, str]:
@@ -51,18 +52,22 @@ async def sidebar_events(req: Request, user: str = Depends(deps.me), doc_id: str
     _SIDEBAR_Q.setdefault(user, set()).add(entry)
 
     async def _gen():
+        token, checked = deps.session_token(req), loop.time()
         try:
             while True:
                 try:
-                    msg = await asyncio.wait_for(q.get(), timeout=25)
-                    if not match_event(msg, doc_id):
-                        continue
+                    msg = await asyncio.wait_for(q.get(), timeout=RECHECK_S)
+                except TimeoutError:
+                    msg = ""
+                if loop.time() - checked >= RECHECK_S:  # by the clock: a busy stream must not outlive a revoked session
+                    if not await asyncio.to_thread(auth.verify_session, token):
+                        break  # logged out/expired/revoked mid-stream: stop, client reconnects on next login
+                    checked = loop.time()
+                if not msg:
+                    yield ": ping\n\n"  # keep proxies from closing idle streams
+                elif match_event(msg, doc_id):
                     etype, data = split_event(msg)
                     yield f"event: {etype}\ndata: {data or '1'}\n\n"
-                except TimeoutError:
-                    if not auth.verify_session(deps.session_token(req)):
-                        break  # logged out/expired/revoked mid-stream: stop, client reconnects on next login
-                    yield ": ping\n\n"  # keep proxies from closing idle streams
         finally:
             _left = _SIDEBAR_Q.get(user, set())
             _left.discard(entry)

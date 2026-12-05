@@ -245,7 +245,7 @@ async function sessionActivate(preserveView = false) {
 }
 const zoteroMirror = identity => identity?.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)?.direction === 'pull' // the change belongs into Zotero
 window.zoteroMirror = zoteroMirror
-async function startChangeSession(proposal = null) {
+async function startChangeSession(proposal = null, project = docProject) { // project: the one the proposal belongs to, captured before any fetch
   if (!docProject || openedTrashed || window.changeSession || sessionStarting) return
   if (!synced) { // a document opened a moment ago (topbar chip, inbox) syncs first
     const doc = docId
@@ -253,6 +253,7 @@ async function startChangeSession(proposal = null) {
     if (doc !== docId || window.changeSession || sessionStarting) return
   }
   if (!synced) { toast(t('docs.offlineRetry')); return }
+  if (project !== docProject) return
   const current = docId, epoch = openN, editable = cm.state.facet(EditorView.editable)
   sessionStarting = true
   try {
@@ -260,7 +261,6 @@ async function startChangeSession(proposal = null) {
     if (window.suggestionDraft && !await leaveSuggestionDraft()) return
     if (window.suggestionDraft || window.changeSession) return
     if (!await flushTab() || !await flushTpl()) return
-    const project = docProject
     await api('GET', '/api/projects/' + project + '/proposals') // membership, not document-only guest access
     const s = { project, files: new Map(), commentRanges: new Map(), draftComments: [], package: proposal, title: proposal?.title || '', original: false, dirty: false, busy: false, previewRevision: ++sessionSequence }
     if (proposal) {
@@ -385,14 +385,14 @@ async function choosePackage() {
     if (previous?.package?.id === selected.id && !stale) { closePop(true); previous.original = false; await sessionActivate(); return } // changed elsewhere and nothing unsaved here: reopen the current version
     if (previous && !await endChangeSession()) return
     const proposal = await api('GET', '/api/projects/' + project + '/proposals/' + selected.id)
-    if (project === docProject) await startChangeSession(proposal)
+    await startChangeSession(proposal, project)
   } catch (e) { toast(e.message) }
 }
 // topbar chip opener - entry {project|project_id, title?, id?, author?, updated_at?}
-async function openTopPackage(entry) {
+async function openTopPackage(entry) { // true once the proposal (or, when it is closed, its project) is shown
   const pid = entry?.project ?? entry?.project_id
-  if (!pid) return
-  if (entry.id && docProject === pid && window.changeSession?.package?.id === entry.id) return // this package is already active
+  if (!pid) return false
+  if (entry.id && docProject === pid && window.changeSession?.package?.id === entry.id) return true // this package is already active
   if (window.changeSession && !await endChangeSession()) return // standard save/discard prompts
   if (docProject !== pid) {
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === pid)
@@ -401,10 +401,12 @@ async function openTopPackage(entry) {
     if (docProject !== pid) return // open failed or raced
   }
   try {
-    if (!entry.id) { await choosePackage(); return } // entry without id: fall back to the in-project picker
+    if (!entry.id) { await choosePackage(); return false } // entry without id: fall back to the in-project picker
     const proposal = await api('GET', '/api/projects/' + pid + '/proposals/' + entry.id).catch(e => { if (e.status === 404) return null; throw e })
-    if (packageOpen(proposal)) await startChangeSession(proposal) // accepted or discarded meanwhile: the project is enough
-  } catch (e) { toast(e.message) }
+    if (!packageOpen(proposal)) return docProject === pid // accepted or discarded meanwhile: the project is enough
+    await startChangeSession(proposal, pid)
+    return window.changeSession?.package?.id === entry.id
+  } catch (e) { toast(e.message); return false }
 }
 window.openTopPackage = openTopPackage
 async function acceptSessionSelection(fileId = '', changeId = '', cell = null, fieldEdit = null, includeDependencies = false) {
@@ -453,7 +455,7 @@ async function acceptSessionSelection(fileId = '', changeId = '', cell = null, f
       activeFile = ''; tabDirty = false
       s.busy = false; await endChangeSession(true); closeView()
       const fallback = projects.find(p => p.id === s.project)?.documents?.find(d => d.id !== deletedId)
-      if (fallback) { await openDoc(fallback.id); if (packageOpen(proposal)) await startChangeSession(proposal) }
+      if (fallback) { await openDoc(fallback.id); if (packageOpen(proposal)) await startChangeSession(proposal, s.project) }
     }
     else if (!packageOpen(proposal)) {
       const accepted = acceptedDocuments.find(f => f.doc_id === docId)
@@ -943,12 +945,14 @@ switchTab = async (name, nosave, preserveView = false) => {
   await sessionActivate(preserveView); paintTabs(); return true
 }
 const sessionOriginalOpenDoc = openDoc
+let sessionNav = 0 // the latest click wins, not the fastest preflight
 openDoc = async id => {
-  const s = window.changeSession
+  const s = window.changeSession, my = ++sessionNav
   if (s) {
     if (s.busy) return
     const target = await api('GET', '/api/docs/' + id)
-    if (target.project_id !== s.project && !await endChangeSession()) return
+    if (my !== sessionNav || window.changeSession !== s) return
+    if (target.project_id !== s.project && (!await endChangeSession() || my !== sessionNav)) return
   }
   await sessionOriginalOpenDoc(id)
   if (window.changeSession) await sessionActivate()

@@ -120,3 +120,13 @@ def test_propose_key_cannot_free_itself(c):
     assert c.post("/api/keys", json={"name": "free", "mode": "auto"}, headers=hdr).status_code == 403
     assert c.post("/api/keys", json={"name": "also", "mode": "propose"}, headers=hdr).status_code == 200
     assert c.patch(f"/api/keys/{kid}", json={"mode": "direct"}).status_code == 200  # the human session may
+
+
+def test_key_minted_by_expiring_key_never_outlives_it(c):
+    register_user(c, "u1")
+    k = make_key(c, expires=1)
+    hdr = {"Authorization": f"Bearer {k['key']}"}
+    forever = c.post("/api/keys", json={"name": "forever", "role": "editor"}, headers=hdr).json()
+    longer = c.post("/api/keys", json={"name": "longer", "role": "editor", "expires_in_days": 30}, headers=hdr).json()
+    assert forever["expires_at"] == longer["expires_at"] == k["expires_at"]
+    assert make_key(c, name="human")["expires_at"] == ""

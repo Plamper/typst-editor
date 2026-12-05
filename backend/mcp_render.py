@@ -54,13 +54,13 @@ def _clean(text: str, node: dict) -> str:
     return " ".join(out).replace(project_files.entry(node["folder"]), node["path"]).replace(render.ENTRY, node["path"])
 
 
-def _source(node: dict):
-    return render._collect_export_source(node["doc_id"], max_bytes=render.VIEW_SRC_MAX, skip_oversize=False)
+def _source(node: dict, user: str):
+    return render._collect_export_source(node["doc_id"], user, max_bytes=render.VIEW_SRC_MAX, skip_oversize=False)
 
 
 async def render_doc(ctx: Ctx, path: str, pages: str = "", scale: float = 1.0):
     node = _doc(ctx, path)
-    main_text, files, _ = await asyncio.to_thread(_source, node)
+    main_text, files, _ = await asyncio.to_thread(_source, node, ctx.user)
     try:
         info = await asyncio.to_thread(render.check_source, main_text, files)
         if not pages:
@@ -96,7 +96,7 @@ async def export(ctx: Ctx, path: str, base: str, format: str = "pdf", pdf_standa
         std, pg = render._check_pdf_standard(pdf_standard), render._check_export_pages(pages)
         pp = render._check_export_ppi(ppi) if ppi else 0
         try:
-            data, mime, name = await asyncio.to_thread(render._export_doc_sync, node["doc_id"], node["title"], fmt, std, pg, pp)
+            data, mime, name = await asyncio.to_thread(render._export_doc_sync, node["doc_id"], ctx.user, node["title"], fmt, std, pg, pp)
         except HTTPException as e:
             if e.status_code == 422:
                 raise _compile_error(e, node) from None

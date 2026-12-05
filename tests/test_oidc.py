@@ -552,3 +552,16 @@ def test_oidc_rate_limit_redirects_and_single_login_token(c, oidc_env):
     cb2, _ = _run_oidc_flow(c, idp)
     assert cb2.status_code == 302
     assert cb2.headers["location"] == "/?oidc_error=rate_limited"
+
+
+def test_oidc_requires_https_except_loopback():
+    import asyncio
+
+    import pytest
+
+    from backend.services import oidc as svc
+
+    with pytest.raises(svc.OidcError):
+        asyncio.run(svc._get_discovery("http://idp.example.com"))
+    assert svc._loopback("http://127.0.0.1:9000/x") and svc._loopback("http://localhost/x")
+    assert not svc._loopback("http://idp.example.com") and not svc._loopback("http://10.0.0.1")

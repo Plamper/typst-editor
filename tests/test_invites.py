@@ -118,3 +118,14 @@ def test_expired_excluded_from_list_and_count(c):
     ratelimit.clear()
     assert c.post(f"/api/docs/{did}/invite", json={"role": "reviewer"}).status_code == 200
     assert len(c.get(f"/api/docs/{did}/invites").json()["invites"]) == 20
+
+
+def test_stored_invite_hash_is_no_credential(c):
+    register_user(c, "alice")
+    register_user(c, "carol")
+    login(c, "alice")
+    did = make_doc(c, "Hash")
+    tok = c.post(f"/api/docs/{did}/invite", json={"role": "editor"}).json()["token"]
+    login(c, "carol")
+    assert c.post("/api/join", json={"token": auth.sha(tok)}).status_code == 404
+    assert c.post("/api/join", json={"token": tok}).json()["id"] == did

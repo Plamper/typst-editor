@@ -127,6 +127,26 @@ def test_unicode_deletion_and_multibyte_insert(c):
     assert sync.room_text(did) == "a \xe4 b"
 
 
+def test_accept_snapshots_outside_the_room_lock(c, monkeypatch):
+    # The snapshot can enter a project checkpoint (files lock); package acceptance takes files lock, then room lock.
+    from backend.services import snapshots
+
+    register_user(c, "alice")
+    login(c, "alice")
+    did = make_doc(c, "Sperre", content="one two")
+    cid = c.post(f"/api/docs/{did}/suggestions", json={"old_string": "two", "new_string": "2"}).json()["id"]
+    free = []
+
+    def snap(*args, **kwargs):
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            lock = sync._doc_lock(sync.room(did))
+            free.append(pool.submit(lambda: lock.acquire(blocking=False) and (lock.release() or True)).result())
+
+    monkeypatch.setattr(snapshots, "auto_snap", snap)
+    assert c.post(f"/api/docs/{did}/suggestions/{cid}/accept").status_code == 200
+    assert free == [True]
+
+
 # --- 4. source preserved before accept + live/persisted parity ---
 
 def test_create_never_edits_source(c):

@@ -221,10 +221,11 @@ def _notify_comment(doc_id: str, author: str, text: str, ref: str, parent_id: st
         root_id = parent_id or ref
         d = con.execute("SELECT owner, project_id FROM docs WHERE id=?", (doc_id,)).fetchone()
         thread = con.execute("SELECT username, package_id FROM comments WHERE id=? AND doc_id=?", (root_id, doc_id)).fetchone()
-        if not d or not thread:
+        written = con.execute("SELECT package_id FROM comments WHERE id=? AND doc_id=?", (ref, doc_id)).fetchone()
+        if not d or not thread or not written:
             return
         project_id = d["project_id"] or ""
-        if thread["package_id"]:
+        if written["package_id"]:  # the new comment decides who may read it: a proposal's reply to a live thread stays with members
             audience = {r[0] for r in con.execute(
                 "SELECT owner FROM projects WHERE id=? UNION SELECT username FROM project_members WHERE project_id=?",
                 (project_id, project_id),

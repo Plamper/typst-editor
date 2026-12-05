@@ -1,7 +1,6 @@
 """Sharing, members and invite routes."""
 from __future__ import annotations
 
-import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -12,8 +11,6 @@ from backend.constants import INVITE_SECONDS
 from backend.schemas import InviteNew, JoinBody, Share
 from backend.services import notifications
 from backend.services.sidebar import notify_sidebar
-
-log = logging.getLogger("typst.main")
 
 router = APIRouter()
 
@@ -156,42 +153,23 @@ def join_doc_body(b: JoinBody, req: Request, user: str = Depends(deps.me)) -> di
 def _redeem_invite(token: str, user: str) -> dict:
     # Link invites are intentionally multi-use (no delete after redeem):
     # anyone with the link joins; only expiry or owner revoke invalidates.
-    con = db.connect()
-    try:
-        inv = con.execute("SELECT doc_id, role, created_at FROM invites WHERE token=?",
-                          (auth.sha(token),)).fetchone()
-        if not inv:
-            inv = con.execute("SELECT doc_id, role, created_at FROM invites WHERE token=?",
-                              (token,)).fetchone()
-            if inv:
-                log.warning("legacy plaintext invite migrated")
-                try:
-                    con.execute("UPDATE invites SET token=? WHERE token=?", (auth.sha(token), token))
-                    con.commit()
-                except Exception as e:
-                    log.warning("invite migrate failed: %s", e)
-        if not inv:
-            raise HTTPException(404, "Invite invalid")
-        cut = (datetime.now(UTC) - timedelta(seconds=INVITE_SECONDS)).isoformat()
-        if (inv["created_at"] or "") < cut:
-            con.execute("DELETE FROM invites WHERE token=? OR token=?",
-                        (auth.sha(token), token))
-            con.commit()
+    # Lookup and grant in one tx: a revoke cannot land in between.
+    cut = (datetime.now(UTC) - timedelta(seconds=INVITE_SECONDS)).isoformat()
+    with db.tx() as con:
+        inv = con.execute("SELECT doc_id, role, created_at FROM invites WHERE token=?", (auth.sha(token),)).fetchone()
+        if not inv or (inv["created_at"] or "") < cut:
             raise HTTPException(404, "Invite invalid")
         d = con.execute("SELECT owner, trashed FROM docs WHERE id=?", (inv["doc_id"],)).fetchone()
         if not d:
             raise HTTPException(404, "Doc gone")
         if d["trashed"]:
             raise HTTPException(410, "In trash - restore first")
-        if d["owner"] != user:
-            con.execute("INSERT INTO shares (doc_id, username, role) VALUES (?,?,?) "
-                        "ON CONFLICT (doc_id, username) DO NOTHING",
-                        (inv["doc_id"], user, inv["role"]))
-            con.commit()
-            notify_sidebar(user)  # joiner's shared list changed
-        return {"id": inv["doc_id"]}
-    finally:
-        con.close()
+        added = d["owner"] != user and con.execute(
+            "INSERT INTO shares (doc_id, username, role) VALUES (?,?,?) ON CONFLICT (doc_id, username) DO NOTHING",
+            (inv["doc_id"], user, inv["role"])).rowcount == 1
+    if added:
+        notify_sidebar(user)  # joiner's shared list changed
+    return {"id": inv["doc_id"]}
 
 
 @router.get("/api/docs/{doc_id}/members")

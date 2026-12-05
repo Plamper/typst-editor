@@ -511,3 +511,16 @@ def test_v39_moves_a_proposed_done_state_next_to_the_proposed_text(c):
         db._migrate_v39(con)
         rows = {r["id"]: (r["resolve"], r["resolved"]) for r in con.execute("SELECT id,resolve,resolved FROM comments WHERE package_id='sp_x'")}
     assert rows == {"done": (1, 0), "reopen": (0, 0), "edit": (None, 0), "gone": (None, 0)}
+
+
+def test_comment_writes_recheck_access_inside_their_transaction(c, monkeypatch):
+    from backend import deps
+    register_user(c, "alice")
+    did = make_doc(c, "Revoked", "x")
+    cid = c.post(f"/api/docs/{did}/comments", json={"anchor": 1, "text": "mine"}).json()["id"]
+    monkeypatch.setattr(deps, "need_access", lambda *a, **k: "owner")  # the early check passed before an unshare
+    with db.tx() as con:
+        con.execute("UPDATE docs SET trashed=1 WHERE id=?", (did,))
+    assert c.post(f"/api/docs/{did}/comments", json={"anchor": 1, "text": "late"}).status_code == 410
+    assert c.post(f"/api/docs/{did}/comments/{cid}/edit", json={"text": "late"}).status_code == 410
+    assert c.post(f"/api/docs/{did}/comments/{cid}/resolve", json={"resolved": True}).status_code == 410

@@ -3703,14 +3703,15 @@ async function pvFilesOnce() { // file list + bytes + bib keys (no compiler mapp
         await new Promise(resolve => setTimeout(resolve, 500)) // one retry for network/server failures, never loop on denied/missing files
         if (myDoc !== docId || epoch !== openN) return
       }
-      if (myDoc !== docId) return // next doc: drop, never fill its cache
+      if (myDoc !== docId || epoch !== openN) return // next doc: drop, never fill its cache (nor evict from its list)
       if (!rr.ok) {
         const message = t('preview.fileLoadFailed', { name: f.path, status: rr.status })
         throw Object.assign(new Error(message), { status: rr.status, fileName: f.path, diags: [{ severity: 'error', message }] }) // never compile with a missing or outdated input
       }
       const bytes = new Uint8Array(await rr.arrayBuffer())
       if (myDoc !== docId || epoch !== openN) return
-      if (f.path === activeFile && tabDirty) return // server bytes must not replace the live draft
+      const now = fileCache.get(f.path)
+      if (now && now !== c || f.path === activeFile && tabDirty) return // server bytes must not replace the live draft, nor bytes written while this fetch ran
       fileCache.set(f.path, { version: f.version, bytes })
       // All current inputs must survive until compilation; prune removed files below.
     }
@@ -5716,8 +5717,9 @@ async function openDoc(id, opts) {
             clearInterval(iv)
             if (n !== openN || !ytext) return
             if (!synced || pend === ytext.toString()) { localStorage.removeItem('typst-pending-' + id); return } // live WS sync already has it
-            toast(t('docs.stashFound'), () => { // opt-in: others may have edited since, never overwrite silently
-              if (n !== openN || !ytext) return
+            toast(t('docs.stashFound'), async () => { // opt-in: others may have edited since, never overwrite silently
+              if (n === openN && activeFile && !await switchTab('')) return // the stash is the document text: only into its own editor
+              if (n !== openN || !ytext || activeFile || window.changeSession || window.suggestionDraft) return
               localStorage.removeItem('typst-pending-' + id)
               setYText(pend); setT(pend); shadow = pend; reanchor(); gutter(); refreshHl(); queueSave(); queueRender(); paintOutline()
               toast(t('docs.stashRestored'))
@@ -5762,13 +5764,15 @@ async function saveNow(force, auto) {
   if (!docId || docRole === 'reviewer' || !ytext) return
   if (!wsLive() || navigator.onLine === false) { $('save').textContent = t('docs.offlineRetry'); return } // Yjs owns the document text: no REST off the sync path (forked text doubled on reconnect), quiet even when explicit
   if (auto) { if (!window.suggestionDraft) $('save').textContent = t('docs.saved'); paintConn(); return } // reconnect won the race: Yjs has it, no REST; draft must not claim 'saved'
-  try { await api('POST', `/api/docs/${docId}/save`, { content: ytext.toString(), ...(force ? { force: true } : {}) }); $('save').textContent = t('docs.saved') }
+  const doc = docId, p = prov, here = () => docId === doc && prov === p && !activeFile && !tplName && !window.changeSession && !window.suggestionDraft // the answer and any retry belong to this document, room and editing mode only (in a draft saveNow would submit it)
+  try { await api('POST', `/api/docs/${doc}/save`, { content: ytext.toString(), ...(force ? { force: true } : {}) }); if (here()) $('save').textContent = t('docs.saved') }
   catch (e) {
-    if (e.status === 409 && !force && prov && prov.wsconnected && synced) return saveNow(true, auto) // live: Y state already merges everyone's edits, safe to overwrite
+    if (!here()) return // another document is open now: its status line and a Force Save are not this one's
     $('save').textContent = saveErr(e)
     if (auto && (navigator.onLine === false || !wsLive())) return // quiet: status line already says it, no toast spam
-    if (e.status === 409 && !force) toast(t('docs.saveConflict'), () => saveNow(true), t('docs.forceSave'))
-    else toast(t('docs.saveFail', { msg: e.message }), () => saveNow(force), t('common.retry'))
+    const retry = f => () => { if (here()) saveNow(f) }
+    if (e.status === 409 && !force) toast(t('docs.saveConflict'), retry(true), t('docs.forceSave'))
+    else toast(t('docs.saveFail', { msg: e.message }), retry(force), t('common.retry'))
   }
 }
 // --- Inline comments: select -> card at line ---
@@ -7196,7 +7200,7 @@ function offerFileStash(dk, name) { // unsent pagehide copy vs fresh server text
   }
   if (o.c === getT()) return
   toast(t('presentation.fileStashFound'), () => {
-    if (activeFile === name && docId === dk) { setT(o.c); tabDirty = true; queueFileSave(); queueRender() }
+    if (activeFile === name && docId === dk && !window.changeSession && !window.suggestionDraft) { setT(o.c); tabDirty = true; queueFileSave(); queueRender() } // a proposal shows this path now: the stash must not land in it
   }, t('docs.restore'), 15000)
 }
 async function flushTab(allowStash = false) {
@@ -7384,11 +7388,11 @@ function insImage(name) { // #image() at cursor
   cm.focus()
 }
 const uploadName = n => n.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+/gu, '_').replace(/^\.+/, '') // what the server accepts as a path segment: any script, not the file system's delimiters
-async function upFile(f) { // upload into the document's folder, returns the project path ('' on error)
-  const path = (docFolder ? docFolder + '/' : '') + uploadName(f.name)
-  try { return (await putFile(fileUrl(path), f)).path }
-  catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f), t('common.retry')); return '' }
+async function upFile(f, url = fileUrl((docFolder ? docFolder + '/' : '') + uploadName(f.name))) { // upload into the document's folder, returns the project path ('' on error)
+  try { return (await putFile(url, f)).path }
+  catch (e) { toast(t('files.uploadFail', { msg: e.message }), () => upFile(f, url), t('common.retry')); return '' } // a retry goes where the first try went
 }
+const uploadHere = () => { const d = docId, n = openN, a = activeFile, s = window.changeSession, g = window.suggestionDraft; return () => d === docId && n === openN && a === activeFile && s === window.changeSession && g === window.suggestionDraft } // a finished upload only inserts/opens where it was started
 const TEXT_UP = /\.(typ|bib|csv|tsv|json|yaml|yml|toml|xml|txt|csl)$/i // text file: save + open as tab (no #image)
 const textCap = name => /\.bib$/i.test(name) ? 2000 * 1000 : 200 * 1024 // project text files: 200 KB, .bib up to 2 MB
 async function upText(f) { // text file next to the document
@@ -7400,16 +7404,16 @@ $('imgPick').addEventListener('cancel', () => { pendingReplace = '' }) // picker
 $('imgPick').onchange = async () => {
   const f = $('imgPick').files[0]; $('imgPick').value = ''
   if (!f || !docId) return
-  const swap = pendingReplace; pendingReplace = '' // one-shot: never leaks into the next pick
+  const swap = pendingReplace, same = uploadHere(); pendingReplace = '' // one-shot: never leaks into the next pick
   try {
     if (swap && window.changeSession) { // chip replace swaps the content inside the package
       if (await sessionReplaceFile(swap, f)) { imgIns = false; queueRender(); return }
     }
-    if (TEXT_UP.test(f.name)) { const n = await upText(f); if (n) switchTab(n) }
+    if (TEXT_UP.test(f.name)) { const n = await upText(f); if (n && same()) switchTab(n) }
     else {
       const name = await upFile(f)
       if (name && FONT_EXT.test(name)) toast(t('files.fontUploaded', { name }))
-      else if (name && imgIns) insImage(name)
+      else if (name && imgIns && same()) insImage(name)
     }
   } catch (e) { toast(e.message) }
   imgIns = false; queueRender()
@@ -7419,11 +7423,13 @@ cm.contentDOM.addEventListener('paste', async e => { // paste screenshot/image: 
   if (!imgs.length || !docId || tplName || openedTrashed || docRole === 'reviewer') return
   e.preventDefault()
   toast(imgs.length > 1 ? t('files.uploadingMany', { n: imgs.length }) : t('files.uploadingOne'))
+  const same = uploadHere()
   for (const f of imgs) {
+    if (!same()) break // navigated away: the remaining images would land in another document's folder or project
     const ext = ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*$/, '')).toLowerCase()
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
     const named = new File([f], (f.name && f.name !== 'image.png' ? uploadName(f.name) : `paste-${stamp}-${Math.random().toString(36).slice(2, 6)}.${ext}`), { type: f.type })
-    try { const name = await upFile(named); if (name) insImage(name) } catch (err) { toast(err.message) }
+    try { const name = await upFile(named); if (name && same()) insImage(name) } catch (err) { toast(err.message) }
   }
   queueRender()
 })
@@ -11628,7 +11634,8 @@ async function login(u, p) {
   } finally { go.disabled = false; mode.disabled = false; go.textContent = regMode ? t('login.signUp') : t('login.signIn') }
 }
 $('login').onsubmit = e => { e.preventDefault(); login($('u').value, $('p').value).catch(err => $('err').textContent = err.message) }
-$('out').onclick = () => { try { clearTimeout(sideESTimer); sideES?.close(); sideES = null } catch (e) {}; api('POST', '/api/logout').finally(() => {
+$('out').onclick = () => api('POST', '/api/logout').then(() => { // a failed logout keeps the session: say so, never reload into it as if signed out
+  try { clearTimeout(sideESTimer); sideES?.close(); sideES = null } catch (e) {}
   try { sessionStorage.setItem('typst_logged_out', '1') } catch (e) {}
   try { // an explicit logout drops #token (or the legacy ?token) from this tab; a bookmark still has it
     const q = new URLSearchParams(location.search), h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
@@ -11641,7 +11648,7 @@ $('out').onclick = () => { try { clearTimeout(sideESTimer); sideES?.close(); sid
     }
   } catch (e) {}
   location.reload()
-}) }
+}).catch(e => toast(e.message))
 let renBusy = false // double-click: no second dialog/POST while one rename flies
 $('renBtn').onclick = async () => { // pencil behind title (owner only, template too) -> renames inline in sidebar
   if (renBusy) return; renBusy = true
@@ -11848,9 +11855,9 @@ const unsafeState = () => { // edits that may not have reached the server yet
 }
 addEventListener('beforeunload', e => { if (unsafeState()) { e.preventDefault(); e.returnValue = '' } }) // offline/failed save: browser asks before closing
 addEventListener('pagehide', () => { // stash latest edits, 2s save may still be pending
-  const live = !!(prov && prov.wsconnected)
-  if (!tplDirty && !tabDirty && $('save').textContent.startsWith(t('docs.saved'))) { try { if (docId) localStorage.removeItem('typst-pending-' + docId) } catch (e) {} return }
-  try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!live || !synced)) { const c = ytext.toString(); if (c) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // live-but-unsynced too: WS bytes in flight die with the tab, keepalive below only runs when synced (openDoc offers restore, drops silently if converged)
+  const live = !!(prov && prov.wsconnected), unsent = (prov?.ws?.bufferedAmount || 0) > 0 // typed but still in the socket's buffer: dies with the tab
+  if (!tplDirty && !tabDirty && !unsent && $('save').textContent.startsWith(t('docs.saved'))) return // nothing new to stash; an existing copy is cleared by the recovery offer on open (matching text, restore or expiry), never here
+  try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!live || !synced || unsent)) { const c = ytext.toString(); if (c || unsent) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // live-but-unsynced too: WS bytes in flight die with the tab, keepalive below only runs when synced (openDoc offers restore, drops silently if converged)
   try { // file/template tab with unsaved edits: stash a copy (keepalive below may fail, switchTab offers restore)
     if (docId && activeFile && tabDirty && typeof fileStashKey === 'function') lsSet(fileStashKey(docId, activeFile), JSON.stringify({ t: Date.now(), c: getT() }))
   } catch (e) {}
@@ -11861,10 +11868,7 @@ addEventListener('pagehide', () => { // stash latest edits, 2s save may still be
       body: JSON.stringify({ name: tplName, content: getT(), ...(tplVer ? { version: tplVer } : {}) }), keepalive: true })
   } else if (docId && activeFile && tabDirty && tabCanEdit(activeFile)) {
     fetch(tabReq(activeFile), { method: 'PUT', body: getT(), keepalive: true })
-  }
-  else if (docId && ytext && synced && docRole !== 'reviewer' && live)
-    fetch(`/api/docs/${docId}/save`, { method: 'POST', headers: head,
-      body: JSON.stringify({ content: ytext.toString(), force: live }), keepalive: true }) // live only: offline text lives in Yjs + stash, REST would fork it (double on reconnect)
+  } // the live document text: Yjs persists it; a forced REST save of this tab's snapshot could overwrite a peer's newer edit
 })
 
 function oidcErrMsg(code) {
@@ -11935,6 +11939,8 @@ if (readTok) {
     try {
       const h = new URLSearchParams((location.hash || '').replace(/^#/, ''))
       token = h.get('token') || new URLSearchParams(location.search).get('token') || ''
+      const q = new URLSearchParams(location.search)
+      if (q.has('token')) { q.delete('token'); const rest = q.toString(); history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash) } // the legacy query form reaches request logs and history: drop it, the cookie carries the session
     } catch (e) {}
     if (!token) return api('GET', '/api/me')
     return api('POST', '/api/login/token', { token })
@@ -12100,8 +12106,8 @@ function flyToFile(view, box) { // quick eased swoosh instead of an instant jump
 }
 
 // url: ".../snapshots" ; sid: the checkpoint the diff starts from (compared with the current project)
-async function openChanges({ url, sid, list = [], onClose = null }) {
-  if (!await flushTab() || !await flushTpl()) return
+async function openChanges({ url, sid, list = [], onClose = null }) { // false: a dirty tab could not be saved, nothing opened
+  if (!await flushTab() || !await flushTpl()) return false
   const prev = document.activeElement
   const ov = el('div', 'chgOverlay'), card = el('div', 'chgCard')
   ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', t('changes.title'))
@@ -13598,8 +13604,11 @@ $('inboxBtn').onclick = e => { e.stopPropagation(); if (showPop('inboxPop')) { r
 async function inboxLeaveSession() { return !window.changeSession || await endChangeSession() }
 async function goInbox(it) {
   hidePops()
-  if (!it.is_read) { api('POST', `/api/notifications/${it.id}/read`).then(loadInbox).catch(() => {}) }
-  if (it.type === 'proposal') return openTopPackage({ project: it.project_id, id: it.ref })
+  const read = () => { if (!it.is_read) api('POST', `/api/notifications/${it.id}/read`).then(loadInbox).catch(() => {}) } // only once the user got there: a declined leave keeps it unread
+  if (it.type === 'proposal') {
+    if (await openTopPackage({ project: it.project_id, id: it.ref })) read()
+    return
+  }
   if (it.type === 'mention' || it.type === 'comment') {
     const s = window.changeSession, pkg = it.package_id || ''
     if (s && s.package?.id !== pkg && !await inboxLeaveSession()) return
@@ -13608,12 +13617,13 @@ async function goInbox(it) {
     if (pkg && window.changeSession?.package?.id !== pkg) {
       const proposal = await api('GET', `/api/projects/${it.project_id}/proposals/${pkg}`).catch(e => { if (e.status === 404) return null; throw e })
       if (!proposal) { toast(t('inbox.gone')); return }
-      if (it.doc_id !== docId || !await startChangeSession(proposal)) return
+      if (it.doc_id !== docId || !await startChangeSession(proposal, it.project_id)) return
     }
     if (pkg && window.changeSession?.original) {
       window.changeSession.original = false
       await sessionActivate()
     }
+    read()
     await loadComments(true)
     if (it.doc_id !== docId || pkg !== commentPackage()) return
     const th = threads.find(x => x.id === it.ref) || threads.find(x => (x.replies || []).some(r => r.id === it.ref))
@@ -13621,32 +13631,36 @@ async function goInbox(it) {
     await jumpThread(th)
     return
   }
-  if (it.type === 'changes') return openProjectChanges(it.project_id, it.project_title)
+  if (it.type === 'changes') { if (await openProjectChanges(it.project_id, it.project_title)) read(); return }
   if (it.type === 'share') {
-    if (it.doc_id) { if (await inboxLeaveSession()) await openDoc(it.doc_id); return }
+    if (it.doc_id) { if (await inboxLeaveSession()) { await openDoc(it.doc_id); if (docId === it.doc_id) read() } return }
     let row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { await sidebar(); row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id) }
     if (!row) { toast(t('projects.openLinkedDoc')); return }
-    if (await inboxLeaveSession()) await openDoc(row.id)
+    if (await inboxLeaveSession()) { await openDoc(row.id); if (docProject === it.project_id) read() }
     return
   }
   if (it.type === 'reviewed' && docProject !== it.project_id) { // verdict on your proposal: the package is usually gone, the project is where it landed
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === it.project_id)
     if (!row) { toast(t('projects.openLinkedDoc')); return }
-    if (await inboxLeaveSession()) await openDoc(row.id)
+    if (!await inboxLeaveSession()) return
+    await openDoc(row.id)
+    if (docProject !== it.project_id) return // declined leaving a draft: stays unread
   }
+  read()
 }
 async function openProjectChanges(pid, name = '') { // everything that changed since the user last looked
   if (docProject !== pid) { // show the project behind the dialog
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === pid)
-    if (row && (!window.changeSession || await endChangeSession())) await openDoc(row.id)
+    if (row && window.changeSession && !await endChangeSession()) return false // stayed in the session: no dialog, nothing marked seen
+    if (row) { await openDoc(row.id); if (docProject !== pid) return false } // declined leaving a draft
   }
   const url = `/api/projects/${pid}/snapshots`
   const w = await api('GET', `/api/projects/${pid}/watch`)
   if (!w.base) { toast(t('inbox.noBase')); return }
   const list = (await api('GET', url)).snapshots
-  await openChanges({ url, sid: w.base, list,
-    onClose: () => api('POST', `/api/projects/${pid}/watch/seen`).then(loadInbox).catch(() => {}) })
+  return await openChanges({ url, sid: w.base, list,
+    onClose: () => api('POST', `/api/projects/${pid}/watch/seen`).then(loadInbox).catch(() => {}) }) !== false
 }
 // --- watch level per project: bell on the project row, small check-mark menu (like GitHub "Watch") ---
 let watchLevels = {} // project id -> 'mentions' | 'proposals' | 'all' (missing = default)
@@ -17992,7 +18006,7 @@ async function sessionActivate(preserveView = false) {
 }
 const zoteroMirror = identity => identity?.kind === 'file' && window.projectZoteroLink?.(docProject, identity.path)?.direction === 'pull' // the change belongs into Zotero
 window.zoteroMirror = zoteroMirror
-async function startChangeSession(proposal = null) {
+async function startChangeSession(proposal = null, project = docProject) { // project: the one the proposal belongs to, captured before any fetch
   if (!docProject || openedTrashed || window.changeSession || sessionStarting) return
   if (!synced) { // a document opened a moment ago (topbar chip, inbox) syncs first
     const doc = docId
@@ -18000,6 +18014,7 @@ async function startChangeSession(proposal = null) {
     if (doc !== docId || window.changeSession || sessionStarting) return
   }
   if (!synced) { toast(t('docs.offlineRetry')); return }
+  if (project !== docProject) return
   const current = docId, epoch = openN, editable = cm.state.facet(EditorView.editable)
   sessionStarting = true
   try {
@@ -18007,7 +18022,6 @@ async function startChangeSession(proposal = null) {
     if (window.suggestionDraft && !await leaveSuggestionDraft()) return
     if (window.suggestionDraft || window.changeSession) return
     if (!await flushTab() || !await flushTpl()) return
-    const project = docProject
     await api('GET', '/api/projects/' + project + '/proposals') // membership, not document-only guest access
     const s = { project, files: new Map(), commentRanges: new Map(), draftComments: [], package: proposal, title: proposal?.title || '', original: false, dirty: false, busy: false, previewRevision: ++sessionSequence }
     if (proposal) {
@@ -18132,14 +18146,14 @@ async function choosePackage() {
     if (previous?.package?.id === selected.id && !stale) { closePop(true); previous.original = false; await sessionActivate(); return } // changed elsewhere and nothing unsaved here: reopen the current version
     if (previous && !await endChangeSession()) return
     const proposal = await api('GET', '/api/projects/' + project + '/proposals/' + selected.id)
-    if (project === docProject) await startChangeSession(proposal)
+    await startChangeSession(proposal, project)
   } catch (e) { toast(e.message) }
 }
 // topbar chip opener - entry {project|project_id, title?, id?, author?, updated_at?}
-async function openTopPackage(entry) {
+async function openTopPackage(entry) { // true once the proposal (or, when it is closed, its project) is shown
   const pid = entry?.project ?? entry?.project_id
-  if (!pid) return
-  if (entry.id && docProject === pid && window.changeSession?.package?.id === entry.id) return // this package is already active
+  if (!pid) return false
+  if (entry.id && docProject === pid && window.changeSession?.package?.id === entry.id) return true // this package is already active
   if (window.changeSession && !await endChangeSession()) return // standard save/discard prompts
   if (docProject !== pid) {
     const row = [...(lastOwn || []), ...(lastShared || [])].find(x => x.project_id === pid)
@@ -18148,10 +18162,12 @@ async function openTopPackage(entry) {
     if (docProject !== pid) return // open failed or raced
   }
   try {
-    if (!entry.id) { await choosePackage(); return } // entry without id: fall back to the in-project picker
+    if (!entry.id) { await choosePackage(); return false } // entry without id: fall back to the in-project picker
     const proposal = await api('GET', '/api/projects/' + pid + '/proposals/' + entry.id).catch(e => { if (e.status === 404) return null; throw e })
-    if (packageOpen(proposal)) await startChangeSession(proposal) // accepted or discarded meanwhile: the project is enough
-  } catch (e) { toast(e.message) }
+    if (!packageOpen(proposal)) return docProject === pid // accepted or discarded meanwhile: the project is enough
+    await startChangeSession(proposal, pid)
+    return window.changeSession?.package?.id === entry.id
+  } catch (e) { toast(e.message); return false }
 }
 window.openTopPackage = openTopPackage
 async function acceptSessionSelection(fileId = '', changeId = '', cell = null, fieldEdit = null, includeDependencies = false) {
@@ -18200,7 +18216,7 @@ async function acceptSessionSelection(fileId = '', changeId = '', cell = null, f
       activeFile = ''; tabDirty = false
       s.busy = false; await endChangeSession(true); closeView()
       const fallback = projects.find(p => p.id === s.project)?.documents?.find(d => d.id !== deletedId)
-      if (fallback) { await openDoc(fallback.id); if (packageOpen(proposal)) await startChangeSession(proposal) }
+      if (fallback) { await openDoc(fallback.id); if (packageOpen(proposal)) await startChangeSession(proposal, s.project) }
     }
     else if (!packageOpen(proposal)) {
       const accepted = acceptedDocuments.find(f => f.doc_id === docId)
@@ -18690,12 +18706,14 @@ switchTab = async (name, nosave, preserveView = false) => {
   await sessionActivate(preserveView); paintTabs(); return true
 }
 const sessionOriginalOpenDoc = openDoc
+let sessionNav = 0 // the latest click wins, not the fastest preflight
 openDoc = async id => {
-  const s = window.changeSession
+  const s = window.changeSession, my = ++sessionNav
   if (s) {
     if (s.busy) return
     const target = await api('GET', '/api/docs/' + id)
-    if (target.project_id !== s.project && !await endChangeSession()) return
+    if (my !== sessionNav || window.changeSession !== s) return
+    if (target.project_id !== s.project && (!await endChangeSession() || my !== sessionNav)) return
   }
   await sessionOriginalOpenDoc(id)
   if (window.changeSession) await sessionActivate()

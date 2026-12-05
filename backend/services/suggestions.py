@@ -72,61 +72,67 @@ def create_batch(user: str, doc_id: str, changes: list[SuggestionNew], author: s
 
 def accept(user: str, doc_id: str, cid: str) -> tuple[dict, bytes]:
     deps.need_access(user, doc_id)
-    room = sync.room(doc_id)
+    room = sync.room(doc_id, pin=True)  # pinned: the commit lands on the room the editors use
     # Clone first: a failed quota/permission/anchor check cannot change live Yjs state.
-    with sync._doc_lock(room):
-        live = room["doc"]
-        trial: Doc = Doc()
-        trial.apply_update(live.get_update())
-        text = trial.get("typst", type=Text)
-        current = str(text)
-        with db.tx() as con:
-            role = db.role_on(con, user, doc_id)
-            if not role:
-                raise HTTPException(404, "Document not found")
-            if role not in ("owner", "editor"):
-                raise HTTPException(403, "Only an editor or owner may accept suggestions")
-            row = con.execute("SELECT owner,content,yjs,trashed FROM docs WHERE id=?", (doc_id,)).fetchone()
-            if row["trashed"]:
-                raise HTTPException(410, "In trash - restore first")
-            change = con.execute("SELECT * FROM comments WHERE id=? AND doc_id=? AND suggestion_status='pending'",
-                                 (cid, doc_id)).fetchone()
-            if not change:
-                raise HTTPException(409, "Suggestion is no longer pending")
-            old, new = change["suggestion_old"], change["replacement"]
-            if current.count(old) != 1:
-                raise HTTPException(409, "Original text changed or is ambiguous; request a new suggestion")
-            at = current.index(old)
-            content = current[:at] + new + current[at + len(old):]
-            if len(content.encode("utf-8")) > MAX_TXT:
-                raise HTTPException(400, "Document too large")
-            # pycrdt Text indices are UTF-8 byte offsets.
-            start = len(current[:at].encode("utf-8"))
-            with trial.transaction():
-                del text[start:start + len(old.encode("utf-8"))]
-                text.insert(start, new)
-            update = trial.get_update()
-            extra = len(content.encode("utf-8")) + len(update) - len(row["content"].encode("utf-8")) - len(row["yjs"] or b'')
-            quota.check_quota(row["owner"], extra, con)
-            con.execute("UPDATE docs SET content=?,yjs=?,updated_at=? WHERE id=?", (content, update, db.now_iso(), doc_id))
-            # Refresh the quote to the accepted text: the old quote no longer
-            # exists once accepted, and stale half-matches would feed the
-            # re-anchoring.
-            con.execute("UPDATE comments SET suggestion_status='accepted',resolved=1,quote=? WHERE id=?",
-                        (new[:500], cid))
-        # Snapshot of the pre-accept state: after the commit so a failed
-        # accept leaves no stray snapshot; failures only warn.
-        try:
-            from backend.services import snapshots as snapsvc
-            snapsvc.auto_snap(doc_id, current, label="suggestion-accept")
-        except (HTTPException, sqlite3.Error, OSError) as e:
-            log.warning("suggestion accept snap: %s", e)
-        live.apply_update(update)
-        room["text_len"] = len(content.encode("utf-8"))
-        room["dirty"] = False
-        sync._mark_quota_blocked(room, False)
-        room["dirty_since"] = 0.0
-        room["saved"] = time.monotonic()
+    # save_lock: a flush snapshot taken before this commit must not land after it.
+    try:
+        with sync._save_lock(room), sync._doc_lock(room):
+            live = room["doc"]
+            trial: Doc = Doc()
+            trial.apply_update(live.get_update())
+            text = trial.get("typst", type=Text)
+            current = str(text)
+            with db.tx() as con:
+                role = db.role_on(con, user, doc_id)
+                if not role:
+                    raise HTTPException(404, "Document not found")
+                if role not in ("owner", "editor"):
+                    raise HTTPException(403, "Only an editor or owner may accept suggestions")
+                row = con.execute("SELECT owner,content,yjs,trashed FROM docs WHERE id=?", (doc_id,)).fetchone()
+                if row["trashed"]:
+                    raise HTTPException(410, "In trash - restore first")
+                change = con.execute("SELECT * FROM comments WHERE id=? AND doc_id=? AND suggestion_status='pending'",
+                                     (cid, doc_id)).fetchone()
+                if not change:
+                    raise HTTPException(409, "Suggestion is no longer pending")
+                old, new = change["suggestion_old"], change["replacement"]
+                if current.count(old) != 1:
+                    raise HTTPException(409, "Original text changed or is ambiguous; request a new suggestion")
+                at = current.index(old)
+                content = current[:at] + new + current[at + len(old):]
+                if len(content.encode("utf-8")) > MAX_TXT:
+                    raise HTTPException(400, "Document too large")
+                # pycrdt Text indices are UTF-8 byte offsets.
+                start = len(current[:at].encode("utf-8"))
+                with trial.transaction():
+                    del text[start:start + len(old.encode("utf-8"))]
+                    text.insert(start, new)
+                update = trial.get_update()
+                extra = len(content.encode("utf-8")) + len(update) - len(row["content"].encode("utf-8")) - len(row["yjs"] or b'')
+                quota.check_quota(row["owner"], extra, con)
+                con.execute("UPDATE docs SET content=?,yjs=?,updated_at=? WHERE id=?", (content, update, db.now_iso(), doc_id))
+                # Refresh the quote to the accepted text: the old quote no longer
+                # exists once accepted, and stale half-matches would feed the
+                # re-anchoring.
+                con.execute("UPDATE comments SET suggestion_status='accepted',resolved=1,quote=? WHERE id=?",
+                            (new[:500], cid))
+            live.apply_update(update)
+            room["text_len"] = len(content.encode("utf-8"))
+            room["dirty"] = False
+            sync._mark_quota_blocked(room, False)
+            room["dirty_since"] = 0.0
+            room["saved"] = time.monotonic()
+    finally:
+        sync._unpin(room)
+    # Snapshot of the pre-accept state: after the commit so a failed
+    # accept leaves no stray snapshot; failures only warn. Outside the room
+    # lock: the project checkpoint takes the files lock, which package
+    # acceptance holds while it waits for this room.
+    try:
+        from backend.services import snapshots as snapsvc
+        snapsvc.auto_snap(doc_id, current, label="suggestion-accept")
+    except (HTTPException, sqlite3.Error, OSError) as e:
+        log.warning("suggestion accept snap: %s", e)
     quota.invalidate_quota_cache(row["owner"])
     return room, update
 

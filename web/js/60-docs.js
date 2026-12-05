@@ -971,8 +971,9 @@ async function openDoc(id, opts) {
             clearInterval(iv)
             if (n !== openN || !ytext) return
             if (!synced || pend === ytext.toString()) { localStorage.removeItem('typst-pending-' + id); return } // live WS sync already has it
-            toast(t('docs.stashFound'), () => { // opt-in: others may have edited since, never overwrite silently
-              if (n !== openN || !ytext) return
+            toast(t('docs.stashFound'), async () => { // opt-in: others may have edited since, never overwrite silently
+              if (n === openN && activeFile && !await switchTab('')) return // the stash is the document text: only into its own editor
+              if (n !== openN || !ytext || activeFile || window.changeSession || window.suggestionDraft) return
               localStorage.removeItem('typst-pending-' + id)
               setYText(pend); setT(pend); shadow = pend; reanchor(); gutter(); refreshHl(); queueSave(); queueRender(); paintOutline()
               toast(t('docs.stashRestored'))
@@ -1017,12 +1018,14 @@ async function saveNow(force, auto) {
   if (!docId || docRole === 'reviewer' || !ytext) return
   if (!wsLive() || navigator.onLine === false) { $('save').textContent = t('docs.offlineRetry'); return } // Yjs owns the document text: no REST off the sync path (forked text doubled on reconnect), quiet even when explicit
   if (auto) { if (!window.suggestionDraft) $('save').textContent = t('docs.saved'); paintConn(); return } // reconnect won the race: Yjs has it, no REST; draft must not claim 'saved'
-  try { await api('POST', `/api/docs/${docId}/save`, { content: ytext.toString(), ...(force ? { force: true } : {}) }); $('save').textContent = t('docs.saved') }
+  const doc = docId, p = prov, here = () => docId === doc && prov === p && !activeFile && !tplName && !window.changeSession && !window.suggestionDraft // the answer and any retry belong to this document, room and editing mode only (in a draft saveNow would submit it)
+  try { await api('POST', `/api/docs/${doc}/save`, { content: ytext.toString(), ...(force ? { force: true } : {}) }); if (here()) $('save').textContent = t('docs.saved') }
   catch (e) {
-    if (e.status === 409 && !force && prov && prov.wsconnected && synced) return saveNow(true, auto) // live: Y state already merges everyone's edits, safe to overwrite
+    if (!here()) return // another document is open now: its status line and a Force Save are not this one's
     $('save').textContent = saveErr(e)
     if (auto && (navigator.onLine === false || !wsLive())) return // quiet: status line already says it, no toast spam
-    if (e.status === 409 && !force) toast(t('docs.saveConflict'), () => saveNow(true), t('docs.forceSave'))
-    else toast(t('docs.saveFail', { msg: e.message }), () => saveNow(force), t('common.retry'))
+    const retry = f => () => { if (here()) saveNow(f) }
+    if (e.status === 409 && !force) toast(t('docs.saveConflict'), retry(true), t('docs.forceSave'))
+    else toast(t('docs.saveFail', { msg: e.message }), retry(force), t('common.retry'))
   }
 }

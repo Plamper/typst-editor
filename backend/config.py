@@ -112,13 +112,20 @@ def _raw() -> dict:
     except OSError:
         mt = -1.0
     if not _HAVE_RAW or mt != _MTIME:
+        # A broken edit must not reset settings like DISABLE_PASSWORD_LOGIN to their
+        # defaults: a reload keeps the last valid config, startup refuses an invalid one.
         try:
             with open(CONFIG_PATH, "rb") as f:
                 raw = tomllib.load(f)
-        except Exception:
-            raw = {}
-        if not isinstance(raw, dict):
-            raw = {}
+        except FileNotFoundError:
+            if _RAW:
+                log.warning("config.toml vanished, keeping the last valid config")
+            raw = _RAW
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+            if not _HAVE_RAW:
+                raise RuntimeError(f"config.toml is invalid: {e}") from e
+            log.warning("config.toml is invalid, keeping the last valid config: %s", e)
+            raw = _RAW
         _RAW, _MTIME, _HAVE_RAW = raw, mt, True
     return _RAW
 

@@ -442,14 +442,15 @@ async function pvFilesOnce() { // file list + bytes + bib keys (no compiler mapp
         await new Promise(resolve => setTimeout(resolve, 500)) // one retry for network/server failures, never loop on denied/missing files
         if (myDoc !== docId || epoch !== openN) return
       }
-      if (myDoc !== docId) return // next doc: drop, never fill its cache
+      if (myDoc !== docId || epoch !== openN) return // next doc: drop, never fill its cache (nor evict from its list)
       if (!rr.ok) {
         const message = t('preview.fileLoadFailed', { name: f.path, status: rr.status })
         throw Object.assign(new Error(message), { status: rr.status, fileName: f.path, diags: [{ severity: 'error', message }] }) // never compile with a missing or outdated input
       }
       const bytes = new Uint8Array(await rr.arrayBuffer())
       if (myDoc !== docId || epoch !== openN) return
-      if (f.path === activeFile && tabDirty) return // server bytes must not replace the live draft
+      const now = fileCache.get(f.path)
+      if (now && now !== c || f.path === activeFile && tabDirty) return // server bytes must not replace the live draft, nor bytes written while this fetch ran
       fileCache.set(f.path, { version: f.version, bytes })
       // All current inputs must survive until compilation; prune removed files below.
     }

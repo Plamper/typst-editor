@@ -632,3 +632,21 @@ def test_related_acceptance_can_update_references_inside_a_renamed_document(c, f
     resources = resources_of(c, project)
     assert next(f for f in resources if f["name"] == "new.typ")["content"] == "#let value = 1"
     assert accept(c, project, partial).status_code == 200
+
+
+def test_two_spellings_of_one_file_are_one_proposal_file(c):
+    project, _ = setup(c)
+    files = [{"kind": "file", "path": name, "action": "add", "content": "x"} for name in ("\u00c4.typ", "A\u0308.typ")]
+    r = c.post(f"/api/projects/{project}/proposals", json={"title": "Twice", "files": files})
+    assert r.status_code == 400 and "Duplicate" in r.text
+    package = submit(c, project, files[1:])
+    assert package["files"][0]["path"] == "\u00c4.typ"
+
+
+def test_accepting_an_insertion_already_made_by_hand_never_doubles_it(c):
+    project, document = setup(c, "intro\n")
+    package = submit(c, project, [{"kind": "document", "doc_id": document, "action": "modify", "base": "intro\n", "content": "intro more\n",
+                                   "changes": [{"old_string": "intro", "new_string": "intro more"}]}])
+    assert c.post(f"/api/docs/{document}/save", json={"content": "intro more\nnew line\n"}).status_code == 200
+    assert accept(c, project, package).status_code == 409
+    assert c.get(f"/api/docs/{document}").json()["content"] == "intro more\nnew line\n"

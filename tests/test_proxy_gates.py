@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import register_user
+from starlette.datastructures import Headers
 
 import backend.main as main
 from backend import config
@@ -16,7 +17,8 @@ from backend import config
 
 def _stub_req(peer="testclient", xff="", proto="http", scheme="http"):
     return SimpleNamespace(
-        headers={"x-forwarded-for": xff, "x-forwarded-proto": proto},
+        headers=Headers({"x-forwarded-for": xff, "x-forwarded-proto": proto}) if isinstance(xff, str) else
+        Headers(raw=[(b"x-forwarded-for", v.encode()) for v in xff] + [(b"x-forwarded-proto", proto.encode())]),
         client=SimpleNamespace(host=peer) if peer is not None else None,
         url=SimpleNamespace(scheme=scheme),
     )
@@ -84,7 +86,10 @@ def test_client_ip_ignores_spoofed_xff_by_default(c):
 
 def test_client_ip_trusted_peer_uses_xff(monkeypatch):
     monkeypatch.setenv("TRUST_PROXY", "true")
-    assert main.client_ip(_stub_req(peer="127.0.0.1", xff="9.9.9.9, 10.0.0.1")) == "9.9.9.9"
+    assert main.client_ip(_stub_req(peer="127.0.0.1", xff="9.9.9.9")) == "9.9.9.9"
+    # the client can prepend anything; the hop the trusted proxy appended wins
+    assert main.client_ip(_stub_req(peer="127.0.0.1", xff="1.2.3.4, 9.9.9.9")) == "9.9.9.9"
+    assert main.client_ip(_stub_req(peer="127.0.0.1", xff="1.2.3.4, 9.9.9.9, 127.0.0.1")) == "9.9.9.9"
 
 
 def test_client_ip_untrusted_peer_ignores_xff(monkeypatch):
@@ -119,3 +124,9 @@ def test_ratelimit_buckets_peer_not_spoofed_xff(c, monkeypatch):
     r = c.post("/api/login", json={"username": "ghostX", "password": "wrongpass1"},
                headers={"x-forwarded-for": "10.9.9.9"})
     assert r.status_code == 429, r.text  # pre-fix: 401 (fresh spoofed bucket)
+
+
+def test_client_ip_reads_every_forwarded_for_field(monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY", "true")
+    # the client sent one field, the trusted proxy appended its hop as a second field
+    assert main.client_ip(_stub_req(peer="127.0.0.1", xff=["1.2.3.4", "9.9.9.9"])) == "9.9.9.9"

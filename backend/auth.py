@@ -430,9 +430,7 @@ def delete_session(token: str) -> None:
     con = db.connect()
     try:
         con.execute("DELETE FROM sessions WHERE token_hash=?", (sha(token),))
-        con.commit()
-    except Exception as e:
-        log.warning("delete_session failed: %s", e)
+        con.commit()  # failures propagate: a logout must not report success while the session lives on
     finally:
         try:
             con.close()

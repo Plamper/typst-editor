@@ -114,7 +114,7 @@ def test_project_export_and_duplicate_use_the_project_tree(c):
 
     pid, did = setup_project(c)
     c.post("/api/templates", json={"name": "layout.typ", "content": "Private changed"})
-    _, files, _ = _collect_export_source(did)
+    _, files, _ = _collect_export_source(did, "alice")
     assert dict(files)["layout.typ"] == b"Owner layout"
     duplicate = c.post(f"/api/docs/{did}/duplicate")
     assert duplicate.status_code == 200, duplicate.text
@@ -240,3 +240,14 @@ def test_project_file_returns_normalized_name(c):
     assert response.status_code == 200, response.text
     assert response.json()["path"] == "\u00c4nderungen.typ"
     assert _paths(c, project) == ["\u00c4nderungen.typ"]
+
+
+def test_editor_document_never_publishes_owner_private_templates(c):
+    pid, _ = setup_project(c)
+    register_user(c, "bob")
+    login(c, "alice")
+    assert c.post(f"/api/projects/{pid}/members", json={"username": "bob", "role": "editor"}).status_code == 200
+    login(c, "bob")
+    r = c.post(f"/api/projects/{pid}/docs", json={"title": "Probe", "content": '#include "private.typ"'})
+    assert r.status_code == 200, r.text
+    assert _paths(c, pid) == ["layout.typ"]

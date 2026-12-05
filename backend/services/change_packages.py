@@ -114,6 +114,8 @@ def validate_file(file: dict) -> None:
         raise HTTPException(400, "Invalid file action")
     if file["kind"] != "document" and not file["path"]:
         raise HTTPException(400, "Missing file path")
+    if file["kind"] == "file":  # the canonical spelling: two spellings of one file must not become two proposal files or rows
+        file["path"] = project_files.clean(file["path"], new=file["action"] == "add")
     if file["kind"] == "document" and file["action"] in ("add", "rename"):
         title = file.get("target", "")
         if not title.strip() or title != title.strip() or len(title) > TITLE_MAX or "/" in title:
@@ -141,7 +143,7 @@ def validate_file(file: dict) -> None:
     if file["action"] != "delete" and file.get("content") is None:
         raise HTTPException(400, "Missing proposed content")
     if file["action"] == "rename" and file["kind"] != "document":
-        project_files.clean(file.get("target", ""))
+        file["target"] = project_files.clean(file.get("target", ""))
 
 
 # Per package row `s`: pending comment changes, and whether anything is left to review
@@ -260,10 +262,10 @@ def save(user: str, project: str, title: str, files: list[dict], package: str = 
                     file["initial_content"] = file.get("content")
                 if file["kind"] == "document" and file["action"] == "add" and not file.get("doc_id"):
                     file["doc_id"] = db.new_id("d_")
+                validate_file(file)
                 if key(file) in identities:
                     raise HTTPException(400, "Duplicate proposal file")
                 identities.add(key(file))
-                validate_file(file)
                 check_mirror(con, project, file)
                 original = snapshot(con, project, file)
                 if file["kind"] == "document" and file["action"] == "rename":
@@ -520,9 +522,13 @@ def accept(
             con.close()
         documents = sorted({f["doc_id"] for f in preliminary["files"] if f.get("doc_id")})
         locks.enter_context(project_files.lock(project))
+        pinned: dict[str, dict] = {}  # the rooms the transaction below reads and writes: pinned, never looked up again inside it
         for document in documents:
             if any(f["kind"] == "document" and f.get("doc_id") == document and f["action"] != "add" for f in preliminary["files"]):
-                locks.enter_context(sync._doc_lock(sync.room(document)))
+                live = pinned[document] = sync.room(document, pin=True)
+                locks.callback(sync._unpin, live)
+                locks.enter_context(sync._save_lock(live))  # a flush snapshot taken before this commit must not land after it
+                locks.enter_context(sync._doc_lock(live))
         try:
             with db.tx() as con:
                 projects.require(con, project, user, edit=True)
@@ -593,6 +599,8 @@ def accept(
                             selected = [c for c in file["changes"] if selected_ids is None or c["id"] in selected_ids]
                             if not selected:
                                 raise HTTPException(409, "Change is no longer pending")
+                            if current != file.get("base") and any(c["old_string"] in c["new_string"] and (current or "").count(c["new_string"]) > file["base"].count(c["new_string"]) for c in selected):
+                                raise HTTPException(409, "Original passage changed; insertion already applied")  # made by hand meanwhile: accepting would insert it twice
                             if current == file.get("base") or not file_id:
                                 # Exact re-match or a whole-package accept that
                                 # still gives all-or-nothing: a drifted old_string
@@ -690,14 +698,14 @@ def accept(
                             con.execute("UPDATE docs SET title=?,folder=? WHERE id=?", (name, folder, file["doc_id"]))
                         if file["action"] == "delete":
                             con.execute("UPDATE docs SET content=?,yjs=?,trashed=1,updated_at=? WHERE id=?",
-                                        (original or '', sync.room(file['doc_id'])['doc'].get_update(), db.now_iso(), file['doc_id']))
+                                        (original or '', pinned[file['doc_id']]['doc'].get_update(), db.now_iso(), file['doc_id']))
                             deleted_documents.append(file['doc_id'])
                             continue
                         if len((content or "").encode()) > MAX_TXT:
                             raise HTTPException(413, "Document too large")
                         if file["doc_id"] not in doc_before:
                             doc_before[file["doc_id"]] = original or ""
-                        room = sync.room(file["doc_id"])
+                        room = pinned[file["doc_id"]]
                         trial: Doc = Doc()
                         trial.apply_update(room["doc"].get_update())
                         text = trial.get("typst", type=Text)
