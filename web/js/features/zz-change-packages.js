@@ -930,7 +930,11 @@ paintSuggestionControls = () => {
 const sessionOriginalSwitchTab = switchTab
 switchTab = async (name, nosave, preserveView = false) => {
   const s = window.changeSession
-  if (!s) return sessionOriginalSwitchTab(name, nosave, preserveView)
+  if (!s) {
+    const switched = await sessionOriginalSwitchTab(name, nosave, preserveView)
+    if (switched && window.changeSession) { closeFileLive(); await sessionActivate(preserveView); paintTabs() } // a session started during the switch: the new tab edits through it, not its live room
+    return switched
+  }
   if (s.busy) return false
   if (name?.startsWith('@doc/')) {
     const entry = projectTabEntry(name)
@@ -947,7 +951,7 @@ switchTab = async (name, nosave, preserveView = false) => {
 }
 const sessionOriginalOpenDoc = openDoc
 let sessionNav = 0 // the latest click wins, not the fastest preflight
-openDoc = async id => {
+openDoc = async (id, opts) => {
   const s = window.changeSession, my = ++sessionNav
   if (s) {
     if (s.busy) return
@@ -955,7 +959,7 @@ openDoc = async id => {
     if (my !== sessionNav || window.changeSession !== s) return
     if (target.project_id !== s.project && (!await endChangeSession() || my !== sessionNav)) return
   }
-  await sessionOriginalOpenDoc(id)
+  await sessionOriginalOpenDoc(id, opts)
   if (window.changeSession) await sessionActivate()
 }
 const sessionOriginalOpenTpl = openTpl

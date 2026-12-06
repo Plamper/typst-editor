@@ -315,9 +315,10 @@ function docRow(x, shared, bare) { // row: click opens, duplicate, trash (own), 
   div.appendChild(searchTextEl('t', shared && !bare ? t('docs.sharedRow', { owner: x.owner, title: x.title }) : x.title))
   const roleName = ({ owner: t('common.roleOwner'), editor: t('common.roleEditor'), reviewer: t('common.roleReviewer') })[x.role] || x.role
   div.title = shared ? t('docs.sharedTitle', { owner: x.owner, title: x.title, role: roleName }) : x.title
-  const open = () => {
+  const open = async () => {
     const q = searchFindQ('d:' + x.id)
-    return openDoc(x.id).then(() => { if (q && docId === x.id) findWith(q) })
+    if (x.id !== docId || activeFile || tplName || openingDoc) await openDoc(x.id) // the shown text stays: a reopen would drop its live room and a suggestion session being started
+    if (q && docId === x.id) findWith(q)
   }
   div.onclick = open
   kb(div, open) // keyboard: Enter/Space opens
@@ -749,7 +750,7 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   scrollRestore = null
   try { if (docId && ytext && docRole !== 'reviewer' && !openedTrashed && (!wsLive() || !synced)) { const c = ytext.toString(); if (c) lsSet('typst-pending-' + docId, JSON.stringify({ t: Date.now(), c })) } } catch (e) {} // offline/unsynced main: Yjs dies with the provider, stash offers restore on reopen (openDoc drops it silently if converged)
   if (window.suggestionDraft && !stopSuggestionDraft(false)) stopSuggestionDraft()
-  ++renderN; ++tabSeq; clearTimeout(renderT); clearTimeout(syncT); syncT = 0
+  ++renderN; ++tabSeq; clearTimeout(renderT); window.__pvQueued = false; clearTimeout(syncT); syncT = 0
   pvObs?.disconnect(); pvObs = null; pvSlots = []; pvTexts = []; pvTextDone = []; pvPageSize = null; pvLinks = []; pvOutline = []; pvOutlineGen = -1 // old PDF layer must never badge/link the next doc
   if (window.Present?.isOn()) window.Present.exit()
   openedTrashed = false
@@ -896,7 +897,7 @@ async function goHome() { // header home button: same guards as opening another 
 window.goHome = goHome
 async function openDoc(id, opts) {
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return
-  const n = ++openN
+  const n = ++openN, tabAt = tabSeq
   openingDoc = true
   try {
     if (!(await flushTpl())) return // dirty resource first: failed save keeps the old view, edits preserved
@@ -905,6 +906,7 @@ async function openDoc(id, opts) {
     try { d = await api('GET', `/api/docs/${id}`) }
     catch (e) { toast(e.message); sidebar(); return }
     if (n !== openN) return // stale: newer openDoc already running
+    if (docId === id && tabSeq !== tabAt) return // a tab clicked meanwhile wins over reopening the shown document
     if (tplDirty || tabDirty) return // input while loading: keep the unsaved buffer
     autoCloseDrawer()
     leaveDoc()

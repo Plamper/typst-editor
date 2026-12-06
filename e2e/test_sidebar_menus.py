@@ -2,7 +2,7 @@
 import io
 import zipfile
 
-from helpers import create_doc, file_paths, put_file, register
+from helpers import create_doc, file_paths, hover_click, put_file, register
 from playwright.sync_api import expect
 
 
@@ -256,8 +256,7 @@ def test_folder_module_submenu_skips_the_type_picker(page):
 def test_module_suggestion_selects_only_the_name(page):
     register(page, "e2e_mod_suggest")
     head = page.locator("#tplH")
-    head.hover()
-    head.locator("button.mini").click()
+    hover_click(head, head.locator("button.mini"))
     page.locator("#menu button").filter(has_text="Typst").first.click()
 
     inp = page.locator("#tpls input.renameInput")

@@ -12,8 +12,14 @@ _IMPORT_DATA = tempfile.TemporaryDirectory(prefix="typst-tests-")
 os.environ.setdefault("DATA_DIR", _IMPORT_DATA.name)
 
 import backend.main as main  # noqa: E402
-from backend import db, deps, ratelimit, sync  # noqa: E402
+from backend import auth, db, deps, ratelimit, sync  # noqa: E402
 from backend.services import fonts as fonts_svc  # noqa: E402
+
+# 600k PBKDF2 rounds cost ~0.3s per register/login and dominated the suite;
+# the round-count tests restore PROD_ROUNDS themselves.
+PROD_ROUNDS = auth.CURRENT_ROUNDS
+auth.CURRENT_ROUNDS = 10_000
+auth.DUMMY_HASH = auth.DUMMY_HASH.replace(str(PROD_ROUNDS), "10000", 1)
 
 
 def pytest_sessionstart(session):

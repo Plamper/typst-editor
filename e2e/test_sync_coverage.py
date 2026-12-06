@@ -6,7 +6,7 @@ der Toolchain soll hier laut scheitern, nicht still falsch klicken.
 """
 import re
 
-from helpers import create_doc, register, type_source
+from helpers import create_doc, preview_click, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -82,7 +82,6 @@ def _fill(page, source):
 def _ready(page):
     expect(page.locator("#preview .pvPage[data-done] canvas").first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     expect(page.locator("#preview .pvPage")).to_have_count(1, timeout=PREVIEW_TIMEOUT)
-    page.wait_for_timeout(700)
 
 
 def _open(page, slug, title, source):
@@ -92,32 +91,8 @@ def _open(page, slug, title, source):
     _ready(page)
 
 
-def _settle(page):
-    page.wait_for_function(
-        """() => new Promise(done => {
-          const pv = document.getElementById('preview')
-          let last = pv.scrollTop, calm = 0
-          const tick = () => {
-            if (Math.abs(pv.scrollTop - last) < 0.5) calm++
-            else calm = 0
-            last = pv.scrollTop
-            if (calm >= 3) done(true)
-            else setTimeout(tick, 80)
-          }
-          tick()
-        })""",
-        timeout=10_000,
-    )
-
-
 def _click(page, fx, fy):
-    _settle(page)  # a link jump or follow scroll must stop before the box is measured
-    slot = page.locator('#preview .pvPage[data-page="1"]')
-    slot.scroll_into_view_if_needed()
-    box = slot.locator("canvas").bounding_box()  # re-read: an earlier jump may have scrolled the preview
-    assert box
-    page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
-    page.wait_for_timeout(450)
+    preview_click(page, 1, fx, fy, timeout=PREVIEW_TIMEOUT)
 
 
 def _pos(page):

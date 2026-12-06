@@ -143,7 +143,7 @@ function renderContext() {
     t: key => key, toast() {}, el: () => el(), noteCompiler() {},
     renderN: 0, shownN: 0, pvMetaGen: 0, oldPdf: null, pvSlots: [], pvJobN: 0,
     cmpWarns: [], lastInfra: false, errLines: [], errKey: '', lastErrToast: '',
-    docId: 'doc', tplName: '', openN: 1, activeFile: '', shadow: '', fileCache: new Map(),
+    docId: 'doc', tplName: '', openN: 1, activeFile: '', shadow: '', fileCache: new Map(), synced: true, openedTrashed: false,
     getT: () => 'main', pvWorkerFail: false, pvWorkerOk: true, pvEnsureWorker: () => true,
     pvBar() {}, pvFiles: async () => ({ sig: 'sig' }), docMain: () => '/__doc__.typ',
     collectRenderFonts: async () => ({ fontSig: '|', serverFonts: [], projectFonts: [] }),
@@ -208,6 +208,25 @@ test('a render that lost the screen releases its pdf, the shown one stays', asyn
   assert.equal(env.c.shownN, 2)
   assert.equal(env.previewEl.children.length, 1)
   assert.equal(env.c.__errors, 0)
+  await Promise.all([one, two])
+})
+
+test('a render of the buffer before the first live sync never uses up the saved scroll spot', async () => {
+  const env = renderContext()
+  let applied = 0
+  env.c.scrollApplyPreview = () => { applied++ }
+  env.c.synced = false
+  const one = env.render()
+  await env.queued(1)
+  env.c.synced = true // the sync lands while the empty buffer still compiles
+  env.resolve(1, 'pdf1')
+  await env.wait(() => env.c.shownN === 1)
+  assert.equal(applied, 0)
+  const two = env.render()
+  await env.queued(2)
+  env.resolve(2, 'pdf2')
+  await env.wait(() => env.c.shownN === 2)
+  assert.equal(applied, 1)
   await Promise.all([one, two])
 })
 

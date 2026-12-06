@@ -28,5 +28,7 @@ Remove rows that do not apply. Keep the Total row.
 
 - [ ] `make check` passes (lint, types, i18n, tests)
 - [ ] Tests added or updated for behaviour changes
+- [ ] Each new test is on the cheapest layer that catches the bug (unit before e2e)
+- [ ] New or changed e2e tests passed 16 parallel runs and wait for conditions, not fixed time (CONTRIBUTING.md, Tests)
 - [ ] Database changes are a new append-only migration
 - [ ] Docs/README updated if needed

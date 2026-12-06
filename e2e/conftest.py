@@ -83,8 +83,11 @@ def base_url(tmp_path_factory):
     # write and the server hangs (late-test page.goto timeouts). A file
     # never blocks and keeps the log for the failure tail below.
     logf = open(_SERVER_LOG_PATH, "wb")
+    # 600k PBKDF2 rounds cost ~0.3s per register/login; the browser suite tests no hashing.
+    boot = ("import uvicorn, backend.auth as a; a.CURRENT_ROUNDS = 10_000; "
+            f"uvicorn.run('backend.main:app', host='127.0.0.1', port={port})")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        [sys.executable, "-c", boot],
         cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT,
     )
     url = f"http://127.0.0.1:{port}"

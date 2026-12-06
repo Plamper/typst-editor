@@ -11,16 +11,17 @@ test('boot reopens the document of this tab only when it is still visible to the
   const cases = [
     [{ user: 'alice', id: 'd1' }, '', ['d1']],
     [{ user: 'alice', id: 'd1' }, 'other', []], // a navigation already started
+    [{ user: 'alice', id: 'd1' }, '', [], true], // a click is still opening a document
     [{ user: 'bob', id: 'd1' }, '', []], // another account signed in in this tab
     [{ user: 'alice', id: 'gone' }, '', []], // deleted or unshared meanwhile
     [null, '', []], // new tab: start page
   ]
-  for (const [bootDoc, docId, want] of cases) {
+  for (const [bootDoc, docId, want, openingDoc = false] of cases) {
     const opened = []
     const context = vm.createContext({
       api: async () => ({ user: 'alice' }), loadSpell() {}, paintMe() {},
       $: () => ({ style: {}, classList: { add() {} } }), cm: { measure() {} },
-      bootDoc, docId, tplName: '', URLSearchParams, location: { search: '' },
+      bootDoc, docId, openingDoc, tplName: '', URLSearchParams, location: { search: '' },
       sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {}, checkJoin: async () => false,
       lastOwn: [{ id: 'd0' }], lastShared: [{ id: 'd1' }], openDoc: id => opened.push(id),
       console,
@@ -41,7 +42,7 @@ test('boot exchanges a URL token and reports an invalid one after the session ch
     $: id => nodes[id] || { style: {}, classList: { add() {} } }, cm: { measure() {} },
     sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {},
     checkJoin: async () => false, lastOwn: [], lastShared: [], openDoc() {},
-    bootDoc: null, docId: '', tplName: '', URLSearchParams, location: { search: '', hash: '' }, console,
+    bootDoc: null, docId: '', openingDoc: false, tplName: '', URLSearchParams, location: { search: '', hash: '' }, console,
     hadOidcErr: false, hadInvite: false, t: k => k, loadAuthConfig: async () => {},
     ...extra,
   })
@@ -203,7 +204,7 @@ test('a legacy ?token= login link leaves the address bar after the exchange', as
   const context = vm.createContext({
     api: async () => ({ user: 'alice' }), loadSpell() {}, paintMe() {}, $: () => ({ style: {}, classList: { add() {} } }), cm: { measure() {} },
     sidebar: async () => {}, watchSidebar() {}, loadInbox: async () => {}, loadServerFonts: async () => {}, loadTpl: async () => {},
-    checkJoin: async () => false, lastOwn: [], lastShared: [], openDoc() {}, bootDoc: null, docId: '', tplName: '', URLSearchParams, console,
+    checkJoin: async () => false, lastOwn: [], lastShared: [], openDoc() {}, bootDoc: null, docId: '', openingDoc: false, tplName: '', URLSearchParams, console,
     location: { pathname: '/', search: '?token=tpl_abc&x=1', hash: '' }, history: { replaceState(_s, _t, url) { replaced = url } },
   })
   await vm.runInContext(restore, context)

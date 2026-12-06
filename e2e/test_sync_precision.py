@@ -3,7 +3,7 @@ import re
 import struct
 import zlib
 
-from helpers import create_doc, put_file, put_source, register
+from helpers import create_doc, preview_click, put_file, put_source, register, still
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -135,25 +135,14 @@ def _setup(page, slug, title, source, pages=PAGES, headings=2, resources=True, e
     return doc
 
 
-def _click(page, page_no, fx, fy):
-    page.evaluate("""([n, fy]) => {
-      const pv = document.getElementById('preview'), s = pv.querySelector('.pvPage[data-page="' + n + '"]')
-      const sr = s.getBoundingClientRect(), pr = pv.getBoundingClientRect()
-      pv.scrollTop += sr.top - pr.top + sr.height * fy - pv.clientHeight / 2
-    }""", [page_no, fy])
-    page.wait_for_timeout(400)
-    canvas = page.locator(f'#preview .pvPage[data-page="{page_no}"] canvas')
-    box = canvas.bounding_box()
-    assert box, f'page {page_no} has no box'
-    page.mouse.click(box['x'] + box['width'] * fx, box['y'] + box['height'] * fy)
-    page.wait_for_timeout(700)
+_click = preview_click
 
 
 def _project(page, title):
     return next(d for d in page.request.get('/api/docs').json()['own'] if d['title'] == title)
 
 
-def test_text_object_clicks_hit_the_exact_source_line_and_letter(page):
+def test_text_and_image_clicks_hit_the_exact_source_line_and_letter(page):
     _setup(page, 'e2e_sync_exact', 'Exact sync doc', MAIN)
 
     _click(page, 1, 0.41, 0.108)  # ORANGE in the prose line
@@ -177,10 +166,7 @@ def test_text_object_clicks_hit_the_exact_source_line_and_letter(page):
     assert _line(page) == 24, _line(page)
     assert 20 <= _col(page) <= 22 and LINES[23][_col(page)] in 'int', _col(page)
 
-def test_a_click_on_an_image_lands_on_its_image_call(page):
-    _setup(page, 'e2e_sync_image_click', 'Image click doc', MAIN)
-
-    _click(page, 2, 0.287, 0.128)  # the image-only page
+    _click(page, 2, 0.287, 0.128)  # the image-only page: the image call
     assert _line(page) == 11 and _col(page) == 0
 
     _click(page, 6, 0.22, 0.157)  # image inside the included file
@@ -192,7 +178,6 @@ def test_a_click_in_blank_space_reaches_the_section_start(page):
 
     page.click('#cm .cm-content')
     page.keyboard.press('ControlOrMeta+Home')
-    page.wait_for_timeout(700)
     _click(page, 2, 0.5, 0.5)  # empty page between Alpha and Beta
     assert _line(page) == 3, _line(page)  # section start, not the page ratio
 
@@ -201,15 +186,12 @@ def test_cursor_on_an_image_line_shows_its_page(page):
 
     page.click('#cm .cm-content')
     page.keyboard.press('ControlOrMeta+Home')
-    page.wait_for_timeout(700)
     for _ in range(20):  # wrapped lines may need more than 10 steps
         if _line(page) >= 11:
             break
         page.keyboard.press('ArrowDown')
-        page.wait_for_timeout(60)
     assert _line(page) == 11, _line(page)
-    page.wait_for_timeout(900)
-    assert page.evaluate(PAGE_IN_VIEW, 2), 'cursor on the image line did not show its page'
+    page.wait_for_function(PAGE_IN_VIEW, arg=2, timeout=10_000)  # the cursor on the image line shows its page
 
 def test_a_textless_page_scrolls_the_editor_to_its_line(page):
     register(page, 'e2e_sync_textless')
@@ -223,18 +205,16 @@ def test_a_textless_page_scrolls_the_editor_to_its_line(page):
     page.locator('aside .doc.sub', has_text='Textless page doc').first.click()
     put_source(page, source)
     expect(page.locator('#preview .pvPage[data-done] canvas').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
-    page.wait_for_timeout(1500)
+    page.wait_for_function("() => document.querySelectorAll('#preview .pvPage').length >= 3", timeout=PREVIEW_TIMEOUT)
 
     pages = page.locator('#preview .pvPage').count()
-    assert pages >= 3, pages
     page.click('#cm .cm-content')
     page.keyboard.press('ControlOrMeta+Home')
-    page.wait_for_timeout(700)
+    still(page, '#cm .cm-scroller')
+    still(page)  # the cursor's preview jump to page 1 must end before the reader scrolls
     before = page.evaluate("() => document.querySelector('#cm .cm-scroller').scrollTop")
 
     slot = page.locator(f'#preview .pvPage[data-page="{pages - 1}"]')  # image page: tail page minus one
     slot.scroll_into_view_if_needed()
-    page.wait_for_timeout(1500)  # reader scroll -> follow estimate
-    after = page.evaluate("() => document.querySelector('#cm .cm-scroller').scrollTop")
-    assert after > before + 200, f'textless page did not move the editor: {before} -> {after}'
+    page.wait_for_function("b => document.querySelector('#cm .cm-scroller').scrollTop > b + 200", arg=before, timeout=10_000)  # reader scroll -> follow estimate
     assert page.evaluate(PAGE_IN_VIEW, pages - 1)

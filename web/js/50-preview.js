@@ -399,7 +399,8 @@ setInterval(() => { // watchdog: dead render (init race, dropped retry) heals it
   if (docId && !tplName && lastInfra && !$('preview').querySelector('.pvPage[data-done], canvas')) render()
 }, 3000)
 const fileCache = new Map() // project path -> {version, bytes}: reload only on change
-function queueRender() { clearTimeout(renderT); renderT = setTimeout(render, RENDER_MS) } // fixed 300ms compile debounce
+function queueRender() { clearTimeout(renderT); window.__pvQueued = true; renderT = setTimeout(render, RENDER_MS) } // fixed 300ms compile debounce
+window.__pvIdle = () => !window.__pvQueued && !window.__pvRenders // test hook: no compile queued or running, so pages, text index and links stay put
 async function pvFiles() { // stale list after a co-editor deleted a file: refresh once, then compile without it
   try { return await pvFilesOnce() } catch (e) {
     if (!e || e.status !== 404) throw e
@@ -522,6 +523,10 @@ function pvMetaClaim(id) { // the shared page state can only be taken by a resul
   return true
 }
 async function render() {
+  window.__pvQueued = false; window.__pvRenders = (window.__pvRenders || 0) + 1
+  try { return await renderNow() } finally { window.__pvRenders-- }
+}
+async function renderNow() {
   const id = ++renderN, preview = $('preview'), myDoc = docId, myTplName = tplName, myEpoch = openN
   if (!myDoc || myTplName) return
   pvBar() // zoom pill extras once (needs consts from later files)
@@ -532,6 +537,7 @@ async function render() {
   let wDiags = null, doc = null // worker diags of this render: empty-pdf failures tag along (compile resolves, pdf.js throws)
   try {
     const main = window.changeSession ? sessionMainText() : activeFile ? shadow : getT() // file tab: preview still compiles the document text
+    const settled = synced || openedTrashed // before the first live sync the buffer is empty: its one blank page must not use up the saved scroll spot
     const pf = await pvFiles()
     if (!pf) { if (myEpoch === openN && myDoc === docId) queueRender(); return } // a resource poll superseded the list load: retry, no other render would
     if (pvStale(id, myDoc, myTplName)) return // stale: skip wasted compile
@@ -586,7 +592,7 @@ async function render() {
     try { oldPdf?.destroy() } catch (e) {} // only the document that was really on screen may be released here
     oldPdf = doc
     pvAnchorBack(preview, anchor)
-    scrollApplyPreview() // first render of a reopened doc: back to its saved page + offset
+    if (settled) scrollApplyPreview() // first render of a reopened doc: back to its saved page + offset
     pvWatch(doc, id, myDoc, myTplName) // visible pages (+ buffer) rasterize, far ones evict
     pvTextAll(doc, id, myDoc, myTplName) // text index for every page: sync works past the visible window
     pvLoadOutline(doc, id).catch(() => {}) // badges keep the last outline until the new one is ready
@@ -1071,8 +1077,9 @@ if (pvBox0 && pvBox0.addEventListener) pvBox0.addEventListener('click', e => { /
   const L = pi >= 0 ? (pvLinks[pi] || [])[+a.dataset.pvLink] : null
   if (!L || !L.dest) return
   pvGotoTarget(L.dest)
-  pvSyncDest(L.dest) // follow mode: the editor moves to the same destination
+  pvSyncDest(L.dest).finally(pvClicked) // follow mode: the editor moves to the same destination
 })
+function pvClicked() { window.__pvClicks = (window.__pvClicks || 0) + 1 } // test hook: a preview click or link jump finished moving the cursor
 async function pvTextAll(doc, id, myDoc, myTplName) { // every page gets anchors + links: sync works past the visible window
   try {
     for (let p = 1; p <= pvTexts.length; p++) {
@@ -1189,7 +1196,7 @@ function scrollApplyPreview() { // page + offset survive new page sizes and zoom
 }
 
 async function renderDirect(id, preview) { // fallback: no worker (exotic browser, blocked bundle) — same output, main thread
-  let cmp = null // single compile: error path reuses its diagnostics (no second compile)
+  let cmp = null, settled = false // single compile: error path reuses its diagnostics (no second compile)
   const myDoc = docId, myTplName = tplName
   if (!myDoc || myTplName) return
   if (!typstReady()) { noteCompiler(preview); lastInfra = true; ensureTypst().then(() => { if (docId) render() }).catch(() => {}); return } // loads in background, renders after
@@ -1204,6 +1211,7 @@ async function renderDirect(id, preview) { // fallback: no worker (exotic browse
     renderDirect.tail = new Promise(r => { release = r })
     await prev
     try {
+      settled = synced || openedTrashed
       await shadowAll(window.changeSession ? sessionMainText() : activeFile ? shadow : getT()) // file tab: preview still compiles the document text
       if (pvStale(id, myDoc, myTplName)) return // stale: skip wasted full compile
       const compiler = await $typst.getCompiler()
@@ -1243,7 +1251,7 @@ async function renderDirect(id, preview) { // fallback: no worker (exotic browse
     try { pvTextDone = texts.map(() => true) } catch (e) {}
     preview.scrollTop = st
     pvSelfWrite(preview)
-    scrollApplyPreview() // fallback render of a reopened doc: back to its saved page + offset
+    if (settled) scrollApplyPreview() // fallback render of a reopened doc: back to its saved page + offset
     pvLoadOutline(doc, id).catch(() => {}) // badges keep the last outline until the new one is ready
     clearErr() // running again: clear marks
     lastInfra = false

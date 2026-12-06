@@ -843,17 +843,17 @@ try { $('preview').addEventListener('scroll', () => { // reader scroll: the edit
   leadBy('pv')
   queueLinkEd()
 }, { passive: true }) } catch (e) {}
-$('preview').addEventListener('click', async e => { // preview -> editor: the word, formula or picture under the click, free space takes the nearest line
-  if (e.target.closest && e.target.closest('.pvLinks a')) return // PDF link: native open or internal jump, never source sync
+const pvClickReady = cv => { const pi = pvCanvasList().indexOf(cv); return pi >= 0 && !!((pvTexts[pi] || []).length || pvTextDone[pi]) } // a click before the page's text index is ignored
+window.__pvClickReady = pvClickReady // test hook: click once the page can map it, then wait for __pvClicks instead of sleeping
+$('preview').addEventListener('click', e => { if (!(e.target.closest && e.target.closest('.pvLinks a'))) pvClickSync(e).finally(pvClicked) }) // PDF link: native open or internal jump, never source sync
+async function pvClickSync(e) { // preview -> editor: the word, formula or picture under the click, free space takes the nearest line
   if (window.Present?.isOn()) return // slides: a preview click must not move the hidden editor
   if (!syncOn || !docId || tplName) return
   const pv = $('preview')
   smoothStop(pv) // an explicit click wins over a jump or follow still in flight
   const cv = e.target.closest ? e.target.closest('canvas') : null
-  const pi = cv && pvTexts.length ? pvCanvasList().indexOf(cv) : -1 // canvas only, ignore .empty divs
-  if (pi < 0) return
-  const items = pvTexts[pi] || []
-  if (!items.length && !pvTextDone[pi]) return // render between reset and swap: the old canvas has no anchors yet
+  if (!cv || !pvTexts.length || !pvClickReady(cv)) return // canvas only, ignore .empty divs; render between reset and swap: the old canvas has no anchors yet
+  const pi = pvCanvasList().indexOf(cv), items = pvTexts[pi] || []
   const r = cv.getBoundingClientRect()
   const x = e.clientX - r.left, y = e.clientY - r.top
   const vw = (items[0] && items[0].vw) || cv.width || 1
@@ -863,7 +863,7 @@ $('preview').addEventListener('click', async e => { // preview -> editor: the wo
   if (await smClick(pi, items, x, y, r.width / vw, r.height / vh, r.width, r.height, cv) || activeFile) return
   const at = pvSecAtY(pi, y / (r.height || 1) * vh) // a page without text (pagebreaks, a full-page drawing): the section it belongs to
   if (at && at.sec) jumpPos(posOfLine(getT(), at.sec.line))
-})
+}
 $('syncBtn').onclick = () => { syncOn = !syncOn; lsSet('typst_follow_all', followAll ? 1 : 0); lsSet('typst_sync', syncOn ? 1 : 0); applySyncBtn(); try { updPos() } catch (e) {} } // eye first: a dropped second write must not re-arm the legacy fallback
 $('followBtn').onclick = () => { followAll = !followAll; lsSet('typst_follow_all', followAll ? 1 : 0); applyFollowBtn() }
 applySyncBtn() // F25: persisted follow state on boot

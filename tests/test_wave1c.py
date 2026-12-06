@@ -5,7 +5,7 @@ Backend tests patch deps.* (never main.*) via the `c` fixture.
 import hashlib
 
 import pytest
-from conftest import login, make_doc, register_user, set_cookie
+from conftest import PROD_ROUNDS, login, make_doc, register_user, set_cookie
 from pycrdt import Doc, Text
 from ws_helpers import _parse, _step1, _update_msg
 
@@ -179,7 +179,8 @@ def test_compile_env_whitelist_no_invite_leak(c, monkeypatch):
     assert env.get("XDG_CACHE_HOME")
 
 
-def test_rehash_on_login_upgrades_old_hash(c):
+def test_rehash_on_login_upgrades_old_hash(c, monkeypatch):
+    monkeypatch.setattr(auth, "CURRENT_ROUNDS", PROD_ROUNDS)
     register_user(c, "alice")
     # Simulate a pre-1C account with 300k rounds.
     import secrets as _sec
@@ -248,7 +249,8 @@ def test_avatar_set_delete_invalidate_quota_cache(c, monkeypatch):
     assert calls["n"] == 3
 
 
-def test_new_hash_uses_600k_rounds():
+def test_new_hash_uses_600k_rounds(monkeypatch):
+    monkeypatch.setattr(auth, "CURRENT_ROUNDS", PROD_ROUNDS)
     h = auth.hash_password("pass1234")
     assert h.split("$", 3)[1] == str(auth.CURRENT_ROUNDS)
     assert int(h.split("$", 3)[1]) >= 600_000

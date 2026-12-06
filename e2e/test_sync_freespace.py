@@ -4,6 +4,8 @@ Die Brüche sind gegen das Typst-0.15.1-Layout vermessen; ein Toolchain-Wechsel 
 """
 import re
 
+from helpers import still
+from playwright.sync_api import TimeoutError as PwTimeout
 from playwright.sync_api import expect
 from test_sync_fallbacks import _click, _pos, _setup
 
@@ -43,7 +45,7 @@ def _main(page):
     tab = page.locator('#tabs button.tab').first
     if tab.get_attribute('aria-selected') != 'true':
         tab.click()
-        page.wait_for_timeout(800)
+        expect(tab).to_have_attribute('aria-selected', 'true')
 
 
 def test_free_space_belongs_to_the_nearest_line(page):
@@ -62,11 +64,7 @@ def test_free_space_belongs_to_the_nearest_line(page):
         assert line == want, f"{what}: Ln {line}:{col}, want {want}"
     _click(page, 1, 0.80, 0.2407)
     assert _pos(page)[1] >= LINES[12].index('details'), 'right of the line: the caret goes to its end'
-
-
-def test_generated_text_in_columns_lands_on_its_call(page):
-    _fixture(page, 'e2e_sync_free_cols')
-    _click(page, 1, 0.30, 0.3333)  # lorem inside #columns
+    _click(page, 1, 0.30, 0.3333)  # lorem inside #columns: generated text lands on its call
     line, col = _pos(page)
     assert line == 15 and col >= LINES[14].index('#lorem'), f"lorem in columns: Ln {line}:{col}"
     _click(page, 1, 0.80, 0.3333)  # empty right column beside it
@@ -92,33 +90,37 @@ def test_bibliography_and_reference_links(page):
 
 LONG = "".join(f"= Part {i}\n" + "Body sentence number {i} for the long document. " * 12 + "\n\n" for i in range(30))
 
-EDGE = """(el) => el.scrollTop <= 2 ? 'top' : el.scrollTop + el.clientHeight >= el.scrollHeight - 2 ? 'bottom' : 'middle'"""
+EDGE = """([sel, want]) => {
+  const el = document.querySelector(sel)
+  return (el.scrollTop <= 2 ? 'top' : el.scrollTop + el.clientHeight >= el.scrollHeight - 2 ? 'bottom' : 'middle') === want
+}"""
+
+
+def _reaches(page, sel, want, why=''):
+    try:
+        page.wait_for_function(EDGE, arg=[sel, want], timeout=30_000)
+    except PwTimeout:
+        raise AssertionError(f'{sel} never reached its {want}. {why}') from None
+
+
+def _wheel(page, sel, dy):
+    box = page.locator(sel).bounding_box()
+    assert box
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    for _ in range(3):  # one wheel event scrolls a bounded distance
+        page.mouse.wheel(0, dy)
 
 
 def test_editor_ends_reach_the_preview_ends(page):
     _setup(page, 'e2e_sync_edges', 'Edge doc', LONG)
-    pv, ed = page.locator('#preview'), page.locator('#cm .cm-scroller')
-    box = ed.bounding_box()
-    assert box
-    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
-    for _ in range(3):  # the reader wheels the editor to its very end
-        page.mouse.wheel(0, 40000)
-        page.wait_for_timeout(500)
-    assert ed.evaluate(EDGE) == 'bottom'
-    page.wait_for_timeout(1500)
-    assert pv.evaluate(EDGE) == 'bottom', 'editor at its end: the preview shows the last page end'
-    for _ in range(3):
-        page.mouse.wheel(0, -40000)
-        page.wait_for_timeout(500)
-    assert ed.evaluate(EDGE) == 'top'
-    page.wait_for_timeout(1500)
-    assert pv.evaluate(EDGE) == 'top', 'editor at its top: the preview shows the first page top'
-    pbox = pv.bounding_box()
-    assert pbox
-    page.mouse.move(pbox['x'] + pbox['width'] / 2, pbox['y'] + pbox['height'] / 2)
-    for _ in range(3):  # and the other way round
-        page.mouse.wheel(0, 40000)
-        page.wait_for_timeout(500)
-    page.wait_for_timeout(1500)
-    assert pv.evaluate(EDGE) == 'bottom'
-    assert ed.evaluate(EDGE) == 'bottom', 'preview at its end: the editor shows the last line'
+    still(page)  # every page laid out: a later render keeps its reading spot, not the end
+    pv, ed = '#preview', '#cm .cm-scroller'
+    _wheel(page, ed, 40000)  # the reader wheels the editor to its very end
+    _reaches(page, ed, 'bottom')
+    _reaches(page, pv, 'bottom', 'editor at its end: the preview shows the last page end')
+    _wheel(page, ed, -40000)
+    _reaches(page, ed, 'top')
+    _reaches(page, pv, 'top', 'editor at its top: the preview shows the first page top')
+    _wheel(page, pv, 40000)  # and the other way round
+    _reaches(page, pv, 'bottom')
+    _reaches(page, ed, 'bottom', 'preview at its end: the editor shows the last line')

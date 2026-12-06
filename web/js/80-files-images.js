@@ -608,7 +608,7 @@ function updateFileView() {
   const file = !!tplName // personal module without a document: no preview; file tabs of a document keep the document preview
   const tab = !!activeFile && !!docId && !tplName
   document.body.classList.toggle('file-view', file)
-  if (file) { clearTimeout(renderT); ++renderN }
+  if (file) { clearTimeout(renderT); window.__pvQueued = false; ++renderN }
   $('viewSeg').style.display = file || !docId ? 'none' : ''
   $('pvTools').style.display = file || !docId ? 'none' : ''
   const pvFor = $('pvFor')

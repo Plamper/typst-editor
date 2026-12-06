@@ -212,6 +212,25 @@ test('docRow duplicate button gating covers shared editors without a project', (
   assert.equal(shapes[3], 'sharedEditorProject=t|mini|mini')
 })
 
+test('docRow click keeps the document already shown instead of reopening it', async () => {
+  const opened = []
+  const c = context({
+    el: (tag, cls, text) => node(cls, text), icoBtn: (cls, icon) => node(cls, icon),
+    kb() {}, sidebarDrag() {}, ICO_DUP: 'dup', ICO_TRASH: 'trash', t: key => key,
+    searchTextEl: (cls, text) => node(cls, text), searchHitBadge: () => {}, searchFindQ: () => '', findWith: () => {},
+    docId: 'd1', activeFile: '', tplName: '', openingDoc: false, openDoc: async id => opened.push(id),
+  })
+  vm.runInContext(docs.slice(docs.indexOf('function docRow(x, shared, bare)'), docs.indexOf('\nfunction ', docs.indexOf('function docRow(x, shared, bare)'))), c)
+  const click = id => c.docRow({ id, title: id, project_id: '', role: 'owner' }).onclick()
+  await click('d1')
+  await click('d2')
+  c.activeFile = 'refs.bib' // a file tab is shown: the row returns to the document text
+  await click('d1')
+  c.activeFile = ''; c.openingDoc = true // another document is still opening: the click must win
+  await click('d1')
+  assert.deepEqual(opened, ['d2', 'd1', 'd1'])
+})
+
 // #8b: reviewers keep the media manager (browse + copy only), trash hides it entirely
 test('renderMediaChips hides upload and delete for reviewers but keeps copy chips', () => {
   const bar = { style: {}, children: [], replaceChildren() { bar.children = [] }, appendChild(c) { bar.children.push(c); return c } }

@@ -28,7 +28,7 @@ jobs:
           sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
           typst --version
       - run: python web/build.py
-      - run: pytest -q
+      - run: pytest -q -n auto
         env:
           REQUIRE_TYPST: "1"
       - run: python scripts/backup.py --dry-run
@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     permissions:
       contents: read
     steps:
@@ -120,16 +120,16 @@ jobs:
           python-version: "3.15"
           cache: pip
       - run: pip install -r requirements.txt -r requirements-e2e.txt
-      - run: playwright install --with-deps chromium
+      - run: playwright install --with-deps --only-shell chromium
       - name: Install Typst 0.15.1
         run: |
           curl -fsSL --retry 3 -o /tmp/typst.tar.xz https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
           tar -xJf /tmp/typst.tar.xz -C /tmp
           sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
-      # Split evenly across 3 runners x 2 workers (6 workers / 12 vCPUs) to cut
-      # wall-clock time and avoid 4-way CPU contention on a single runner.
+      # Split across 5 runners x 2 workers: more runners cut wall-clock time,
+      # more workers per runner bring back the CPU contention behind flaky waits.
       - run: python web/build.py
-      - run: pytest e2e -q -n 2 --shard=${{ matrix.shard }}/3
+      - run: pytest e2e -q -n 2 --shard=${{ matrix.shard }}/5
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

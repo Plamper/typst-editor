@@ -3,3 +3,4 @@ httpx==0.29.0
 anyio==4.16.0
 ruff==0.17.6
 mypy==2.4.1
+pytest-xdist==3.8.0

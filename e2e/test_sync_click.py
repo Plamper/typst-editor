@@ -1,7 +1,7 @@
 """Klick-Sync: Preview -> Editor trifft die Sektion, auch ohne exakten Worttreffer."""
 import re
 
-from helpers import create_doc, register, type_source
+from helpers import create_doc, preview_click, register, still, type_source
 from playwright.sync_api import expect
 
 from backend.services.tutorial import TUTORIAL
@@ -124,13 +124,11 @@ def test_click_columns_stay_on_the_letters_of_a_justified_line(page):
     _ready(page, 1)
     box = _canvas_box(page, 1)
     assert box
-    y = box["y"] + box["height"] * 0.5  # blank space below the paragraph: its lines still own the column
     maxfx = min(0.95, (page.viewport_size["width"] - box["x"] - 4) / box["width"])  # clicks must stay on screen
     assert maxfx > 0.5, "the page is mostly outside the test viewport"
     cols = []
     for fx in [maxfx * i / 6 for i in range(1, 7)]:
-        page.mouse.click(box["x"] + box["width"] * fx, y)
-        page.wait_for_timeout(600)
+        preview_click(page, 1, fx, 0.5, center=False)  # blank space below the paragraph: its lines still own the column
         assert _line(page) == 5, "a blank click left the paragraph"
         col = _col(page)
         assert 1 < col <= len(para) + 1, f"click at {fx} left the line: column {col}"
@@ -157,17 +155,13 @@ def test_click_columns_survive_wrapped_single_letter_words(page):
     fx = 0.15  # just inside the left edge of every rendered line
     cols = []
     for fy in (0.108, 0.125, 0.142, 0.159):  # the four PDF lines of the wrapped paragraph
-        box = _canvas_box(page, 1)
-        assert box
-        page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
-        page.wait_for_timeout(600)
+        preview_click(page, 1, fx, fy, center=False)
         assert _line(page) == 5, f"click on line {fy} left the paragraph"
         cols.append(_col(page))
     assert cols[0] < 20, f"the first line did not start at the paragraph: {cols}"
     for i in range(1, 4):  # every PDF line continues one source line: 62 words + 62 spaces = 124 chars
         assert abs(cols[i] - (cols[i - 1] + 124)) <= 20, f"line {i} landed on a repeated word: {cols}"
-    page.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)  # far below the paragraph
-    page.wait_for_timeout(600)
+    preview_click(page, 1, 0.5, 0.5, center=False)  # far below the paragraph
     assert _line(page) == 5 and _col(page) > 1, "a blank click fell back to the heading above"
 
 
@@ -183,7 +177,7 @@ def test_follow_toggle_keeps_the_preview_still_but_clicks_still_jump(page):
 
     page.click("#followBtn")  # follow everything -> clicks only
     expect(page.locator("#followBtn")).to_have_attribute("aria-pressed", "false")
-    page.wait_for_timeout(500)  # let the home jump settle before sampling the view
+    still(page)  # let the home jump settle before sampling the view
     before = page.evaluate("() => document.getElementById('preview').scrollTop")
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+End")
@@ -243,14 +237,9 @@ def test_chart_clicks_land_on_the_caption_not_on_a_heading(page):
     type_source(page, CHART_SOURCE)
     expect(page.locator('#preview .pvPage[data-page="2"][data-done] canvas')).to_be_visible(timeout=PREVIEW_TIMEOUT)
     expect(page.locator("#ol .pg")).to_have_count(4, timeout=PREVIEW_TIMEOUT)
-    page.evaluate("""() => document.querySelector('#preview .pvPage[data-page="2"]').scrollIntoView({block: 'center'})""")
-    page.wait_for_timeout(1200)  # text layer for page 2 is indexed after the raster is ready
-    box = _canvas_box(page, 2)
-    assert box
     # bar labels, values, bar bodies and the caption: all belong to the chart call, not to the next heading
     for fx, fy in [(.371, .158), (.374, .089), (.377, .142), (.503, .176), (.622, .143)]:
-        page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
-        page.wait_for_timeout(900)
+        preview_click(page, 2, fx, fy, timeout=PREVIEW_TIMEOUT)
         assert 56 <= _line(page) <= 104, f"chart click at {fx},{fy}: Ln {_line(page)}"
 
 
@@ -357,9 +346,8 @@ def test_a_running_header_never_drags_the_editor_to_page_one(page):
       const p = pv.querySelector('.pvPage[data-page="3"]')
       pv.scrollTop += p.getBoundingClientRect().top - pv.getBoundingClientRect().top - pv.clientHeight / 2 + 10
     }""")
-    page.wait_for_timeout(1200)  # reading point just inside page 3: the running header is the nearest text
-    top = page.locator("#cm .cm-scroller").evaluate("el => el.scrollTop")
-    assert top > 300, f"header text dragged the editor view back to line 1 (scrollTop {top})"
+    # reading point just inside page 3: the running header is the nearest text, the editor must still follow down
+    page.wait_for_function("() => document.querySelector('#cm .cm-scroller').scrollTop > 300", timeout=10_000)
 
 
 def test_scrolling_up_after_a_page_bottom_click_keeps_the_editor_view(page):
@@ -372,12 +360,9 @@ def test_scrolling_up_after_a_page_bottom_click_keeps_the_editor_view(page):
       const pr = pv.getBoundingClientRect(), r = p2.getBoundingClientRect()
       pv.scrollTop += r.top - pr.top - (pr.height - r.height) / 2 - 100
     }""")
-    page.wait_for_timeout(900)
-    box = _canvas_box(page, 1)
-    assert box
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.88)  # blank space under the last text of page 1, above the page number band: the table caption
-    page.wait_for_timeout(900)
+    preview_click(page, 1, 0.5, 0.88, center=False, timeout=PREVIEW_TIMEOUT)  # blank space under the last text of page 1, above the page number band: the table caption
     assert 52 <= _line(page) <= 58, "the click should land on the table caption at the end of page 1"
+    still(page, "#cm .cm-scroller")  # the editor scrolls the clicked line into view first
     before = page.locator("#cm .cm-scroller").evaluate("el => el.scrollTop")
     page.mouse.wheel(0, -100)  # reader scrolls up: the editor view must not jump down
     page.wait_for_timeout(900)

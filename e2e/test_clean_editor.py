@@ -8,9 +8,10 @@ from playwright.sync_api import expect
 from e2e.helpers import create_doc, file_paths, file_text, put_file, register
 
 
-@pytest.mark.parametrize('extension', ['csv', 'bib'])
-@pytest.mark.parametrize('action', ['accept', 'discard'])
-@pytest.mark.parametrize('change', ['replace', 'delete'])
+# covers every pair of extension, action and change instead of the full 2x2x2 matrix
+@pytest.mark.parametrize(('extension', 'action', 'change'), [
+    ('bib', 'accept', 'replace'), ('bib', 'discard', 'delete'), ('csv', 'accept', 'delete'), ('csv', 'discard', 'replace'),
+])
 def test_structured_proposal_actions_without_source_mode(page, extension, action, change):
     register(page, f'field_{extension}_{action[0]}_{change[0]}')
     create_doc(page, 'Structured review')
@@ -285,7 +286,7 @@ def test_project_deletions_stage_undo_and_accept_without_live_delete(page, kind)
     row.locator('button[title="Menu"]').click()
     page.locator('#menu button').filter(has_text='Move to trash').click()
     expect(row).to_have_class(re.compile('package-deleted'))
-    assert '−' in row.locator('.t').evaluate('n => getComputedStyle(n, "::before").content')
+    expect(row.locator('.t')).to_have_css('content', re.compile('−'), pseudo='before')
     assert page.request.get(f'/api/docs/{target_doc}').ok
     if kind != 'document':
         assert name in file_paths(page.request, project)

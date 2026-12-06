@@ -1,7 +1,7 @@
 """Project folders in the sidebar, the open-tabs bar and the document preview beside file tabs."""
 from playwright.sync_api import expect
 
-from e2e.helpers import file_paths, put_file, register
+from e2e.helpers import file_paths, put_file, register, type_source
 
 
 def _project(page):
@@ -57,9 +57,8 @@ def test_open_tabs_survive_reload_and_module_edit_updates_preview(page):
     expect(page.locator("#tabs button.tab")).to_have_count(2)
     page.locator("#tabs button.tab", has_text="style.typ").click()
     expect(page.locator("#pvFor")).to_be_visible()
-    page.click("#cm .cm-content")
-    page.keyboard.press("ControlOrMeta+A")
-    page.keyboard.type("#let accent = blue")
+    expect(page.locator("#cm .cm-content")).to_have_text("#let accent = red")  # the module text is in before it is replaced
+    type_source(page, "#let accent = blue")
     expect(page.locator("#preview .pvPage").first).to_be_visible()
     expect(page.locator("#eBadge")).to_be_hidden()
 

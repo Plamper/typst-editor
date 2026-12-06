@@ -65,7 +65,7 @@ python web/build.py           # regenerate index.html (not committed)
 ## Tests
 
 ```bash
-pytest -q                                   # backend tests
+pytest -q -n auto                           # backend tests
 pip install -r requirements-e2e.txt && playwright install chromium
 pytest e2e -q -n 4                          # browser tests, need internet for the Typst compiler CDN
 ```

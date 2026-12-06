@@ -9,7 +9,7 @@ import re
 import struct
 import zlib
 
-from helpers import create_doc, put_file, put_source, register
+from helpers import create_doc, preview_click, put_file, put_source, register
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -106,29 +106,9 @@ def _setup(page, slug, title, source, files=()):
         page.locator('aside .doc.sub', has_text=title).first.click()
     put_source(page, source)
     expect(page.locator('#preview .pvPage[data-done] canvas').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
-    page.wait_for_timeout(1500)  # text index, outline and link layer of every page
 
 
-def _click(page, page_no, fx, fy):
-    page.evaluate("""([n, fy]) => {
-      const pv = document.getElementById('preview'), s = pv.querySelector('.pvPage[data-page="' + n + '"]')
-      const sr = s.getBoundingClientRect(), pr = pv.getBoundingClientRect()
-      pv.scrollTop += sr.top - pr.top + sr.height * fy - pv.clientHeight / 2
-    }""", [page_no, fy])
-    page.wait_for_timeout(400)
-    canvas, box = page.locator(f'#preview .pvPage[data-page="{page_no}"][data-done] canvas'), None
-    for _ in range(40):  # a follow-up render may swap the canvas right after it was visible
-        try:
-            expect(canvas).to_be_visible(timeout=PREVIEW_TIMEOUT)
-            box = canvas.bounding_box(timeout=2_000)
-        except Exception:
-            box = None
-        if box:
-            break
-        page.wait_for_timeout(150)
-    assert box, f'page {page_no} has no box'
-    page.mouse.click(box['x'] + box['width'] * fx, box['y'] + box['height'] * fy)
-    page.wait_for_timeout(800)
+_click = preview_click
 
 
 def _fixture(page, slug):
@@ -161,16 +141,12 @@ def test_generated_text_lands_on_the_call_that_built_it(page):
     line, col = _pos(page)
     assert line == 6, f"outline title: Ln {line}:{col}"
 
-
-def test_a_heading_with_markup_keeps_the_clicked_word(page):
-    _fixture(page, 'e2e_sync_head_mark')
-
-    _click(page, 1, 0.2950, 0.1576)  # "Fett" inside "= Ergebnisse *Fett* Teil"
+    _click(page, 1, 0.2950, 0.1576)  # "Fett" inside "= Ergebnisse *Fett* Teil": a heading with markup keeps the clicked word
     line, col = _pos(page)
     assert line == 7 and _word(LINES[6], col) == 'Fett', f"heading word: Ln {line}:{col}"
 
 
-def test_reference_links_jump_to_their_target(page):
+def test_reference_links_and_bibliography_entries_jump_to_their_target(page):
     _fixture(page, 'e2e_sync_links')
 
     _click(page, 1, 0.3400, 0.3609)  # "Abbildung 1" -> the figure, not the paragraph above it
@@ -190,11 +166,7 @@ def test_reference_links_jump_to_their_target(page):
     line, col = _pos(page)
     assert 1 <= line <= 6, f"citation link: Ln {line}:{col}"
 
-
-def test_a_bibliography_entry_opens_its_field_in_the_bib_file(page):
-    _fixture(page, 'e2e_sync_bib_field')
-
-    _click(page, 1, 0.3627, 0.4741)  # "Addison" of ". Addison-Wesley, 1984."
+    _click(page, 1, 0.3627, 0.4741)  # "Addison" of ". Addison-Wesley, 1984." in the list: its field in the bib file
     expect(page.locator('#tabs button.tab[aria-selected="true"]')).to_have_text(re.compile(r'refs\.bib'))
     line, col = _pos(page)
     assert line == 5, f"publisher field: Ln {line}:{col}"

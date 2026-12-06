@@ -10,7 +10,7 @@ dev: web ## run the app locally with reload (http://127.0.0.1:8978, data in ./da
 	REGISTRATION=$(REGISTRATION) $(PY) -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8978
 
 test: web ## backend tests
-	$(PY) -m pytest -q
+	$(PY) -m pytest -q -n auto
 
 lint: ## ruff
 	$(PY) -m ruff check backend/ scripts/ tests/ e2e/
