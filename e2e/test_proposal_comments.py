@@ -68,6 +68,7 @@ def test_a_proposal_can_only_resolve_a_comment(page):
     page.locator('#own .doc .t').filter(has_text='Proposal resolve').click()
     expect(page.locator('[data-comment-id]')).to_have_text('old')
     page.locator('#suggestionToggle').click()
+    expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     expect(page.locator('#sugSend')).to_be_hidden()
     page.locator('[data-comment-id]').click()
     page.locator('#pop button[title="Done"]').click()
@@ -92,6 +93,7 @@ def test_a_reply_alone_is_sent_as_a_discussion_and_closed_as_done(page):
     page.locator('#own .doc .t').filter(has_text='Proposal talk').click()
     expect(page.locator('[data-comment-id]')).to_have_text('old')
     page.locator('#suggestionToggle').click()
+    expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     expect(page.locator('#sugSend')).to_be_hidden()
     page.locator('[data-comment-id]').click()
     page.locator('#pop input[id^="r_"]').fill('Why?')
@@ -121,6 +123,7 @@ def test_a_card_stays_put_while_its_thread_changes_in_a_proposal(page):
     page.reload()
     page.locator('#own .doc .t').filter(has_text='Card stays').click()
     page.locator('#suggestionToggle').click()
+    expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     page.locator(f'[data-comment-id="{note}"]').click()
     card = page.locator('#pop')
     left = card.bounding_box()['x']

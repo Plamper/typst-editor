@@ -377,6 +377,7 @@ def test_icon_toolbar_font_size_and_document_draft_label(page):
     page.keyboard.press('Escape')
     assert page.locator('#cmWrap').evaluate("node => parseInt(node.style.getPropertyValue('--ed'))") == size + 1
     page.locator('#suggestionToggle').click()
+    expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     expect(page.locator('#cm .cm-content')).to_have_attribute('contenteditable', 'true')
     page.locator('#cm .cm-content').click()
     page.keyboard.press('ControlOrMeta+End')
@@ -518,6 +519,7 @@ def test_conflicting_source_keeps_draft_and_explains_problem(page):
     page.locator('#own .doc .t').filter(has_text='Conflict draft').click()
     expect(page.locator('#wsTxt')).to_have_text('Live')
     page.locator('#suggestionToggle').click()
+    expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     expect(page.locator('#cm .cm-content')).to_have_attribute('contenteditable', 'true')
     page.locator('#cm .cm-content').click()
     page.keyboard.press('ControlOrMeta+A')

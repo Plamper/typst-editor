@@ -215,6 +215,10 @@ def test_a_textless_page_scrolls_the_editor_to_its_line(page):
     before = page.evaluate("() => document.querySelector('#cm .cm-scroller').scrollTop")
 
     slot = page.locator(f'#preview .pvPage[data-page="{pages - 1}"]')  # image page: tail page minus one
-    slot.scroll_into_view_if_needed()
+    pv = page.locator('#preview').bounding_box()
+    assert pv
+    page.mouse.move(pv['x'] + pv['width'] / 2, pv['y'] + pv['height'] / 2)
+    # a reader wheel: a script scroll right after the editor keys counts as the editor still leading
+    page.mouse.wheel(0, slot.evaluate("s => s.getBoundingClientRect().top - document.getElementById('preview').getBoundingClientRect().top"))
     page.wait_for_function("b => document.querySelector('#cm .cm-scroller').scrollTop > b + 200", arg=before, timeout=10_000)  # reader scroll -> follow estimate
     assert page.evaluate(PAGE_IN_VIEW, pages - 1)
