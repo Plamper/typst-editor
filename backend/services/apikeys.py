@@ -41,7 +41,7 @@ def verify_api_key(key: str) -> dict | None:
         return None
     con = db.connect()
     try:
-        r = con.execute("SELECT id, username, name, role, mode, expires_at, revoked FROM api_keys WHERE key_hash=?",
+        r = con.execute("SELECT id, username, name, role, mode, expires_at, revoked, scope_project, scope_folder, created_at FROM api_keys WHERE key_hash=?",
                         (auth.sha(key),)).fetchone()
         if not r or r["revoked"]:
             return None
@@ -62,7 +62,7 @@ def verify_api_key(key: str) -> dict | None:
         except Exception as e:
             log.warning("api key last_used failed: %s", e)
         return {"id": r["id"], "user": r["username"], "role": r["role"], "mode": r["mode"], "key_name": r["name"] or "",
-                "expires_at": r["expires_at"] or ""}
+                "expires_at": r["expires_at"] or "", "scope_project": r["scope_project"], "scope_folder": r["scope_folder"], "created_at": r["created_at"]}
     finally:
         con.close()
 
@@ -75,6 +75,8 @@ def me_with_key(req: Request) -> tuple[str, str]:
         hit = verify_api_key(authz[7:].strip())
         if not hit:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key")
+        if hit["scope_project"]:  # the fence lives in the MCP resolver only
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This key is limited to a project and only works over MCP")
         req.state.key_mode = hit["mode"]
         req.state.key_expires = hit["expires_at"]
         return hit["user"], hit["role"]

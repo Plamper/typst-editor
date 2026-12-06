@@ -20,7 +20,7 @@ import difflib
 import hashlib
 import posixpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastapi import HTTPException, Request
 
@@ -44,6 +44,9 @@ class Ctx:
     cap: str = "owner"  # key role: editor | reviewer (owner = web session)
     author: str = ""  # key name, shown on comments and packages
     mode: str = "auto"  # key mode: auto | direct | propose
+    scope_project: str = ""  # key sees only this project ('' = all)
+    scope_folder: str = ""  # and changes only things inside this folder ('' = whole project)
+    key_created: str = ""  # packages older than the key belong to an earlier key of the same name
 
 
 def err(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -73,7 +76,8 @@ def _segs(path: str) -> tuple[list[str], bool]:
     return segs, path.endswith("/") and bool(segs)
 
 
-def visible_projects(con, user: str) -> list[dict]:
+def visible_projects(con, ctx: Ctx) -> list[dict]:
+    user = ctx.user
     rows = con.execute(
         "SELECT DISTINCT p.id,p.owner,p.title FROM projects p "
         "LEFT JOIN project_members m ON m.project_id=p.id AND m.username=? "
@@ -81,13 +85,16 @@ def visible_projects(con, user: str) -> list[dict]:
         "WHERE p.archived=0 AND (p.owner=? OR m.username IS NOT NULL OR (s.username IS NOT NULL AND d.trashed=0)) "
         "ORDER BY p.title", (user, user, user)).fetchall()
     return [{"id": r["id"], "owner": r["owner"], "title": r["title"],
-             "name": r["title"] if r["owner"] == user else f"{r['title']}@{r['owner']}"} for r in rows]
+             "name": r["title"] if r["owner"] == user else f"{r['title']}@{r['owner']}"} for r in rows
+            if not ctx.scope_project or r["id"] == ctx.scope_project]
 
 
 def _project(con, ctx: Ctx, seg: str) -> dict:
     low = seg.lower()
-    ps = visible_projects(con, ctx.user)
+    ps = visible_projects(con, replace(ctx, scope_project=""))  # resolve as the account would, then fence: a scope never redirects a name
     hit = [p for p in ps if p["name"].lower() == low] or [p for p in ps if p["title"].lower() == low]
+    if ctx.scope_project:
+        hit = [p for p in hit if p["id"] == ctx.scope_project] if len(hit) == 1 else []
     if len(hit) == 1:
         return hit[0]
     if hit:
@@ -121,8 +128,77 @@ def _new_file(base: dict, raw: str) -> dict:
     return {**base, "kind": "new_file", "name": name, "path": "/" + base["pname"] + "/" + name}
 
 
-def resolve(ctx: Ctx, path: str, create: bool = False) -> dict:
-    """Node for a path. With create=True a missing path yields kind new_* instead of 404."""
+def _home(node: dict) -> str | None:
+    """Folder a node lives in; None for the project itself and its proposals."""
+    kind = node["kind"]
+    if kind in ("doc", "new_doc"):
+        return node["folder"]
+    if kind in ("file", "new_file"):
+        return posixpath.dirname(node["name"])
+    if kind in ("folder", "new_folder"):
+        return posixpath.dirname(node["folder"])
+    return None
+
+
+def resolve(ctx: Ctx, path: str, create: bool = False, folder_only: bool = False) -> dict:
+    """Node for a path. With create=True a missing path yields kind new_* instead of 404.
+    A scoped key sees one project; outside its folder a node is read-only (fenced).
+    folder_only skips files and documents of the same name (picking a key's scope folder)."""
+    if not ctx.scope_project:
+        return _resolve(ctx, path, create, folder_only)
+    segs, _ = _segs(path)
+    if segs and segs[0] in (TPL, TRASH):
+        raise _one_project()
+    node = _resolve(ctx, path, create, folder_only)
+    if "project_id" not in node and node["kind"] != "root":
+        raise _one_project()
+    if ctx.scope_folder and "project_id" in node and not _inside(ctx, _home(node)):
+        node = {**node, "role": apikeys.cap_min("reviewer", node["role"]), "fenced": f"/{node['pname']}/{ctx.scope_folder}/"}
+    return node
+
+
+def _one_project() -> HTTPException:
+    return err(403, "forbidden", "This key only works in one project", hint="ls / shows it")
+
+
+def _inside(ctx: Ctx, home: str | None) -> bool:
+    scope = ctx.scope_folder
+    return not scope or (home is not None and (home == scope or home.startswith(scope + "/")))
+
+
+def fence_refs(ctx: Ctx, node: dict, dest: dict, fix_refs: bool) -> None:
+    """A folder-scoped key may not rewrite references in texts outside its folder."""
+    if not (ctx.scope_folder and fix_refs and node["kind"] in ("doc", "file", "folder")):
+        return
+    from backend.routers.project_folders import _folder_moves, folder_path
+    stored = node.get("name") if node["kind"] == "file" else node["folder"] if node["kind"] == "folder" else None
+    if stored is not None and stored != (project_files.clean(stored, new=False) if node["kind"] == "file" else folder_path(stored, new=False)):
+        raise err(403, "forbidden", "This path has an old-style name that the move would clean first; rename it in the app, or move with fix_refs=false")
+    con = db.connect()
+    try:
+        if _project_role(con, ctx, node["project_id"]) == "guest":  # before any scan: a guest with a document share must not probe other texts
+            if node["kind"] == "doc" and dest.get("folder", node["folder"]) == node["folder"]:
+                return  # a title change in place rewrites no other text
+            raise err(403, "forbidden", "Only project members can move this", hint="ask the owner to add you to the project")
+        extra: frozenset[str] = frozenset()
+        if node["kind"] == "folder":
+            files, docs = _folder_moves(con, node["project_id"], node["folder"], dest["folder"])
+        elif node["kind"] == "file":
+            files, docs = {node["name"]: dest.get("name") or posixpath.join(dest["folder"], dest["title"] + ".typ")}, {}
+        elif dest["kind"] == "new_file":  # doc -> file: the doc first becomes <folder>/<Title>.typ, then that file moves
+            mid = project_files.clean(posixpath.join(node["folder"], node["title"] + ".typ"), new=False)  # as doc_to_file names it
+            files, docs, extra = {mid: dest["name"]}, {}, frozenset({mid})
+        else:
+            files, docs = {}, {node["doc_id"]: dest.get("folder", node["folder"])}
+        outside = sorted({c["in"] for c in project_files.ref_changes(con, node["project_id"], files, docs, extra, with_dir=True) if not _inside(ctx, c["dir"])})
+    finally:
+        con.close()
+    if outside:
+        raise err(403, "forbidden", f"This move would rewrite references outside /{node['pname']}/{ctx.scope_folder}/",
+                  texts=[f"/{node['pname']}/{t}" for t in outside], hint="move with fix_refs=false and ask a human to fix those texts")
+
+
+def _resolve(ctx: Ctx, path: str, create: bool, folder_only: bool = False) -> dict:
     segs, slash = _segs(path)
     if not segs:
         return {"kind": "root", "path": "/"}
@@ -148,10 +224,10 @@ def resolve(ctx: Ctx, path: str, create: bool = False) -> dict:
         if rest[0] == PROP:
             return {**base, "kind": "proposals" if len(rest) == 1 else "proposal", "id": "/".join(rest[1:]), "path": _fmt(p, rest)}
         full = "/".join(rest)
-        hit = con.execute("SELECT path FROM project_files WHERE project_id=? AND path=? COLLATE NOCASE", (pid, full)).fetchone()
+        hit = None if folder_only else con.execute("SELECT path FROM project_files WHERE project_id=? AND path=? COLLATE NOCASE", (pid, full)).fetchone()
         if hit and (base["role"] != "guest" or hit[0] in (project_files.visible(con, pid, ctx.user) or set())):
             return {**base, "kind": "file", "name": hit[0], "path": _fmt(p, hit[0].split("/"))}
-        row = _doc_row(con, pid, "/".join(rest[:-1]), rest[-1])
+        row = None if folder_only else _doc_row(con, pid, "/".join(rest[:-1]), rest[-1])
         if row:
             role = apikeys.cap_min(ctx.cap, db.role_on(con, ctx.user, row["id"]) or "")
             if not role:
@@ -159,8 +235,8 @@ def resolve(ctx: Ctx, path: str, create: bool = False) -> dict:
             return {**base, "role": role, "doc_id": row["id"], "title": row["title"], "folder": row["folder"] or "",
                     "doc_owner": row["owner"], "kind": "doc", "path": _fmt(p, [x for x in [row["folder"], row["title"]] if x])}
         is_folder = con.execute("SELECT 1 FROM project_folders WHERE project_id=? AND path=? UNION ALL SELECT 1 FROM docs WHERE project_id=? "
-                                "AND trashed=0 AND (folder=? OR folder LIKE ?) UNION ALL SELECT 1 FROM project_files WHERE project_id=? "
-                                "AND substr(path,1,?)=? LIMIT 1", (pid, full, pid, full, full + "/%", pid, len(full) + 1, full + "/")).fetchone()
+                                "AND trashed=0 AND (folder=? OR substr(folder,1,?)=?) UNION ALL SELECT 1 FROM project_files WHERE project_id=? "
+                                "AND substr(path,1,?)=? LIMIT 1", (pid, full, pid, full, len(full) + 1, full + "/", pid, len(full) + 1, full + "/")).fetchone()
         if slash or (is_folder and not create):
             if not (create or is_folder):
                 raise err(404, "not_found", f"No folder {full!r}")
@@ -205,8 +281,24 @@ def _template_node(ctx: Ctx, segs: list[str], create: bool) -> dict:
 # --- reading ----------------------------------------------------------------------------------
 
 def need_write(node: dict) -> None:
+    if node.get("fenced"):
+        raise err(403, "forbidden", f"This key may only change things inside {node['fenced']}",
+                  hint="read, search, render and comment work everywhere in the project")
     if node.get("role") not in ("owner", "editor"):
         raise err(403, "forbidden", "Your key or role may only read, comment and propose")
+
+
+def need_key_package(ctx: Ctx, project_id: str, package: str) -> None:
+    """A scoped key touches only the packages it handed in itself (others may hold changes outside its folder)."""
+    if not ctx.scope_project:
+        return
+    con = db.connect()
+    try:
+        row = con.execute("SELECT author,author_name,created_at FROM suggestion_packages WHERE id=? AND project_id=?", (package, project_id)).fetchone()
+    finally:
+        con.close()
+    if row and (row[0] != ctx.user or row[1] != ctx.author or row[2] < ctx.key_created):  # exact: NOCASE uniqueness is ASCII-only
+        raise err(403, "forbidden", "This key may only change its own proposals", hint="start a new package")
 
 
 def need_own(ctx: Ctx, sql: str, args: tuple, what: str) -> None:
@@ -399,8 +491,9 @@ def ls(ctx: Ctx, path: str = "/", depth: int = 1, versions: bool = False) -> dic
     con = db.connect()
     try:
         if kind == "root":
-            items = [{"path": "/" + p["name"], "kind": "project", "role": _project_role(con, ctx, p["id"])} for p in visible_projects(con, ctx.user)]
-            items += [{"path": "/" + TPL, "kind": "templates"}, {"path": "/" + TRASH, "kind": "trash"}]
+            items = [{"path": "/" + p["name"], "kind": "project", "role": _project_role(con, ctx, p["id"])} for p in visible_projects(con, ctx)]
+            if not ctx.scope_project:
+                items += [{"path": "/" + TPL, "kind": "templates"}, {"path": "/" + TRASH, "kind": "trash"}]
             return {"path": "/", "entries": items}
         if kind == "templates":
             rows = con.execute("SELECT name,length(content) AS size,updated_at FROM templates WHERE owner=? ORDER BY name", (ctx.user,)).fetchall()
@@ -569,7 +662,9 @@ async def write(ctx: Ctx, path: str, content: str | None = None, content_base64:
     if kind in ("new_folder", "folder"):
         need_write(node)
         from backend.routers.project_folders import FolderPath, create_folder
-        create_folder(node["project_id"], FolderPath(path=node["folder"]), fake_request(ctx.user), ctx.user)
+        req = fake_request(ctx.user)
+        req.state.folder_floor = ctx.scope_folder
+        create_folder(node["project_id"], FolderPath(path=node["folder"]), req, ctx.user)
         return {"path": node["path"], "created": True}
     if kind not in ("doc", "new_doc", "file", "new_file", "template", "new_template"):
         raise err(400, "bad_path", f"{node['path']} cannot be written", hint="name a document, file, template or folder")
@@ -597,7 +692,9 @@ async def write(ctx: Ctx, path: str, content: str | None = None, content_base64:
     text = data.decode("utf-8", errors="replace")
     if kind == "new_doc":
         from backend.routers.projects import ProjectDoc, create_document
-        r = create_document(node["project_id"], ProjectDoc(title=node["title"], folder=node["folder"], content=text), fake_request(ctx.user), ctx.user)
+        req = fake_request(ctx.user)
+        req.state.no_templates = bool(ctx.scope_project)  # a scoped key must not pull private templates into the project
+        r = create_document(node["project_id"], ProjectDoc(title=node["title"], folder=node["folder"], content=text), req, ctx.user)
         return {"path": node["path"], "id": r["id"], "created": True, "version": version(text)}
     if kind == "doc":
         await set_doc(ctx, node["doc_id"], replaced)
@@ -701,6 +798,8 @@ def move_ops(ctx: Ctx, path: str, to: str, fix_refs: bool = True) -> list[dict]:
         return [{"op": "write", "path": dest["path"], "node": dest, "data": text_of(ctx, node).encode(), "text": True},
                 {"op": "delete", "path": node["path"]}]
     _check_move(node, dest)
+    if node["kind"] == "file":  # only file moves turn into reference rewrites (replace ops)
+        fence_refs(ctx, node, dest, fix_refs)
     refs = ref_edits(node, dest["name"]) if fix_refs and node["kind"] == "file" else []
     return [{"op": "move", "path": node["path"], "to": dest["path"], "dest": dest}] + [{"op": "replace", "target": t, "new": new} for t, new in refs]
 
@@ -717,6 +816,8 @@ async def move(ctx: Ctx, path: str, to: str, fix_refs: bool = True, package: str
         need_write({"role": ctx.cap})
         return await asyncio.to_thread(_restore, ctx, node)
     dest = _dest(ctx, node, to)
+    if dest.get("fenced"):
+        need_write(dest)
     if dest["kind"] in ("doc", "file", "template", "project"):
         raise err(409, "exists", f"{dest['path']} already exists")
     req = fake_request(ctx.user)
@@ -736,7 +837,9 @@ async def move(ctx: Ctx, path: str, to: str, fix_refs: bool = True, package: str
         if dest["kind"] not in ("folder", "new_folder") or dest["project_id"] != node["project_id"]:
             raise err(400, "bad_path", "A folder moves to another folder of the same project; end both paths with /")
         need_write(node)
-        r = await rename_folder(node["project_id"], FolderRename(path=node["folder"], target=dest["folder"]), req, ctx.user)
+        fence_refs(ctx, node, dest, fix_refs)
+        req.state.folder_floor = ctx.scope_folder
+        r = await rename_folder(node["project_id"], FolderRename(path=node["folder"], target=dest["folder"], fix_refs=fix_refs), req, ctx.user)
         return {"path": dest["path"], "updated_references": r["updated_references"]}
     _need_typ(node, dest)
     if not _is_convert(node, dest):
@@ -746,10 +849,11 @@ async def move(ctx: Ctx, path: str, to: str, fix_refs: bool = True, package: str
 
         return await mcp_review.propose(ctx, node["project_id"], move_ops(ctx, path, to, fix_refs), package=package)
     need_write(node)
+    fence_refs(ctx, node, dest, fix_refs)
     if _is_convert(node, dest):
         return await _convert(ctx, node, dest, fix_refs)
     if kind == "doc":
-        return {"path": dest["path"], "updated_references": await _move_doc(ctx, node, dest)}
+        return {"path": dest["path"], "updated_references": await _move_doc(ctx, node, dest, fix_refs)}
     r = await project_files.move(node["project_id"], node["name"], dest["name"], ctx.user, force=True, fix_refs=fix_refs)
     return {"path": dest["path"], "updated_references": r["updated_references"]}
 
@@ -773,7 +877,7 @@ async def _convert(ctx: Ctx, node: dict, dest: dict, fix_refs: bool) -> dict:
     return out
 
 
-async def _move_doc(ctx: Ctx, node: dict, dest: dict) -> int:
+async def _move_doc(ctx: Ctx, node: dict, dest: dict, fix_refs: bool) -> int:
     from backend.routers.docs import rename_doc
     from backend.routers.project_folders import DocFolder, move_document
     from backend.schemas import TitleSet
@@ -783,7 +887,7 @@ async def _move_doc(ctx: Ctx, node: dict, dest: dict) -> int:
         rename_doc(node["doc_id"], TitleSet(title=dest["title"]), req, ctx.user)
     if dest["folder"] == node["folder"]:
         return 0
-    return (await move_document(node["project_id"], node["doc_id"], DocFolder(folder=dest["folder"]), req, ctx.user))["updated_references"]
+    return (await move_document(node["project_id"], node["doc_id"], DocFolder(folder=dest["folder"], fix_refs=fix_refs), req, ctx.user))["updated_references"]
 
 
 def _restore(ctx: Ctx, node: dict) -> dict:
@@ -817,6 +921,7 @@ async def delete(ctx: Ctx, path: str, package: str = "") -> dict:
     kind, req = node["kind"], fake_request(ctx.user)
     if kind == "proposal":
         need_own(ctx, "SELECT author FROM suggestion_packages WHERE id=? AND project_id=?", (node["id"], node["project_id"]), "proposals")
+        need_key_package(ctx, node["project_id"], node["id"])
         delete_package(node["project_id"], node["id"], req, ctx.user)
         return {"deleted": node["path"], "note": "proposals are removed for good"}
     if kind == "new_folder":
@@ -865,7 +970,7 @@ def find(ctx: Ctx, query: str, path: str = "/", kind: str = "") -> dict:
         files_dir = deps.get_files_dir()
         entries = search.content_visible(ctx.user, q, con, files_dir, sync.room_text)
         named = search.search_visible(ctx.user, q, con, files_dir, sync.room_text)
-        names = {p["id"]: p["name"] for p in visible_projects(con, ctx.user)}
+        names = {p["id"]: p["name"] for p in visible_projects(con, ctx)}
         docs = {r["id"]: r for r in con.execute("SELECT id,title,folder,project_id FROM docs")}
 
         def doc_path(doc_id: str) -> str:
@@ -907,6 +1012,8 @@ def find(ctx: Ctx, query: str, path: str = "/", kind: str = "") -> dict:
                 hits.append({"path": p, "kind": "doc", "count": 0, "line": 0, "snippet": h["snippet"]})
     finally:
         con.close()
+    if ctx.scope_project:
+        hits = [h for h in hits if h["kind"] not in ("template", "trash")]
     hits = [h for h in hits if (not prefix or h["path"] == prefix or h["path"].startswith(prefix + "/")) and (not kind or h["kind"] == kind)]
     hits.sort(key=lambda h: -h["count"])
     return {"query": q, "hits": hits[:SEARCH_MAX], "total": len(hits)}

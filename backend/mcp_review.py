@@ -14,7 +14,19 @@ import time
 from fastapi import HTTPException
 
 from backend import db
-from backend.mcp_fs import Ctx, apply_edits, doc_text, err, fake_request, is_text, need_own, resolve, version
+from backend.mcp_fs import (
+    Ctx,
+    apply_edits,
+    doc_text,
+    err,
+    fake_request,
+    is_text,
+    need_key_package,
+    need_own,
+    need_write,
+    resolve,
+    version,
+)
 from backend.services import change_packages as cp
 from backend.services import notifications, projects
 
@@ -110,6 +122,8 @@ def _apply_op(con, ctx: Ctx, pid: str, op: dict, files: dict) -> None:
     node = op.get("node") or resolve(ctx, op["path"], create=kind == "write")
     if node.get("project_id") != pid:
         raise err(400, "bad_path", f"{op['path']} is not in this project", hint="every op path starts with the project path")
+    if node.get("fenced"):
+        need_write(node)
     if kind == "write":
         _write_op(con, pid, op, node, files)
     elif kind == "edit":
@@ -127,6 +141,8 @@ def _apply_op(con, ctx: Ctx, pid: str, op: dict, files: dict) -> None:
         files[cp.key(stub)] = {**stub, "action": "delete", "base": base, **({"binary": True} if binary else {})}
     elif kind == "move":
         dest = op.get("dest") or resolve(ctx, op["to"], create=True)
+        if dest.get("fenced"):
+            need_write(dest)
         stub = _stub(node)
         binary = node["kind"] == "file" and not is_text(node["name"])
         cur = files.get(cp.key(stub))
@@ -181,6 +197,8 @@ def _propose(ctx: Ctx, project_id: str, ops: list[dict], title: str, package: st
             projects.require(con, project_id, ctx.user)
         except HTTPException:
             raise err(403, "forbidden", "Only project members can propose; ask the owner to add you") from None
+        if package:
+            need_key_package(ctx, project_id, package)
         prev = cp.get(con, project_id, package) if package else None
         files = {cp.key(f): f for f in (prev["files"] if prev else [])}
         for op in ops:
@@ -312,8 +330,8 @@ def _unread(ctx: Ctx, since: str) -> list[dict]:
     try:
         rows = con.execute("SELECT n.id,n.type,n.doc_id,n.text,n.project_id,n.ref,n.actor,n.created_at FROM notifications n "
                            "LEFT JOIN comments c ON c.id=n.ref WHERE n.recipient=? AND n.is_read=0 AND n.created_at>? "
-                           "AND (n.type<>'mention' OR c.package_id='') ORDER BY n.created_at LIMIT ?",
-                           (ctx.user, since, INBOX_MAX * 4)).fetchall()
+                           "AND (n.type<>'mention' OR c.package_id='') AND (?='' OR n.project_id=?) ORDER BY n.created_at LIMIT ?",
+                           (ctx.user, since, ctx.scope_project, ctx.scope_project, INBOX_MAX * 4)).fetchall()
         out = []
         for r in rows:
             mine = ctx.author and f"@{ctx.author.lower()}" in (r["text"] or "").lower()
@@ -321,24 +339,37 @@ def _unread(ctx: Ctx, since: str) -> list[dict]:
                 continue
             if r["type"] not in ("mention", "reviewed"):
                 continue
-            where = _where(con, r["doc_id"], r["project_id"])
+            where, pid = _where(con, r["doc_id"], r["project_id"])
+            if ctx.scope_project and pid != ctx.scope_project:  # the document moved to another project since
+                continue
             out.append({"id": r["id"], "type": r["type"], "text": r["text"], "path": where, "ref": r["ref"], "by": r["actor"], "at": r["created_at"]})
         return out[:INBOX_MAX]
     finally:
         con.close()
 
 
-def _where(con, doc_id: str, project_id: str) -> str:
+def _where(con, doc_id: str, project_id: str) -> tuple[str, str]:
+    """(path, current project id) a notification points at."""
     row = con.execute("SELECT d.title,d.folder,p.title AS pt,p.owner,p.id AS pid FROM docs d JOIN projects p ON p.id=d.project_id WHERE d.id=?", (doc_id,)).fetchone() if doc_id else None
     if row:
-        return "/" + "/".join(x for x in (row["pt"], row["folder"], row["title"]) if x)
+        return "/" + "/".join(x for x in (row["pt"], row["folder"], row["title"]) if x), row["pid"]
     p = con.execute("SELECT title FROM projects WHERE id=?", (project_id,)).fetchone() if project_id else None
-    return f"/{p['title']}/.proposals" if p else ""
+    return (f"/{p['title']}/.proposals" if p else ""), project_id
+
+
+def _in_scope(ctx: Ctx, nid: str) -> bool:
+    con = db.connect()
+    try:
+        row = con.execute("SELECT doc_id,project_id FROM notifications WHERE id=? AND recipient=?", (nid, ctx.user)).fetchone()
+        return bool(row) and row["project_id"] == ctx.scope_project and _where(con, row["doc_id"], row["project_id"])[1] == ctx.scope_project
+    finally:
+        con.close()
 
 
 async def inbox(ctx: Ctx, since: str = "", wait: float = 0, ack: list[str] | None = None) -> dict:
     for nid in ack or []:
-        await asyncio.to_thread(notifications.mark_read, nid, ctx.user)
+        if not ctx.scope_project or await asyncio.to_thread(_in_scope, ctx, nid):
+            await asyncio.to_thread(notifications.mark_read, nid, ctx.user)
     end = time.monotonic() + min(max(wait, 0), WAIT_MAX)
     while True:
         items = await asyncio.to_thread(_unread, ctx, since)

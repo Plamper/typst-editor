@@ -121,6 +121,7 @@ const shortD = s => {
   try { return new Intl.DateTimeFormat(langCur, { dateStyle: 'medium' }).format(new Date(s)) }
   catch (e) { return String(s).slice(0, 10) }
 }
+const ICO_KEY = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="10.5" r="3"/><path d="M7.6 8.4 13.5 2.5M11.2 4.8l1.6 1.6M9.6 6.4l1.2 1.2"/></svg>'
 const keyHint = k => {
   const pc = el('code', null, k.prefix ? `tpe_${k.prefix.slice(0, 8)}...` : 'tpe_...')
   return pc
@@ -399,31 +400,69 @@ function renderSettings() {
   const kn = keepField(el('input'), 'keyName'); kn.placeholder = t('settings.keyName'); kn.maxLength = 40; kn.setAttribute('aria-label', t('settings.keyName'))
   const roleOpts = [['editor', t('common.roleEditor')], ['reviewer', t('common.roleReviewer')]]
   const modeOpts = [['auto', t('settings.modeAuto')], ['direct', t('settings.modeDirect')], ['propose', t('settings.modePropose')]]
-  const expOpts = [['', t('settings.noExpiry')], ['30', t('settings.expDays', { n: 30 })], ['90', t('settings.expDays', { n: 90 })], ['365', t('settings.expDays', { n: 365 })]]
   const keySel = (opts, val, label) => {
     const s = el('select'); s.setAttribute('aria-label', label)
     opts.forEach(([v, lab]) => { const o = el('option', null, lab); o.value = v; if (v === val) o.selected = true; s.appendChild(o) })
     return s
   }
-  const rs = keepField(keySel(roleOpts, 'editor', t('common.roleAria')), 'keyRole')
-  const ms = keepField(keySel(modeOpts, 'auto', t('settings.keyModeAria')), 'keyMode'); ms.title = t('settings.keyMode')
-  const es = keepField(keySel(expOpts, '', t('settings.expiry')), 'keyExpiry')
-  const cb = el('button', null, t('common.create')); cb.type = 'button'
+  let onRole = null
+  const pickPill = (key, val, label, labels, items) => { // pill that opens the app menu (as the sidebar three-dot does); value lives in .value
+    const b = el('button', 'keyPick'); b.type = 'button'; b.value = val; keepField(b, key)
+    b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); b.dataset.sideMenu = ''
+    const paint = (text = labels[b.value], hint = text) => { b.textContent = text; b.title = hint; b.setAttribute('aria-label', `${label}: ${text}`) } // title: long scopes are cut with an ellipsis
+    const set = v => { b.value = v; paint(); if (key === 'keyRole') onRole?.(v) }
+    b.lock = (text, hint) => { b.disabled = !!text; text ? paint(text, hint) : paint() } // fixed value, the stored choice comes back on unlock
+    b.sideMenuItems = () => items(b.value, set)
+    set(b.value in labels ? b.value : val)
+    return b
+  }
+  const flat = (key, val, label, opts) => pickPill(key, val, label, Object.fromEntries(opts), (cur, set) => opts.map(([v, l]) => ({ label: l, checked: v === cur, run: () => set(v) })))
+  const rs = flat('keyRole', 'editor', t('common.roleAria'), [['editor', t('settings.keyCanEdit')], ['reviewer', t('settings.keyCanReview')]])
+  const ms = flat('keyMode', 'auto', t('settings.keyModeAria'), [['auto', t('settings.keyApplyAuto')], ['direct', t('settings.keyApplyDirect')], ['propose', t('settings.keyApplyPropose')]])
+  const es = flat('keyExpiry', '', t('settings.expiry'), [['', t('settings.keyExpNever')], ...[30, 90, 365].map(n => [String(n), t('settings.keyExpIn', { n })])])
+  const scopes = projects.map(p => { // value is the MCP path, Title@owner for shared projects
+    const path = '/' + (p.owner === user ? p.title : `${p.title}@${p.owner}`), label = p.owner === user ? p.title : `${p.title} (${p.owner})`
+    return { path, label, folders: projectTree(p, { documents: p.documents || [], files: p.files || [] }).all }
+  })
+  const scopeLabels = { '': t('settings.keyScopeAny') }
+  for (const s of scopes) {
+    scopeLabels[s.path] = t('settings.keyScopeOnly', { path: s.label })
+    for (const f of s.folders) scopeLabels[`${s.path}/${f}/`] = t('settings.keyScopeOnly', { path: [s.label, ...f.split('/')].join(' / ') })
+  }
+  const sc = pickPill('keyScope', '', t('settings.keyScope'), scopeLabels, (cur, set) => [ // projects on top, their folders in a submenu: stays short with many projects
+    { label: t('settings.keyScopeAny'), checked: !cur, run: () => set('') },
+    ...(scopes.length ? [{ sep: true }] : []),
+    ...scopes.map(s => !s.folders.length ? { label: s.label, checked: cur === s.path, run: () => set(s.path) } : {
+      label: s.label, checked: cur === s.path || cur.startsWith(s.path + '/'),
+      submenu: () => [{ label: t('settings.keyScopeWhole'), checked: cur === s.path, run: () => set(s.path) }, { sep: true },
+        ...s.folders.map(f => ({ label: f.split('/').join(' / '), checked: cur === `${s.path}/${f}/`, run: () => set(`${s.path}/${f}/`) }))], // trailing /: the folder, not a same-named document
+    }),
+  ])
+  kn.classList.add('keyGrow'); ms.classList.add('keyGrow'); sc.classList.add('keyShrink') // each line runs up to the button: both end on one edge
+  const cb = el('button', 'keyCreateBtn'); cb.type = 'button'; cb.innerHTML = ICO_KEY; cb.append(el('span', null, t('settings.keyCreate'))); cb.title = t('settings.keyCreateFull'); cb.setAttribute('aria-label', cb.title)
   cb.onclick = e => {
     e.stopPropagation() // sync renderSettings below detaches e.target: without this the document outside-click closer hides setPop
     if (cb.disabled) return
     if (!kn.value.trim()) { settingsError(t('settings.needKeyName')); return }
     cb.disabled = true
-    api('POST', '/api/keys', { name: kn.value.trim(), role: rs.value, mode: ms.value, expires_in_days: es.value ? +es.value : null })
+    api('POST', '/api/keys', { name: kn.value.trim(), role: rs.value, mode: ms.disabled ? 'propose' : ms.value, expires_in_days: es.value ? +es.value : null, scope: sc.value })
       .then(d => { // no refetch: one POST per create, list updates locally (was POST+GET, 2 keys-bucket hits)
         lastKeySecret = d.key
-        kn.value = ''; rs.value = 'editor'; ms.value = 'auto'; es.value = ''
-        apiKeys = [...(apiKeys || []), { id: d.id, name: d.name, prefix: d.prefix, role: d.role, mode: d.mode, expires_at: d.expires_at || '', last_used: '', created_at: '' }]
+        kn.value = ''; rs.value = 'editor'; ms.value = 'auto'; es.value = ''; sc.value = ''
+        apiKeys = [...(apiKeys || []), { id: d.id, name: d.name, prefix: d.prefix, role: d.role, mode: d.mode, expires_at: d.expires_at || '', last_used: '', created_at: '', scope: d.scope || '' }]
       })
       .catch(e => settingsError(e.message)).finally(() => { renderSettings(); showKeySecret() })
   }
   kn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); cb.click() } }
-  const cr = el('div', 'keyCreateRow'); cr.append(kn, rs, ms, es, cb)
+  onRole = v => ms.lock(v === 'reviewer' ? t('settings.keyApplyPropose') : '', t('settings.keyReviewerProposes')); onRole(rs.value)
+  const fields = { name: kn, role: rs, scope: sc, mode: ms, expiry: es }
+  const cr = el('div', 'keyCreateRow') // two fixed sentence lines and one button beside both: nothing reflows, a long pill is cut instead
+  for (const tpl of [t('settings.keyLine1'), t('settings.keyLine2')]) {
+    const line = el('div', 'keyLine')
+    tpl.split(/\{(\w+)\}/).forEach((part, i) => { if (i % 2) line.append(fields[part]); else if (part.trim()) line.append(el('span', null, part.trim())) })
+    cr.appendChild(line)
+  }
+  cr.appendChild(cb)
   const createSec = ksec(cr); createSec.classList.add('keyCreateSec'); keySecs.push(createSec)
   if (apiKeys === null) {
     keySecs.push(ksec(el('div', null, apiKeysLoading ? t('settings.loading') : '')))
@@ -435,7 +474,9 @@ function renderSettings() {
       const left = el('div', 'keyMain')
       const nm = el('span', 'keyName', k.name); nm.title = k.name
       const pc = keyHint(k); pc.title = k.prefix ? `tpe_${k.prefix}…` : ''
-      const meta = el('span', 'val keyMeta'); meta.append(pc, el('span', null, '· ' + (k.expires_at ? t('settings.expires', { date: shortD(k.expires_at) }) : t('settings.neverExpires'))))
+      const sp = el('span', null, '· ' + (k.scope ? k.scope.replace(/^\/|\/$/g, '').split('/').join(' / ') : t('settings.keyScopeAll'))); sp.title = t('settings.keyScopeHint')
+      const meta = el('span', 'val keyMeta'); meta.append(pc, sp) // no expiry is the default: only a real date earns space
+      if (k.expires_at) meta.append(el('span', null, '· ' + t('settings.expires', { date: shortD(k.expires_at) })))
       left.append(nm, meta)
       const inPlace = (sel, field, msg) => { // role and mode change in place: PATCH keeps the secret alive
         sel.onchange = () => {

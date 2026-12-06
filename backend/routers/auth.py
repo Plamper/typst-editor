@@ -333,12 +333,38 @@ def _key_mode(mode: str, req: Request) -> str:
     return mode
 
 
+def _scope(user: str, path: str) -> tuple[str, str]:
+    """(project id, folder) a new key is limited to; ('', '') for all projects."""
+    from backend import mcp_fs
+    if not path.strip("/ "):
+        return "", ""
+    try:
+        node = mcp_fs.resolve(mcp_fs.Ctx(user=user), path.strip(), folder_only=path.strip().endswith("/"))  # "/P/F/": the folder, even next to a same-named file or document
+    except HTTPException:
+        raise HTTPException(400, "Limit the key to an existing project or folder, like /Project/Folder") from None
+    if node["kind"] not in ("project", "folder"):
+        raise HTTPException(400, "Limit the key to a project or folder, not a single document or file")
+    from backend.routers.project_folders import folder_path
+    folder = node.get("folder", "")
+    if folder and folder_path(folder, new=False) != folder:  # handlers clean paths again: a legacy name would fence one folder and write another
+        raise HTTPException(400, "This folder has an old-style name; rename it before limiting a key to it")
+    return node["project_id"], folder
+
+
+def _scope_paths(con, user: str, rows) -> dict[str, str]:
+    from backend import mcp_fs
+    names = {p["id"]: p["name"] for p in mcp_fs.visible_projects(con, mcp_fs.Ctx(user=user))}
+    return {r["id"]: "/" + names.get(r["scope_project"], "?") + (f"/{r['scope_folder']}/" if r["scope_folder"] else "")  # folder scopes end in / like the paths that create them
+            for r in rows if r["scope_project"]}
+
+
 @router.post("/api/keys")
 def create_key(b: KeyCreate, req: Request, authn: tuple[str, str] = Depends(me_with_key)) -> dict:
     user, cap = authn
     deps.limited(req, "keys", user)
     role = _key_role(b.role, cap)
     mode = _key_mode(b.mode, req)
+    scope_project, scope_folder = _scope(user, b.scope)
     nm = b.name.strip()[:40]
     if not nm:
         raise HTTPException(400, "Enter a key name.")
@@ -359,14 +385,15 @@ def create_key(b: KeyCreate, req: Request, authn: tuple[str, str] = Depends(me_w
         con = db.connect()
         try:
             try:
-                con.execute("INSERT INTO api_keys (id, username, name, prefix, key_hash, role, mode, expires_at, created_at) "
-                            "VALUES (?,?,?,?,?,?,?,?,?)",
-                            (kid, user, nm, prefix, auth.sha(full), role, mode, expires_at, db.now_iso()))
+                con.execute("INSERT INTO api_keys (id, username, name, prefix, key_hash, role, mode, expires_at, created_at, "
+                            "scope_project, scope_folder) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (kid, user, nm, prefix, auth.sha(full), role, mode, expires_at, db.now_iso(), scope_project, scope_folder))
                 con.commit()
             except sqlite3.IntegrityError:
                 continue
+            scope = _scope_paths(con, user, [{"id": kid, "scope_project": scope_project, "scope_folder": scope_folder}]).get(kid, "")
             return {"id": kid, "name": nm, "prefix": prefix,
-                    "key": full, "role": role, "mode": mode, "expires_at": expires_at}
+                    "key": full, "role": role, "mode": mode, "expires_at": expires_at, "scope": scope}
         finally:
             con.close()
     raise HTTPException(500, "Key creation failed")
@@ -378,9 +405,10 @@ def list_keys(req: Request, authn: tuple[str, str] = Depends(me_with_key)) -> di
     deps.limited(req, "keys", user)
     con = db.connect()
     try:
-        rows = con.execute("SELECT id, name, prefix, role, mode, expires_at, last_used, created_at FROM api_keys "
-                           "WHERE username=? AND revoked=0 ORDER BY created_at", (user,)).fetchall()
-        return {"keys": [dict(r) for r in rows]}
+        rows = con.execute("SELECT id, name, prefix, role, mode, expires_at, last_used, created_at, scope_project, scope_folder "
+                           "FROM api_keys WHERE username=? AND revoked=0 ORDER BY created_at", (user,)).fetchall()
+        scopes = _scope_paths(con, user, rows)
+        return {"keys": [{**{k: r[k] for k in r.keys() if not k.startswith("scope_")}, "scope": scopes.get(r["id"], "")} for r in rows]}
     finally:
         con.close()
 

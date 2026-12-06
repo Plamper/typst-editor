@@ -8,7 +8,7 @@ import mimetypes
 from fastapi import HTTPException
 
 from backend import render
-from backend.mcp_fs import Ctx, err, read_bytes, resolve, version
+from backend.mcp_fs import Ctx, err, need_write, read_bytes, resolve, version
 from backend.routers import transfer
 from backend.services import project_files
 
@@ -119,6 +119,8 @@ async def upload(ctx: Ctx, path: str, base: str) -> dict:
     node = resolve(ctx, path, create=True)
     if node["kind"] not in ("doc", "new_doc", "file", "new_file", "template", "new_template"):
         raise err(400, "bad_path", "Upload to a document, file or template path")
+    if node.get("fenced"):
+        need_write(node)
     url = _link(base, transfer.offer_upload(ctx, node["path"]))
     return {"path": node["path"], "url": url, "expires_in": int(transfer.TTL), "max_bytes": 10 * 1024 * 1024,
             "hint": f"curl -sS -T <local-file> '{url}'  (one use; replaces the target)"}

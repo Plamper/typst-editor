@@ -51,6 +51,7 @@ class Op(BaseModel):
     content_base64: str = ""
     edits: list[Edit] = []
     to: str = ""
+    fix_refs: bool = True
 
 
 def _code(status: int) -> str:
@@ -92,7 +93,8 @@ def _auth() -> tuple[fs.Ctx, str, str]:
     if _proxy_trusted(req) and req.headers.get("x-forwarded-proto"):
         scheme = req.headers["x-forwarded-proto"].split(",")[-1].strip()
     base = f"{scheme}://{req.headers.get('host', req.url.netloc)}"
-    ctx = fs.Ctx(user=hit["user"], cap=hit["role"], author=(hit.get("key_name") or "").strip() or hit["user"], mode=hit.get("mode", "auto"))
+    ctx = fs.Ctx(user=hit["user"], cap=hit["role"], author=(hit.get("key_name") or "").strip() or hit["user"], mode=hit.get("mode", "auto"),
+                 scope_project=hit["scope_project"], scope_folder=hit["scope_folder"], key_created=hit["created_at"])
     return ctx, hit["id"], base
 
 
@@ -208,7 +210,7 @@ async def propose(project: str, ops: list[Op], title: str = "", package: str = "
             elif o.op == "edit":
                 internal.append({"op": "edit", "path": o.path, "edits": [e.model_dump() for e in o.edits]})
             elif o.op == "move":
-                internal += fs.move_ops(c, o.path, o.to)
+                internal += fs.move_ops(c, o.path, o.to, o.fix_refs)
             else:
                 internal.append({"op": "delete", "path": o.path})
         return await mcp_review.propose(c, node["project_id"], internal, title, package)

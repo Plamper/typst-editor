@@ -165,7 +165,7 @@ def create_document(project_id: str, b: ProjectDoc, req: Request, user: str = De
                         (did, owner, b.title.strip(), b.content, folder, project_id, now, now))
         except sqlite3.IntegrityError as e:
             raise HTTPException(409, "Document title already exists") from e
-        if user == owner:  # only the owner's own private templates may land in the shared library
+        if user == owner and not getattr(req.state, "no_templates", False):  # only the owner's own private templates may land in the shared library
             projects.attach_doc(con, did, project_id)
     quota.invalidate_quota_cache(owner)
     projects.notify(project_id)

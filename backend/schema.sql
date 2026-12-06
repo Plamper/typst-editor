@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
     key_hash TEXT NOT NULL UNIQUE,
     role TEXT NOT NULL DEFAULT 'editor',
     mode TEXT NOT NULL DEFAULT 'auto', -- auto: propose in shared projects, else direct
+    scope_project TEXT NOT NULL DEFAULT '', -- '' = all projects; else the only project the key sees
+    scope_folder TEXT NOT NULL DEFAULT '', -- '' = whole project; else changes only inside this folder
     expires_at TEXT NOT NULL DEFAULT '',
     last_used TEXT NOT NULL DEFAULT '',
     revoked INTEGER NOT NULL DEFAULT 0,

@@ -22,6 +22,7 @@ Each key has:
 | Role | `editor`, `reviewer` | Upper limit for what the key may do. The effective right in a project is the lower of the key role and your own role there. A key never gets owner rights. |
 | Mode | `auto`, `direct`, `propose` | How changes are applied, see below. |
 | Expiry | optional | The key stops working after this date. |
+| Scope | optional, `/Project` or `/Project/Folder` | The key only sees this project; templates, trash and other projects are hidden. With a folder it changes, creates, moves and proposes only inside that folder; the rest of the project stays readable and commentable, and moves that would rewrite references outside the folder are refused. Scoped keys only work over MCP and only touch their own proposals. |
 
 Keys can be revoked at any time. The app keeps a log of the last 500 tool calls per key.
 

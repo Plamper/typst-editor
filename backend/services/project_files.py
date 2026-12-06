@@ -323,11 +323,14 @@ def _target(path: str, target: str) -> str:
     return t
 
 
-def ref_changes(con: sqlite3.Connection, project_id: str, moves: dict[str, str], doc_moves: dict[str, str] | None = None) -> list[dict]:
+def ref_changes(con: sqlite3.Connection, project_id: str, moves: dict[str, str], doc_moves: dict[str, str] | None = None,
+                extra: frozenset[str] = frozenset(), with_dir: bool = False) -> list[dict]:
     """What moving files (`moves`, old -> new path) and documents (`doc_moves`, id -> new folder) rewrites:
-    {"in": text, "old": quoted ref, "new": quoted ref afterwards} for every quoted reference that changes."""
+    {"in": text, "old": quoted ref, "new": quoted ref afterwards} for every quoted reference that changes.
+    `extra`: files that will exist by then (a document about to become a .typ file).
+    `with_dir` adds the folder each text lives in ("in" is a label: titles may contain "/")."""
     doc_moves = doc_moves or {}
-    paths = {r[0] for r in con.execute("SELECT path FROM project_files WHERE project_id=?", (project_id,))}
+    paths = {r[0] for r in con.execute("SELECT path FROM project_files WHERE project_id=?", (project_id,))} | extra
     texts_in = [(posixpath.join(d["folder"], d["title"]), d["folder"], doc_moves.get(d["id"], d["folder"]), doc_text(d["id"], d["content"]))
                 for d in con.execute("SELECT id,title,folder,content FROM docs WHERE project_id=? AND trashed=0 ORDER BY folder,title", (project_id,))]
     texts_in += [(p, posixpath.dirname(p), posixpath.dirname(moves.get(p, p)), text) for p, text in sorted(texts(con, project_id).items())]
@@ -335,7 +338,7 @@ def ref_changes(con: sqlite3.Connection, project_id: str, moves: dict[str, str],
     for name, old_base, new_base, text in texts_in:
         for m in resources.REF_RE.finditer(text):
             new = relocate_refs(m.group(0), old_base, new_base, moves, paths)[1:-1]
-            if new != m.group(1) and (change := {"in": name, "old": m.group(1), "new": new}) not in out:
+            if new != m.group(1) and (change := {"in": name, "old": m.group(1), "new": new, **({"dir": old_base} if with_dir else {})}) not in out:
                 out.append(change)
     return out
 
