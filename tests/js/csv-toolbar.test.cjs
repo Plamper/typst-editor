@@ -19,6 +19,7 @@ function csvContext() {
 function toolbarSpec(text, from, to, open = '*', close = open) {
   const saved = []
   const c = vm.createContext({ tplName: 'main.typ', activeFile: '', tabName: () => 'main.typ', MutationObserver: class { observe() {} },
+    $: () => ({ addEventListener() {} }), undo() {}, redo() {}, undoDepth: () => 0, redoDepth: () => 0,
     document: { querySelectorAll: () => [] },
     cm: { contentDOM: { getAttribute: () => 'true', addEventListener() {} },
       state: { doc: { get length() { return text.length }, sliceString: (a, b) => text.slice(a, b) }, selection: { main: { from, to } }, facet: () => true },

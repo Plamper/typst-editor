@@ -1,7 +1,7 @@
 import * as Y from '/vendor/yjs-13.6.27-232b4982bc3f.js'
 import { WebsocketProvider } from '/vendor/y-websocket-1.5.0-8a98fc0aad78.js'
-import * as CMV from './vendor-cm.js?v=7' // bundled locally: single instance, no CDN risk
-const { EditorView, minimalSetup, Compartment, EditorState, StateField, StateEffect, RangeSet, Prec, hoverTooltip, keymap, Decoration, WidgetType, lineNumbers, gutterLineClass, GutterMarker, autocompletion, startCompletion, acceptCompletion, currentCompletions, closeCompletion, moveCompletionSelection, closeBrackets, snippetCompletion, nextSnippetField, prevSnippetField, indentMore, indentLess, foldGutter, foldKeymap, bracketMatching, indentUnit, typst_lezer, typstBuiltinSignatures, typstGlobalCompletions, typstMathCompletions, typstParser, typstTags, syntaxHighlighting, HighlightStyle, tags, linter, setDiagnostics, forEachDiagnostic } = CMV // must match vendor build (cache-busted via ?v=6)
+import * as CMV from './vendor-cm.js?v=8' // bundled locally: single instance, no CDN risk
+const { EditorView, minimalSetup, Compartment, EditorState, StateField, StateEffect, RangeSet, Prec, hoverTooltip, keymap, Decoration, WidgetType, lineNumbers, gutterLineClass, GutterMarker, autocompletion, startCompletion, acceptCompletion, currentCompletions, closeCompletion, moveCompletionSelection, closeBrackets, snippetCompletion, nextSnippetField, prevSnippetField, indentMore, indentLess, undo, redo, undoDepth, redoDepth, foldGutter, foldKeymap, bracketMatching, indentUnit, typst_lezer, typstBuiltinSignatures, typstGlobalCompletions, typstMathCompletions, typstParser, typstTags, syntaxHighlighting, HighlightStyle, tags, linter, setDiagnostics, forEachDiagnostic } = CMV // must match vendor build (cache-busted via ?v=8)
 // self-hosted vendor bundle (see vendor/manifest.json): versions pinned, no SRI overhead
 // TODO(modules/): split this inline script into modules/ (api.js, sidebar.js, comments.js, preview.js, dialogs.js)
 //   once the backend refactor lands — kept inline + unminified for reviewability in this run.
@@ -51,9 +51,33 @@ let filesDirty = true, filesAt = 0, shadowSig = '' // file list cache (no GET pe
 const FILES_TTL = 15000 // collaborators' uploads show up within this window
 const SAVE_MS = 2500, RENDER_MS = 300, POLL_MS = 5000, SYNC_MS = 40, SYNC_PX = 8 // debounce/intervals + scroll quiet (px)
 const SEARCH_MS = 350, DIFF_MAX = 400, DIFF_OUT = 120 // search debounce, diff line caps
-function clampSplit(w) { return Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, w)) } // fn not const: top init runs first (TDZ fix)
+function splitToolsMin() { // one toolbar row, the flexible spacer may collapse
+  const t = $('tools')
+  if (!t || !t.getClientRects().length) return SPLIT_TOOLS_PX
+  const cs = getComputedStyle(t), gap = parseFloat(cs.columnGap) || 0
+  let w = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0), n = 0
+  for (const c of t.children) {
+    if (!c.getClientRects().length) continue
+    if (!c.classList.contains('tsp')) { // the spacer may collapse to zero, its gap stays
+      const s = getComputedStyle(c)
+      w += c.getBoundingClientRect().width + (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0)
+    }
+    w += n++ ? gap : 0
+  }
+  return n ? Math.ceil(w) + 2 : SPLIT_TOOLS_PX
+}
+function splitLimits() { // % range, bounded by both toolbars in px (editor history/format, preview zoom pill)
+  const total = $('mid').getBoundingClientRect().width
+  if (!total) return { min: SPLIT_MIN, max: SPLIT_MAX }
+  const min = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, splitToolsMin() / total * 100))
+  const max = Math.max(min, Math.min(SPLIT_MAX, (total - SPLIT_PV_PX) / total * 100))
+  return { min, max }
+}
+function clampSplit(w) { const { min, max } = splitLimits(); return Math.max(min, Math.min(max, w)) } // fn not const: top init runs first (TDZ fix)
 const AV_SIZE = 64 // avatar px
 const SPLIT_MIN = 25, SPLIT_MAX = 85 // editor width in %
+const SPLIT_TOOLS_PX = 540, SPLIT_PV_PX = 315 // toolbar widths that may not be undercut
+const SPLIT_SNAP = .3 // dragging past a limit by this share of the shrinking pane, then releasing, switches to editor-only / preview-only
 const ED_MIN = 10, ED_MAX = 24, ED_STEP = 1, ED_DEF = 14 // editor font
 const PV_MIN = 30, PV_MAX = 400, PV_STEP = 10, PV_DEF = 100 // preview zoom (400: zoom may exceed container, preview scrolls)
 const PV_SLIDER_STEP = 5 // settings slider granularity (toolbar buttons keep PV_STEP)

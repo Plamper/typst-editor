@@ -169,6 +169,29 @@ aside .menu-open .mini { visibility: visible; } /* keep every row action visible
 
 /* View modes */
 body.read #leftCol, body.read #split { display: none; }
+#mid:is(.snap-code, .snap-preview) #split::after { background: var(--line); left: 4px; width: 1px; } /* the hint takes over from the drag line */
+#mid.snap-preview #leftCol { position: relative; --dir: -1; --side: left; }
+#mid.snap-code #rightCol { --dir: 1; --side: right; }
+:is(#mid.snap-code #rightCol, #mid.snap-preview #leftCol)::before { content: ''; position: absolute; inset: 0; z-index: 19; background: var(--bg); opacity: calc(var(--snap) * .6); pointer-events: none; transition: opacity .12s ease; }
+:is(#mid.snap-code #rightCol, #mid.snap-preview #leftCol)::after {
+  content: attr(data-snap); position: absolute; left: 50%; top: 50%; z-index: 20; pointer-events: none; white-space: nowrap;
+  transform: translate(calc(-50% + var(--snap) * var(--dir) * 28px), -50%) scale(calc(.92 + var(--snap) * .08)); opacity: var(--snap); /* drifts with the pull */
+  padding: 7px 14px; font: 500 13px/1 var(--ui); color: var(--text);
+  background: linear-gradient(to var(--side), var(--acc-soft) calc(var(--snap) * 100%), transparent 0) color-mix(in srgb, var(--card) 88%, transparent); /* fills up while pulling */
+  border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--sh-pop);
+  -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%);
+  transition: opacity .12s ease, transform .12s ease, background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+:is(#mid.snap-armed.snap-code #rightCol, #mid.snap-armed.snap-preview #leftCol)::after { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+#mid.snap-go #leftCol { transition: width .28s cubic-bezier(.3, 0, .2, 1); }
+#mid.snap-go :is(#leftCol, #rightCol) { overflow: hidden; }
+#mid.snap-go #leftCol > * { width: var(--lw); min-width: var(--lw); }
+#mid.snap-go #rightCol { align-items: flex-end; }
+#mid.snap-go #rightCol > :not(#pvTools) { width: var(--rw); min-width: var(--rw); }
+#mid.snap-go #split { visibility: hidden; }
+#mid #pvTools { transition: opacity .18s ease .04s; }
+#mid.snap-go #pvTools { opacity: 0; transition: none; }
+#mid.snap-go :is(#leftCol, #rightCol)::after { opacity: 0; }
 body.read #syncBtn, body.read #followBtn, body.editonly #syncBtn, body.editonly #followBtn { display: none; }
 body.editonly #rightCol, body.editonly #split, body.editonly #vsplit { display: none; }
 body.editonly #leftCol { width: 100% !important; }

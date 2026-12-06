@@ -593,21 +593,42 @@ $('avPick').onchange = () => { // square, AV_SIZE, center
   im.src = URL.createObjectURL(f)
 }
 // drag pane border (browser remembers pos)
-function updSplitAria() { try { $('split').setAttribute('aria-valuenow', Math.round(parseFloat($('leftCol').style.width) || 50)) } catch (e) {} }
+function updSplitAria() {
+  try {
+    const { min, max } = splitLimits()
+    $('split').setAttribute('aria-valuemin', Math.round(min))
+    $('split').setAttribute('aria-valuemax', Math.round(max))
+    $('split').setAttribute('aria-valuenow', Math.round(parseFloat($('leftCol').style.width) || 50))
+  } catch (e) {}
+}
 function updSideAria() { try { $('sideSplit').setAttribute('aria-valuenow', Math.round(sideEl.getBoundingClientRect().width)) } catch (e) {} }
 function updVsplitAria() { try { $('vsplit').setAttribute('aria-valuenow', Math.round($('leftCol').getBoundingClientRect().height)) } catch (e) {} }
 try { const w = +localStorage.getItem('typst_split'); if (w >= SPLIT_MIN && w <= SPLIT_MAX) $('leftCol').style.width = clampSplit(w) + '%' } catch (e) {}
 $('split').addEventListener('mousedown', e => {
   e.preventDefault()
   const r0 = $('mid').getBoundingClientRect(), x0 = e.clientX, w0 = $('leftCol').getBoundingClientRect().width
+  const { min, max } = splitLimits() // measured once per drag
+  let snap = ''
+  $('leftCol').dataset.snap = t('shell.vRead'); $('rightCol').dataset.snap = t('shell.vEdit') // labels of the dimmed pane
   $('split').classList.add('drag')
+  const lo = min * (1 - SPLIT_SNAP), hi = max + (100 - max) * SPLIT_SNAP // snap points past the limits
   const mv = ev => {
-    $('leftCol').style.width = clampSplit((w0 + ev.clientX - x0) / r0.width * 100) + '%'
+    const w = (w0 + ev.clientX - x0) / r0.width * 100, cw = Math.max(min, Math.min(max, w))
+    const over = w > max ? (w - max) / (hi - max) : w < min ? (w - min) / (min - lo) : 0 // pull past a limit, ±1 = snap
+    snap = over >= 1 ? 'code' : over <= -1 ? 'preview' : '' // release switches to that single view
+    const m = $('mid')
+    m.classList.toggle('snap-code', over > 0); m.classList.toggle('snap-preview', over < 0); m.classList.toggle('snap-armed', !!snap)
+    m.style.setProperty('--snap', Math.min(1, Math.abs(over)))
+    $('leftCol').style.width = cw + '%'
     updSplitAria()
   }
   const up = () => {
     removeEventListener('mousemove', mv); removeEventListener('mouseup', up)
     $('split').classList.remove('drag')
+    const m = $('mid')
+    if (snap) return swipeView(snap === 'code' ? 'editor' : 'read')
+    m.style.setProperty('--snap', 0) // hint fades out, then goes
+    setTimeout(() => { if (!$('split').classList.contains('drag')) m.classList.remove('snap-code', 'snap-preview') }, 150)
     lsSet('typst_split', parseFloat($('leftCol').style.width))
   }
   addEventListener('mousemove', mv); addEventListener('mouseup', up)
@@ -681,6 +702,11 @@ $('split').addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') { $('leftCol').style.width = clampSplit(cur - 2) + '%'; updSplitAria(); lsSet('typst_split', parseFloat($('leftCol').style.width)); e.preventDefault() }
   if (e.key === 'ArrowRight') { $('leftCol').style.width = clampSplit(cur + 2) + '%'; updSplitAria(); lsSet('typst_split', parseFloat($('leftCol').style.width)); e.preventDefault() }
 })
+addEventListener('resize', () => { // the px floors follow the window: no wrapped toolbar, no clipped zoom pill
+  if (document.body.classList.contains('read') || document.body.classList.contains('editonly')) return
+  $('leftCol').style.width = clampSplit(parseFloat($('leftCol').style.width) || 50) + '%'
+  updSplitAria()
+})
 kb($('vsplit'), () => { $('leftCol').style.height = ''; $('leftCol').style.flex = ''; updVsplitAria() }) // keyboard: reset height
 $('vsplit').addEventListener('keydown', e => { // arrows: resize editor height
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -695,22 +721,40 @@ matchMedia('(max-width:720px)').addEventListener('change', m => { // back on des
   else document.body.classList.add('noside')
   updScrim()
 })
-function setView(m) { // 3-way segment: editor | split | read (not 1 read-mode button)
-  document.body.classList.toggle('read', m === 'read')
-  document.body.classList.toggle('editonly', m === 'editor')
+function markView(m) { // segment buttons (and the menu ticks read from them) follow at once, also while the panes still slide
   for (const [id, on] of [['vEdit', m === 'editor'], ['vSplit', m === 'split'], ['vRead', m === 'read']]) {
     $(id).classList.toggle('on', on)
     $(id).setAttribute('aria-pressed', on)
   }
+}
+function setView(m) { // 3-way segment: editor | split | read (not 1 read-mode button)
+  document.body.classList.toggle('read', m === 'read')
+  document.body.classList.toggle('editonly', m === 'editor')
+  markView(m)
   $('leftCol').style.height = ''; $('leftCol').style.flex = '' // mobile drag height must not survive view switch
   updVsplitAria()
   if (m !== 'editor') scrollApplyPreview() // preview was hidden on open: apply the saved spot now
   if (m !== 'read') scrollApplyEditor() // editor was hidden on open: same for its saved line
   if (popAnchor != null) movePop()
 }
-$('vEdit').onclick = () => setView('editor')
-$('vSplit').onclick = () => setView('split')
-$('vRead').onclick = () => setView('read')
+let swipeDone = null // finishes a running swipe at once, so a click during it acts on the settled view
+function swipeView(to) { // the panes slide to the new view, then setView; the split width stays for the way back
+  swipeDone?.()
+  const m = $('mid'), lc = $('leftCol'), b = document.body, keep = parseFloat(lc.style.width) || 50
+  const from = b.classList.contains('read') ? 'read' : b.classList.contains('editonly') ? 'editor' : 'split'
+  const end = () => { clearTimeout(timer); swipeDone = null; m.classList.remove('snap-code', 'snap-preview', 'snap-armed', 'snap-go'); m.style.removeProperty('--snap'); lc.style.width = keep + '%'; setView(to) }
+  let timer = 0
+  if (from === to || !m.getClientRects().length || matchMedia('(max-width:720px), (prefers-reduced-motion: reduce)').matches) return end()
+  const w = { editor: 100, read: 0, split: keep }, total = m.getBoundingClientRect().width
+  const lw = w[to] || w[from], rw = 100 - w[to] || 100 - w[from] // content keeps its final size (or its last one when leaving): no reflow
+  m.style.setProperty('--lw', lw * total / 100 + 'px'); m.style.setProperty('--rw', rw * total / 100 + 'px')
+  b.classList.remove('read', 'editonly'); lc.style.width = w[from] + '%'; void lc.offsetWidth
+  m.classList.add('snap-go'); lc.style.width = w[to] + '%'; markView(to)
+  timer = setTimeout(end, 280); swipeDone = end
+}
+$('vEdit').onclick = () => swipeView('editor')
+$('vSplit').onclick = () => swipeView('split')
+$('vRead').onclick = () => swipeView('read')
 // editor font + preview zoom (edSize/pvZoom declared above)
 function setEd(v) { edSize = Math.max(ED_MIN, Math.min(ED_MAX, Math.round(v))); applyEd(); saveSet() }
 window.editorFont = { min: ED_MIN, max: ED_MAX, step: ED_STEP, get: () => edSize, set: setEd } // the slider rows mirror the Settings value

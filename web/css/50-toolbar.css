@@ -16,9 +16,9 @@
 #tools .fmt .glyph.u { text-decoration: underline; text-underline-offset: 2px; }
 #tools .fmt .glyph.m { font: 500 13px/1 var(--mono); }
 #tools .tsp { flex: 1; }
-#tools .grp { display: inline-flex; align-items: center; gap: 2px; }
-#tools #fontBtn .aa { font: 700 15px/1 var(--ui); letter-spacing: -.5px; }
-#tools #fontBtn .aa .small { font-size: 10px; }
+#tools .grp { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; }
+#tools #fontBtn .aa { display: inline-flex; align-items: baseline; gap: 1px; font: 650 16px/1 var(--ui); letter-spacing: -.03em; }
+#tools #fontBtn .aa .small { font-size: 11px; font-weight: 600; letter-spacing: 0; }
 #tools #imgBtn, #tools #tplBtn, #tools #symBtn, #tools #citeLibrary, #tools #colWrap { display: none !important; }
 #tools #fmtDoc { display: none; }
 #tools .colBtn { position: relative; width: 30px; height: 30px; flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; border-radius: var(--r-sm); color: var(--text); cursor: pointer; transition: background-color .12s ease; }

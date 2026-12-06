@@ -2,7 +2,7 @@
 // CI job "vendor-bundle" rebuilds and fails on diff or > 700KB.
 // One bundle, one instance per package: no CDN, no duplication problem.
 export { EditorView, minimalSetup } from "codemirror";
-export { indentMore, indentLess } from "@codemirror/commands";
+export { indentMore, indentLess, undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 export { Compartment, EditorState, StateField, StateEffect, RangeSet, Prec } from "@codemirror/state";
 export { hoverTooltip, keymap, Decoration, WidgetType, lineNumbers, gutterLineClass, GutterMarker } from "@codemirror/view";
 export { autocompletion, startCompletion, acceptCompletion, currentCompletions, closeCompletion, moveCompletionSelection, closeBrackets, snippetCompletion, nextSnippetField, prevSnippetField } from "@codemirror/autocomplete";

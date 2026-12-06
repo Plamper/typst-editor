@@ -56,6 +56,16 @@ document.querySelectorAll('[data-fmt]').forEach(b => {
   b.addEventListener('mousedown', e => e.preventDefault()) // keep the editor selection while clicking
   b.onclick = () => fmtApply(b.dataset.fmt)
 })
-const fmtSync = () => { const on = cm.contentDOM.getAttribute('contenteditable') === 'true'; document.querySelectorAll('[data-fmt]').forEach(b => { b.disabled = !on }) }
+for (const [id, command] of [['undoBtn', undo], ['redoBtn', redo]]) {
+  const b = $(id)
+  b.addEventListener('mousedown', e => e.preventDefault()) // keep the editor selection while clicking
+  b.onclick = () => { command(cm); cm.focus() }
+}
+function fmtSync() {
+  const on = cm.contentDOM.getAttribute('contenteditable') === 'true'
+  document.querySelectorAll('[data-fmt]').forEach(b => { b.disabled = !on })
+  $('undoBtn').disabled = !on || !undoDepth(cm.state)
+  $('redoBtn').disabled = !on || !redoDepth(cm.state)
+}
 new MutationObserver(fmtSync).observe(cm.contentDOM, { attributes: true, attributeFilter: ['contenteditable'] })
 fmtSync()
