@@ -2,6 +2,7 @@
    Start page (no document open): same cards, rows and buttons as the rest of the app
    ========================================================================== */
 body.welcome #mid, body.welcome #statusBar, body.welcome #docHead, body.welcome #viewSeg, body.welcome #exportBtn, body.welcome #peers { display: none; }
+body.welcome header .hr { grid-column: 3; }
 
 #welcome { flex: 1; min-height: 0; overflow: auto; padding: 8vh 24px 48px; background: var(--bg); }
 :where(#welcome) button { margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
