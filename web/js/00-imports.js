@@ -49,7 +49,7 @@ let lastC = '' // last comment state, poll renders only on change
 let user = '', hasPassword = true, docId = '', docRole = '', docTitle = '', ydoc = null, prov = null, ytext = null, shadow = '', saveT = 0, tplT = 0 // separate timers: doc vs template save (no race)
 let filesDirty = true, filesAt = 0, shadowSig = '' // file list cache (no GET per keystroke) + mapped shadow signature (no remap per keystroke)
 const FILES_TTL = 15000 // collaborators' uploads show up within this window
-const SAVE_MS = 2500, RENDER_MS = 300, POLL_MS = 5000, SYNC_MS = 40, SYNC_PX = 8 // debounce/intervals + scroll quiet (px)
+const SAVE_MS = 2500, RENDER_MS = 50, POLL_MS = 5000, SYNC_MS = 40, SYNC_PX = 8 // debounce/intervals + scroll quiet (px)
 const SEARCH_MS = 350, DIFF_MAX = 400, DIFF_OUT = 120 // search debounce, diff line caps
 function splitToolsMin() { // one toolbar row, the flexible spacer may collapse
   const t = $('tools')

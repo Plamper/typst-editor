@@ -258,7 +258,12 @@ function pvHash(b) { // FNV-1a over bytes: cheap change detector for text files 
 }
 const pvFileSig = (n, c) => n + ':' + c.version + ':' + c.bytes.length + (c.bytes.length <= PV_HASH_MAX ? ':' + pvHash(c.bytes) : '')
 const pvJobs = new Map() // worker round-trips by job id
-let pvScale = 2, pvPageSize = null, pvSlots = [], pvObs = null // virtual list: one slot per page, only visible ones rasterized
+const PV_RASTER_MAX_PX = 12e6, PV_RESCALE_MS = 100 // 12 MP backing cap per page + zoom/DPR re-raster debounce
+let pvScale = 2, pvPageSize = null, pvSlots = [], pvObs = null, pvRescaleT = 0 // virtual list: one slot per page, only visible ones rasterized
+function pvRasterScale(w, h) {
+  const target = (pvZoom / 100) * (window.devicePixelRatio || 1)
+  return Math.min(Math.max(2, target), Math.sqrt(PV_RASTER_MAX_PX / Math.max(1, w * h)))
+}
 let pvZoomMode = 'page' // pct | width | page (persisted below; page is the calm default for a fresh browser)
 let typstPm = null // compiler loads async: UI stays clickable while WASM loads
 let typstWarned = false // max 1 warning: no endless retry on blocked CDN
@@ -399,7 +404,7 @@ setInterval(() => { // watchdog: dead render (init race, dropped retry) heals it
   if (docId && !tplName && lastInfra && !$('preview').querySelector('.pvPage[data-done], canvas')) render()
 }, 3000)
 const fileCache = new Map() // project path -> {version, bytes}: reload only on change
-function queueRender() { clearTimeout(renderT); window.__pvQueued = true; renderT = setTimeout(render, RENDER_MS) } // fixed 300ms compile debounce
+function queueRender() { clearTimeout(renderT); window.__pvQueued = true; renderT = setTimeout(render, RENDER_MS) } // compile debounce
 window.__pvIdle = () => !window.__pvQueued && !window.__pvRenders // test hook: no compile queued or running, so pages, text index and links stay put
 async function pvFiles() { // stale list after a co-editor deleted a file: refresh once, then compile without it
   try { return await pvFilesOnce() } catch (e) {
@@ -554,7 +559,7 @@ async function renderNow() {
     if (pvStale(id, myDoc, myTplName)) { try { doc.destroy() } catch (e) {} return }
     const n = doc.numPages
     if (!pvMetaClaim(id)) { try { doc.destroy() } catch (e) {} return } // a newer result already owns the page state
-    pvScale = n > 60 ? 1 : n > 25 ? 1.4 : 2 // render scale by page count: 100 pages stay usable
+    pvScale = 2 // anchor coordinate scale; canvas backing follows zoom * dpr in pvDraw
     const sizes = []
     for (let p = 1; p <= n; p++) { // sizes only (no raster): slots keep total height, no scroll jump
       const pg = await doc.getPage(p)
@@ -627,38 +632,49 @@ function pvFitCanvas(c) { // CSS size from zoom, scale-aware (sizeCanvas in 90-s
   c.style.maxWidth = 'none' // none: zoom may exceed container, preview scrolls
   c.style.height = 'auto'
 }
-async function pvDraw(slot, doc, id, detached) { // rasterize one slot (backing freed again when far outside); detached: slot not in the DOM yet (pre-draw before the swap)
-  if ((!detached && !slot.isConnected) || slot.dataset.done || slot.dataset.busy || id !== pvMetaGen) return // newer page state: this slot will never be shown
+async function pvDraw(slot, doc, id, detached, rescale) { // rasterize one slot (backing freed again when far outside); detached: slot not in the DOM yet (pre-draw before the swap)
+  if ((!detached && !slot.isConnected) || (!rescale && slot.dataset.done) || slot.dataset.busy || id !== pvMetaGen) return // newer page state: this slot will never be shown
+  const c0 = slot.firstChild, sw = +slot.dataset.w || 0
+  if (rescale && slot.dataset.done && c0 && sw && Math.abs((+c0.dataset.s || 0) - pvRasterScale(sw, sw * (+slot.dataset.r || 1.414))) < 0.05) return
   slot.dataset.busy = '1'
   try {
     const p = +slot.dataset.page
     const page = await doc.getPage(p)
     if (id < shownN || id !== pvMetaGen || (!detached && !slot.isConnected)) return
-    const v = page.getViewport({ scale: pvScale })
+    const base = page.getViewport({ scale: 1 })
+    const rs = pvRasterScale(base.width, base.height)
     const c = slot.firstChild
-    c.width = Math.ceil(v.width); c.height = Math.ceil(v.height) // backing = viewport, never touch after
-    c.dataset.s = pvScale
-    c.setAttribute('role', 'img'); c.setAttribute('aria-label', t('preview.pageLabel', { n: p }))
-    await page.render({ canvasContext: c.getContext('2d'), viewport: v }).promise
-    pvFitCanvas(c) // CSS size only, not canvas.width
-    const tc = await page.getTextContent() // click anchors: each visible word knows its spot
-    if (id < shownN || id !== pvMetaGen) return
-    const boxes = pvBoxes(tc, v, page), links = await pvPageLinks(doc, page, v)
-    const imgs = pvImgNeed ? await pvPageImgs(page, v) : []
-    if (id < shownN || id !== pvMetaGen) return
-    pvTexts[p - 1] = boxes // both anchors land after the last await: a newer render starts empty
-    pvLinks[p - 1] = links
-    pvImgs[p - 1] = imgs
-    pvPaintLinks(slot, p - 1)
-    try { pvTextDone[p - 1] = true } catch (e) {}
+    if (rescale && slot.dataset.done && c && Math.abs((+c.dataset.s || 0) - rs) < 0.05) return
+    const rv = page.getViewport({ scale: rs })
+    const out = rescale ? document.createElement('canvas') : c
+    out.width = Math.ceil(rv.width); out.height = Math.ceil(rv.height) // backing = viewport at zoom * dpr
+    out.dataset.s = rs
+    out.setAttribute('role', 'img'); out.setAttribute('aria-label', t('preview.pageLabel', { n: p }))
+    await page.render({ canvasContext: out.getContext('2d'), viewport: rv }).promise
+    if (id < shownN || id !== pvMetaGen || (!detached && !slot.isConnected)) return
+    pvFitCanvas(out) // CSS size only, not canvas.width
+    if (rescale && c && c.parentNode === slot) slot.replaceChild(out, c) // swap only once painted: no white flash on zoom
+    if (!pvTextDone[p - 1]) {
+      const v = page.getViewport({ scale: pvScale })
+      const tc = await page.getTextContent() // click anchors: each visible word knows its spot
+      if (id < shownN || id !== pvMetaGen) return
+      const boxes = pvBoxes(tc, v, page), links = await pvPageLinks(doc, page, v)
+      const imgs = pvImgNeed ? await pvPageImgs(page, v) : []
+      if (id < shownN || id !== pvMetaGen) return
+      pvTexts[p - 1] = boxes // both anchors land after the last await: a newer render starts empty
+      pvLinks[p - 1] = links
+      pvImgs[p - 1] = imgs
+      pvPaintLinks(slot, p - 1)
+      try { pvTextDone[p - 1] = true } catch (e) {}
+    }
     slot.dataset.done = '1'
     delete slot.dataset.retry
   } catch (e) {
-    if (!detached && id >= shownN && id === pvMetaGen && slot.isConnected) { // a dropped raster would leave this page blank until the next render
+    if (!rescale && !detached && id >= shownN && id === pvMetaGen && slot.isConnected) { // a dropped raster would leave this page blank until the next render
       const a = +(slot.dataset.retry || 0)
       if (a < 2) { slot.dataset.retry = String(a + 1); setTimeout(() => pvDraw(slot, doc, id).catch(() => {}), 400 * (a + 1)) }
     }
-    throw e // callers like the PNG export still see the failure
+    if (!rescale) throw e // callers like the PNG export still see the failure
   } finally {
     delete slot.dataset.busy
     if (slot.isConnected) pvSweep() // a draw that finished after its page left the buffer still frees its backing
@@ -684,7 +700,7 @@ function pvWatch(doc, id, myDoc, myTplName) { // draw on scroll into view (+2 vi
   if (pvObs) pvObs.disconnect()
   pvObs = new IntersectionObserver(es => {
     if (id < shownN || id !== pvMetaGen || (myDoc !== undefined && (myDoc !== docId || myTplName !== tplName))) return
-    for (const en of es) if (en.isIntersecting) pvDraw(en.target, doc, id)
+    for (const en of es) if (en.isIntersecting) pvDraw(en.target, doc, id, false, !!en.target.dataset.done)
     pvSweep()
   }, { root: $('preview'), rootMargin: '200% 0' + 'px' }) // string split: one literal with space+letters trips check_i18n
   for (const s of pvSlots) pvObs.observe(s)
@@ -1448,6 +1464,27 @@ function pvModeApply() { // width/page zoom follows layout (render + resize); % 
   }
   applyPv(); saveSet(); pvModePaint()
 }
+function pvQueueRescale() {
+  clearTimeout(pvRescaleT)
+  pvRescaleT = setTimeout(pvRescale, PV_RESCALE_MS)
+}
+function pvRescale() { // re-rasterize visible pages after zoom/DPR changes
+  if (window.Present?.isOn() || !oldPdf || !pvSlots.length) return
+  const pv = $('preview'), pr = pv.getBoundingClientRect(), pad = pr.height, id = pvMetaGen
+  let retry = false
+  for (const s of pvSlots) {
+    if (!s.isConnected) continue
+    const r = s.getBoundingClientRect()
+    if (r.bottom < pr.top - pad || r.top > pr.bottom + pad) continue
+    if (s.dataset.busy) { retry = true; continue }
+    if (!s.dataset.done) continue
+    const w = +s.dataset.w || (pvPageSize ? pvPageSize.width : 595), h = w * (+s.dataset.r || 1.414)
+    const c = s.firstChild
+    if (c && Math.abs((+c.dataset.s || 0) - pvRasterScale(w, h)) < 0.05) continue
+    pvDraw(s, oldPdf, id, false, true).catch(() => {})
+  }
+  if (retry) pvQueueRescale()
+}
 function pvRelayout() {
   if (window.Present?.isOn()) return // any zoom change (pill, settings, Ctrl+0): slots follow, done canvases rescale
   if (!pvSlots.length || !pvPageSize) return
@@ -1457,6 +1494,7 @@ function pvRelayout() {
     const c = s.firstChild
     if (c && s.dataset.done) pvFitCanvas(c) // sizeCanvas above assumed scale 2: corrected here
   }
+  pvQueueRescale()
 }
 let pvBarDone = false
 function pvBar() { // page-fit button next to fit-width (shell untouched: button built here)
@@ -1481,6 +1519,9 @@ const zoomV0 = $('zoomV') // guarded: a missing node must never kill the rest of
 if (zoomV0) new MutationObserver(() => pvRelayout()).observe(zoomV0, { childList: true, characterData: true, subtree: true }) // any zoom change relayouts slots
 addEventListener('resize', () => { if (!window.Present?.isOn() && pvZoomMode !== 'pct' && pvPageSize) { pvModeApply(); pvRelayout() } })
 new ResizeObserver(() => { if (pvZoomMode !== 'pct' && pvPageSize && !window.Present?.isOn()) { pvModeApply(); pvRelayout() } }).observe($('preview'))
+;(function watchDpr() {
+  matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)').addEventListener('change', () => { pvQueueRescale(); watchDpr() }, { once: true })
+})()
 cm.scrollDOM.addEventListener('scroll', queueDocScroll)
 $('preview').addEventListener('scroll', queueDocScroll)
 addEventListener('pagehide', () => { clearTimeout(scrollT); saveDocScroll() }) // reload/close: drop the pending debounce, keep the spot

@@ -101,3 +101,27 @@ def test_11_image_survives_incremental_compile(page, tmp_path):
     page.wait_for_function("(el) => !el.isConnected", arg=old, timeout=PREVIEW_TIMEOUT)  # swap = second compile landed
     page.wait_for_timeout(4_000)  # settle: a late first-compile swap must not mask the second compile's badge
     expect(page.locator("#eBadge")).to_be_hidden()  # wiped shadow would say "file not found" here
+
+
+def test_12_hidpi_zoom_rerasterizes_canvas(browser, base_url):
+    ctx = browser.new_context(base_url=base_url, device_scale_factor=2, locale="en-US")
+    ctx.set_default_timeout(15_000)
+    try:
+        page = ctx.new_page()
+        register(page, "e2e_hidpi")
+        create_doc(page, "HiDPI doc")
+        type_source(page, '#set page(paper: "a5")\n= Crisp\n\nRetina check.')
+        expect(page.locator("#preview .pvPage[data-done] canvas").first).to_be_visible(timeout=PREVIEW_TIMEOUT)
+        for zoom in (100, 200, 100):
+            page.evaluate("(z) => window.previewZoom.set(z)", zoom)
+            page.wait_for_function(
+                """() => {
+                    const c = document.querySelector('#preview .pvPage[data-done] canvas')
+                    if (!c) return false
+                    const want = Math.round(c.getBoundingClientRect().width * window.devicePixelRatio)
+                    return Math.abs(c.width - want) <= 4
+                }""",
+                timeout=PREVIEW_TIMEOUT,
+            )
+    finally:
+        ctx.close()
