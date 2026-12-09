@@ -363,15 +363,16 @@ function syncWs() { // an open project gets its own panel: the slot shows either
   const p = !mobile && docId && projects.some(x => x.id === docProject) ? docProject : ''
   const at = p && p + '/' + docId + '/' + activeFile
   if (at !== wsAt) {
-    if (p && !wsAt && b.contains('noside')) b.add('wsoff') // entered a project while sidebar was already closed: stay closed
+    if (p && !wsAt && b.contains('noside') && !b.contains('wsnone')) b.add('wsoff') // entered a project while sidebar was already closed: stay closed
     else if (p && !searchOn() && !b.contains('noside')) { b.add('noside'); b.remove('wsoff') } // opened from all projects: switch to project panel
     if (!p && wsAt && !mobile && !b.contains('wsoff')) b.remove('noside') // back home from an open project panel: show all projects again
     wsAt = at
   }
   wsShown = p && b.contains('noside') && !b.contains('wsoff') ? p : ''
-  b.toggle('ws', !!p); b.toggle('wson', !!wsShown)
+  const none = !p && !mobile && b.contains('wsnone') && b.contains('noside') && !b.contains('wsoff') // the rail's project icon without an open project: a pointer to all projects
+  b.toggle('ws', !!p); b.toggle('wson', !!wsShown || none); b.toggle('wsnone', none)
   if (!p) { $('wsHead').replaceChildren(); $('wsFiles').replaceChildren() }
-  const view = !b.contains('noside') ? 'all' : wsShown ? 'ws' : ''
+  const view = !b.contains('noside') ? 'all' : wsShown || none ? 'ws' : ''
   if (view) lastSideView = view
   $('navToggle').setAttribute('aria-pressed', String(!!view)); $('navToggle').setAttribute('aria-expanded', String(!!view))
   if (document.querySelector) {
@@ -520,6 +521,7 @@ $('wsQ').onkeydown = e => {
   e.stopPropagation(); clearSearch(); $('wsQ').focus()
 }
 $('wsQClear').onclick = () => { clearSearch(); $('wsQ').focus() }
+$('wsNoneGo').onclick = e => { e.preventDefault(); setSide(true) }
 $('searchInContent').onclick = () => toggleSearchFilter('content')
 for (const id of ['qFilter', 'wsQFilter']) $(id).onclick = e => {
   e.stopPropagation()

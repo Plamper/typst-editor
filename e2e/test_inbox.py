@@ -76,21 +76,19 @@ def test_watch_level_from_the_bell_on_the_project_row(page):
     expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Comments & suggestions")
     page.wait_for_timeout(800)
 
-    box.locator(".wItem", has_text="Mentions only").click()  # picking a level closes the menu
-    expect(box).to_have_count(0)
+    box.locator(".wItem", has_text="Mentions only").click()  # the menu stays open for further changes
+    expect(box).to_be_visible()
+    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Mentions only")
     assert page.request.get(f"/api/projects/{pid}/watch").json()["level"] == "mentions"
 
-    head.hover()
-    head.get_by_role("button", name="Notifications: Mentions only").click()
-    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Mentions only")
     box.locator(".wItem", has_text="Comments & suggestions").click()  # the middle option stays selectable
-    expect(box).to_have_count(0)
+    expect(box).to_be_visible()
+    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Comments & suggestions")
     assert page.request.get(f"/api/projects/{pid}/watch").json()["level"] == "proposals"
 
-    head.hover()
-    head.get_by_role("button", name="Notifications: Comments & suggestions").click()
     box.locator(".wItem", has_text="Everything").click()
-    expect(box).to_have_count(0)
+    expect(box).to_be_visible()
+    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Everything")
     # The PUT lands right after the menu updates; poll instead of racing it.
     level = None
     for _ in range(100):
@@ -100,9 +98,6 @@ def test_watch_level_from_the_bell_on_the_project_row(page):
         page.wait_for_timeout(100)
     assert level == "all"
 
-    head.hover()
-    head.get_by_role("button", name="Notifications: Everything").click()
-    expect(box.locator(".wItem[aria-checked=true]")).to_contain_text("Everything")
     page.locator("main > header .hl").click(position={"x": 4, "y": 4})  # clicking outside still closes it
     expect(box).to_have_count(0)
 

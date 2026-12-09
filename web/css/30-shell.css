@@ -20,7 +20,6 @@ body.noside:not(.wson) .sbRail { border-right-color: transparent; }
 .sbRail .mark:hover { background: var(--ink); filter: opacity(.85); }
 .sbRail button { width: 36px; height: 36px; padding: 0; position: relative; }
 .sbRail .fill { flex: 1; }
-body:not(.ws) .sbRail [data-rail="ws"] { display: none; }
 body:not(.noside) .sbRail [data-rail="docs"],
 body.wson .sbRail [data-rail="ws"] { background: var(--press); color: var(--text); }
 .sbRail .avBtn { width: 28px; height: 28px; margin-top: 4px; border-radius: 50%; color: #fff !important; font: 700 9.5px/1 var(--ui); letter-spacing: -.02em; }
@@ -54,12 +53,21 @@ body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2
 /* Project panel: the open project takes the slot next to the rail – name, files on top, outline below */
 #wsFiles, #wsOl #ol { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
 #wsFiles { flex: 0 1 var(--wsf, 50%); min-height: 0; }
-#wsOl { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 -10px; padding: 6px 10px 0; border-top: 1px solid var(--line); }
+#wsOl { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 -10px; padding: 0 10px; }
 #wsOl #ol { flex: 1; min-height: 0; }
-#wsOl .wsH { flex: none; margin: 0 0 2px; }
+#wsOl .wsH { position: relative; flex: none; margin: 4px 0 10px; padding-right: 24px; } /* one piece: the name with its fold arrow, the drag line right under it; a click anywhere folds */
+#wsOl .wsH:hover, #wsOl .wsH.drag { background: var(--hover); color: var(--sub); }
+#wsOl .wsH .lbl::before { display: none; }
+#wsOl .wsH::after { content: ''; position: absolute; right: 10px; top: 50%; width: 5px; height: 5px; margin-top: -4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .15s ease; }
+#wsOl .wsH[aria-expanded="false"]::after { transform: translateX(-1px) rotate(-45deg); }
+#wsGrip { position: absolute; z-index: 2; left: -10px; right: -10px; top: 100%; height: 10px; cursor: row-resize; touch-action: none; } /* the line under the name is the drag handle */
+#wsGrip::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--line); transition: background-color .12s ease, height .12s ease, top .12s ease; }
+#wsOlH #wsGrip:hover::after, #wsOlH.drag #wsGrip::after { top: 3px; height: 3px; border-radius: 2px; background: var(--acc); }
 #wsSide.olShut #wsFiles { flex: 1 1 auto; }
 #wsSide.olShut #wsOl { flex: none; }
-#wsSide.olShut #wsOl #ol, #wsSide.olShut #wsSplit { display: none !important; }
+#wsSide.olShut #wsOl #ol { display: none !important; }
+#wsSide.olShut #wsGrip { cursor: pointer; }
+#wsSide.olShut #wsOlH #wsGrip:hover::after { top: 4px; height: 1px; background: var(--line); }
 #wsHead .fhd.project { height: 32px; margin: 0 0 10px; padding: 0; gap: 2px; background: none; font-size: 14px; font-weight: 650; letter-spacing: -.01em; text-transform: none; color: var(--text); }
 #wsHead .fhd.project:hover { background: none; }
 #wsHead .fhd.project b { flex: 0 1 auto; font-weight: 650; }
@@ -73,10 +81,13 @@ body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2
 .wsName:hover .wsPick, .wsPick[aria-expanded="true"] { color: var(--text); }
 #wsSearch { margin: 0 0 8px; }
 #wsFiles .project-group :is(.doc.sub, .fhd.folder, .folderEmpty) { margin-left: calc(var(--lv, 0) * 14px); } /* no project chevron to sit under */
-#wsSplit { flex: none; height: 9px; margin: 4px -10px -5px; cursor: row-resize; position: relative; z-index: 2; touch-action: none; } /* no line of its own: it straddles the outline's top border */
-#wsSplit::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--acc); opacity: 0; transition: opacity .12s ease; }
-#wsSplit:hover::after, #wsSplit.drag::after, #wsSplit:focus-visible::after { opacity: 1; }
-#wsSplit:focus-visible { outline: none; }
+#wsFiles .doc.cur { font-weight: inherit; } /* the open doc is a row like its files, not a second title under the name */
+#wsNone { display: none; padding: 18px 8px; text-align: center; }
+#wsNone > span { display: block; }
+#wsNone a { color: var(--acc); text-decoration: none; }
+#wsNone a:hover { text-decoration: underline; }
+body.wsnone #wsSide > :not(#wsNone) { display: none; }
+body.wsnone #wsNone { display: block; }
 aside .sideSearch { display: flex; align-items: center; gap: 6px; }
 aside .qBox { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
 aside .qBox .qIco { position: absolute; left: 10px; color: var(--faint); pointer-events: none; }
@@ -301,8 +312,6 @@ aside .fhd.folder.drop-target b, aside .fhd.project.drop-target b { color: var(-
 #watchBox { position: fixed; z-index: var(--z-menu); min-width: 168px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); color: var(--text); font-size: 12.5px; }
 #watchBox .wItem { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 6px; text-align: left; white-space: nowrap; background: none; border: 0; border-radius: var(--r-sm); color: var(--text); font-size: 12.5px; font-weight: 500; }
 #watchBox .wItem:hover, #watchBox .wItem:focus-visible { background: var(--hover); outline: none; }
-#watchBox .wItem { padding-left: 10px; }
-#watchBox .wItem[aria-checked="true"] { font-weight: 650; } /* the current level, no tick */
 #watchBox .ck { flex: none; width: 12px; font-style: normal; font-weight: 700; font-size: 11px; }
 
 /* Search filters: anchored like the watch bell, several toggles stay open */

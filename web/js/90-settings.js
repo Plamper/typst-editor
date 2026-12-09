@@ -681,10 +681,11 @@ $('sideSplit').addEventListener('mousedown', e => {
   }
   addEventListener('mousemove', mv); addEventListener('mouseup', up)
 })
+let wsPct = 50, wsDragged = false
 const wsSplitSet = pct => { // project panel: files take pct of the height, the outline the rest
-  pct = Math.round(Math.max(10, Math.min(75, pct)))
-  $('wsSide').style.setProperty('--wsf', pct + '%'); $('wsSplit').setAttribute('aria-valuenow', pct)
-  return pct
+  wsPct = Math.round(Math.max(10, Math.min(75, pct)))
+  $('wsSide').style.setProperty('--wsf', wsPct + '%')
+  return wsPct
 }
 try { wsSplitSet(+localStorage.getItem('typst_ws_split') || 50) } catch (e) {}
 const wsOlFold = shut => { // the outline folds to its header and the files take the panel
@@ -692,26 +693,32 @@ const wsOlFold = shut => { // the outline folds to its header and the files take
 }
 try { wsOlFold(localStorage.getItem('typst_ws_ol') === 'shut') } catch (e) {}
 const wsOlToggle = () => { const shut = !$('wsSide').classList.contains('olShut'); wsOlFold(shut); lsSet('typst_ws_ol', shut ? 'shut' : '') }
-$('wsOlH').onclick = wsOlToggle; kb($('wsOlH'), wsOlToggle)
-$('wsSplit').addEventListener('mousedown', e => {
+$('wsOlH').onclick = () => { if (!wsDragged) wsOlToggle() } // the header is the handle: a drag resizes, a click folds
+kb($('wsOlH'), wsOlToggle)
+$('wsGrip').addEventListener('mousedown', e => {
+  if (e.button || $('wsSide').classList.contains('olShut')) return
   e.preventDefault()
   const side = $('wsSide'), cs = getComputedStyle(side), top = $('wsFiles').getBoundingClientRect().top
   const h = side.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) // the basis is a share of the panel's content box
-  const dy = e.clientY - $('wsFiles').getBoundingClientRect().bottom // grab offset: the border follows the pointer without a jump
-  $('wsSplit').classList.add('drag')
+  const y0 = e.clientY, dy = e.clientY - $('wsFiles').getBoundingClientRect().bottom // grab offset: the border follows the pointer without a jump
   let pct = 0
-  const mv = ev => { pct = wsSplitSet((ev.clientY - dy - top) / h * 100) }
+  const mv = ev => {
+    if (!pct && Math.abs(ev.clientY - y0) < 4) return // a few pixels of jitter stay a click
+    $('wsOlH').classList.add('drag')
+    pct = wsSplitSet((ev.clientY - dy - top) / h * 100)
+  }
   const up = () => {
     removeEventListener('mousemove', mv); removeEventListener('mouseup', up)
-    $('wsSplit').classList.remove('drag')
+    $('wsOlH').classList.remove('drag')
+    wsDragged = !!pct; setTimeout(() => { wsDragged = false }) // only the click this mouseup fires is swallowed
     if (pct) lsSet('typst_ws_split', pct)
   }
   addEventListener('mousemove', mv); addEventListener('mouseup', up)
 })
-$('wsSplit').addEventListener('keydown', e => {
-  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+$('wsOlH').addEventListener('keydown', e => {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || $('wsSide').classList.contains('olShut')) return
   e.preventDefault()
-  lsSet('typst_ws_split', wsSplitSet(+$('wsSplit').getAttribute('aria-valuenow') + (e.key === 'ArrowDown' ? 5 : -5)))
+  lsSet('typst_ws_split', wsSplitSet(wsPct + (e.key === 'ArrowDown' ? 5 : -5)))
 })
 function vStart(y0) { // mobile: drag editor height (mouse + touch)
   const r = $('mid').getBoundingClientRect(), h0 = $('leftCol').getBoundingClientRect().height

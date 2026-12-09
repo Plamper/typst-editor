@@ -589,7 +589,10 @@
   }
   var RAIL = {
     toggle: function () { click('navToggle') },
-    ws: function () { if (body.classList.contains('ws')) window.setSide(false, true) },
+    ws: function () {
+      if (!body.classList.contains('ws')) body.classList.add('wsnone') // no open project: the panel points to all projects
+      window.setSide(false, true)
+    },
     docs: function () { section('ownH') },
     search: function () { expand(); setTimeout(function () { var q = $('q'); if (q) { q.focus(); q.select() } }, 40) },
     theme: function () { setTheme(effective() === 'dark' ? 'light' : 'dark') },

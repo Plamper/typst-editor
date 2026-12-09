@@ -147,4 +147,7 @@ def test_home_button_returns_to_welcome(page):
     page.locator('.sbRail [data-rail="home"]').click()
     expect(page.locator("#welcome")).to_be_visible()
     expect(page.locator('[data-rail="help"]')).to_have_count(0)
-    expect(page.locator('.sbRail [data-rail="ws"]')).to_be_hidden()
+    page.locator('.sbRail [data-rail="ws"]').click()  # no open project: the panel points to all projects
+    expect(page.locator("#wsNone")).to_be_visible()
+    page.locator("#wsNoneGo").click()
+    expect(page.locator("#own")).to_be_visible()
