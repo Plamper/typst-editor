@@ -110,6 +110,15 @@ def test_session_list_and_single_revoke(c):
     assert by_id[auth.sha(tok_a)]["os"] == ""
     cur = [s for s in sess if s["current"]]
     assert len(cur) == 1 and cur[0]["id"] == auth.sha(tok_b)
+    set_cookie(c, auth.COOKIE, tok_a)
+    r = c.get("/api/sessions", headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)"})
+    assert r.status_code == 200, r.text
+    set_cookie(c, auth.COOKIE, tok_b)
+    r = c.get("/api/sessions")
+    assert r.status_code == 200, r.text
+    by_id = {s["id"]: s for s in r.json()["sessions"]}
+    assert by_id[auth.sha(tok_a)]["os"] == "Android"
+    assert by_id[auth.sha(tok_b)]["os"] == "Linux"
     # Revoke the first session; second stays valid.
     rr = c.delete(f"/api/sessions/{auth.sha(tok_a)}")
     assert rr.status_code == 200, rr.text

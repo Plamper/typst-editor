@@ -206,6 +206,12 @@ def list_sessions(req: Request, res: Response, user: str = Depends(deps.me)) -> 
             log.warning("list_sessions select failed for %s: %s", user, e)
             raise HTTPException(500, "Session list failed") from e
         cur_os = auth.detect_os(req.headers)
+        if cur_hash and cur_os:
+            try:
+                con.execute("UPDATE sessions SET os=? WHERE token_hash=? AND os=''", (cur_os[:40], cur_hash))
+                con.commit()
+            except Exception as e:
+                log.warning("list_sessions os backfill failed for %s: %s", user, e)
         out = []
         for r in rows:
             is_cur = bool(cur_hash) and r["token_hash"] == cur_hash
