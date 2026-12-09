@@ -53,21 +53,12 @@ body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2
 /* Project panel: the open project takes the slot next to the rail – name, files on top, outline below */
 #wsFiles, #wsOl #ol { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
 #wsFiles { flex: 0 1 var(--wsf, 50%); min-height: 0; }
-#wsOl { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 -10px; padding: 0 10px; }
+#wsOl { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 -10px; padding: 6px 10px 0; border-top: 1px solid var(--line); }
 #wsOl #ol { flex: 1; min-height: 0; }
-#wsOl .wsH { position: relative; flex: none; margin: 4px 0 10px; padding-right: 24px; } /* one piece: the name with its fold arrow, the drag line right under it; a click anywhere folds */
-#wsOl .wsH:hover, #wsOl .wsH.drag { background: var(--hover); color: var(--sub); }
-#wsOl .wsH .lbl::before { display: none; }
-#wsOl .wsH::after { content: ''; position: absolute; right: 10px; top: 50%; width: 5px; height: 5px; margin-top: -4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .15s ease; }
-#wsOl .wsH[aria-expanded="false"]::after { transform: translateX(-1px) rotate(-45deg); }
-#wsGrip { position: absolute; z-index: 2; left: -10px; right: -10px; top: 100%; height: 10px; cursor: row-resize; touch-action: none; } /* the line under the name is the drag handle */
-#wsGrip::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--line); transition: background-color .12s ease, height .12s ease, top .12s ease; }
-#wsOlH #wsGrip:hover::after, #wsOlH.drag #wsGrip::after { top: 3px; height: 3px; border-radius: 2px; background: var(--acc); }
+#wsOl .wsH { flex: none; margin: 0 0 2px; }
 #wsSide.olShut #wsFiles { flex: 1 1 auto; }
 #wsSide.olShut #wsOl { flex: none; }
-#wsSide.olShut #wsOl #ol { display: none !important; }
-#wsSide.olShut #wsGrip { cursor: pointer; }
-#wsSide.olShut #wsOlH #wsGrip:hover::after { top: 4px; height: 1px; background: var(--line); }
+#wsSide.olShut #wsOl #ol, #wsSide.olShut #wsSplit { display: none !important; }
 #wsHead .fhd.project { height: 32px; margin: 0 0 10px; padding: 0; gap: 2px; background: none; font-size: 14px; font-weight: 650; letter-spacing: -.01em; text-transform: none; color: var(--text); }
 #wsHead .fhd.project:hover { background: none; }
 #wsHead .fhd.project b { flex: 0 1 auto; font-weight: 650; }
@@ -82,6 +73,10 @@ body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2
 #wsSearch { margin: 0 0 8px; }
 #wsFiles .project-group :is(.doc.sub, .fhd.folder, .folderEmpty) { margin-left: calc(var(--lv, 0) * 14px); } /* no project chevron to sit under */
 #wsFiles .doc.cur { font-weight: inherit; } /* the open doc is a row like its files, not a second title under the name */
+#wsSplit { flex: none; height: 9px; margin: 4px -10px -5px; cursor: row-resize; position: relative; z-index: 2; touch-action: none; } /* no line of its own: it straddles the outline's top border */
+#wsSplit::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--acc); opacity: 0; transition: opacity .12s ease; }
+#wsSplit:hover::after, #wsSplit.drag::after, #wsSplit:focus-visible::after { opacity: 1; }
+#wsSplit:focus-visible { outline: none; }
 #wsNone { display: none; padding: 18px 8px; text-align: center; }
 #wsNone > span { display: block; }
 #wsNone a { color: var(--acc); text-decoration: none; }
@@ -147,7 +142,7 @@ aside .doc.renaming, aside .fhd.renaming { overflow: visible; }
 aside .renameInput { flex: 1; min-width: 0; width: auto; height: 26px; min-height: 26px; padding: 0 6px; font-size: 13px; line-height: 24px; border-radius: 6px; user-select: text; -webkit-user-select: text; }
 aside .renameInput:focus { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc-soft); }
 aside .fhd .renameInput { font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
-aside .doc.sub, #ol .doc { margin-left: 12px; }
+aside .doc.sub { margin-left: 12px; }
 aside .fhd { margin-left: 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--sub); }
 aside .fhd b { flex: 1; min-width: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 aside h3:hover, aside .fhd:not(.renaming):hover, aside .doc:not(.renaming):hover { background: var(--hover); }
@@ -175,9 +170,14 @@ aside .doc:focus-within .mini, aside .fhd:focus-within .mini, aside .mini:focus-
 aside .mini[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 aside .menu-open .mini { visibility: visible; } /* keep every row action visible while one of them owns the open menu; hover stays on the active one */
 @media (hover: none) { aside .mini { visibility: visible; } }
+#ol .doc { padding-left: 22px; }
 #ol .ol-l1 { font-weight: 600; }
-#ol .ol-l2 { padding-left: 20px; font-size: 12.5px; }
-#ol .ol-l3 { padding-left: 32px; font-size: 12.5px; color: var(--sub); }
+#ol .ol-l2 { padding-left: 34px; font-size: 12.5px; }
+#ol .ol-l3 { padding-left: 46px; font-size: 12.5px; color: var(--sub); }
+#ol .olFold { flex: none; width: 16px; height: 20px; margin-left: -20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: transparent; color: var(--faint); }
+#ol .olFold:hover, #ol .olFold:focus-visible { background: var(--press); color: var(--text); }
+#ol .olFold::before { content: ''; width: 5px; height: 5px; margin-bottom: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .15s ease; }
+#ol .olFold[aria-expanded="false"]::before { margin: 0 2px 0 0; transform: rotate(-45deg); }
 #ol .pg { flex: none; padding-left: 6px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
 #userBox { display: none; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); align-items: center; gap: 8px; font-size: 13px; }
 #userMain { flex: 1; min-width: 0; height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 12px; cursor: pointer; transition: background-color .12s ease; border: 1px solid transparent; }

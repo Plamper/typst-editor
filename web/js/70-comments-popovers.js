@@ -328,6 +328,8 @@ const ICO_PREV = svgI('<path d="M10 3.5L5.5 8 10 12.5"/>')
 const ICO_NEXT = svgI('<path d="M6 3.5L10.5 8 6 12.5"/>')
 const icoBtn = (cls, svg) => { const b = el('button', cls); b.innerHTML = svg; return b }
 const ICO_TRASH = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11"/><path d="M6.5 4V2.5h3V4"/><path d="M4 4l.7 9.5h6.6L12 4"/><path d="M6.5 6.8v3.7M9.5 6.8v3.7"/></svg>'
+const olShut = new Set() // collapsed outline headings in the active file
+let olShutAt = ''
 function paintOutline() { // collect = lines, click jumps to line; page badge from the PDF outline
   const box = $('ol')
   if (!box) return
@@ -338,18 +340,40 @@ function paintOutline() { // collect = lines, click jumps to line; page badge fr
     if (searching) box.appendChild(el('div', 'empty', t('docs.noHits')))
     return
   }
-  let olAt = 0
-  for (const h of srcHeadings(getT())) { // raw blocks/comments never contribute headings
-    const line = h.line, d = document.createElement('div')
+  const at = docId + '/' + (activeFile || '')
+  if (at !== olShutAt) { olShut.clear(); olShutAt = at }
+  const hs = srcHeadings(getT()), seen = new Map() // raw blocks/comments never contribute headings
+  let olAt = 0, cut = Infinity
+  for (let i = 0; i < hs.length; i++) {
+    const h = hs[i], line = h.line
     const text = syncShow(h.title) || h.title.trim() // labels stay in the source, never in the sidebar
-    if (searching && !searchMatch(text)) continue
+    const hit = pvOlMatch(h.title, olAt, true) // badges keep the last outline during a re-render (no flicker)
+    if (hit >= 0) olAt = hit + 1
+    const base = h.level + ':' + text, n = (seen.get(base) || 0) + 1
+    seen.set(base, n)
+    const key = n > 1 ? base + '#' + n : base
+    if (searching) { if (!searchMatch(text)) continue }
+    else {
+      if (h.level <= cut) cut = Infinity
+      else continue
+    }
+    const hasKids = !searching && i + 1 < hs.length && hs[i + 1].level > h.level
+    const shut = hasKids && olShut.has(key)
+    if (shut) cut = h.level
+    const d = document.createElement('div')
     d.className = 'doc ol-l' + Math.min(h.level, 3)
     d.setAttribute('role', 'button')
+    if (hasKids) {
+      const b = el('button', 'olFold')
+      b.type = 'button'
+      b.setAttribute('aria-expanded', String(!shut))
+      b.setAttribute('aria-label', t('docs.expandCollapse'))
+      b.onclick = e => { e.stopPropagation(); if (olShut.has(key)) olShut.delete(key); else olShut.add(key); paintOutline() }
+      d.appendChild(b)
+    }
     d.appendChild(searchTextEl('t', text.slice(0, 60)))
     d.title = t('docs.olLineTitle', { n: line })
-    const hit = pvOlMatch(h.title, olAt, true) // badges keep the last outline during a re-render (no flicker)
     if (hit >= 0) { // real page from the last render: proves the heading made it onto paper
-      olAt = hit + 1
       const page = pvOutline[hit].page + 1
       d.appendChild(el('span', 'pg', String(page)))
       d.title += ' · ' + t('docs.olPage', { n: page })

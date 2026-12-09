@@ -387,7 +387,7 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
   const calls = []
   const cls = new Set(['ws'])
   const c = vm.createContext({
-    body: { classList: { contains: k => cls.has(k) } },
+    body: { classList: { contains: k => cls.has(k), add: k => cls.add(k) } },
     window: { setSide: (m, w) => calls.push(['setSide', m, w]), goHome: () => calls.push(['home']) },
     click: id => calls.push(['click', id]),
     section: id => calls.push(['section', id]),
@@ -402,5 +402,71 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
   c.RAIL.ws(); assert.deepEqual(calls.pop(), ['setSide', false, true])
   c.RAIL.docs(); assert.deepEqual(calls.pop(), ['section', 'ownH'])
   c.RAIL.home(); assert.deepEqual(calls.pop(), ['home'])
-  cls.delete('ws'); c.RAIL.ws(); assert.equal(calls.length, 0) // on home: ws button is a no-op
+  cls.delete('ws'); c.RAIL.ws(); assert.equal(cls.has('wsnone'), true); assert.deepEqual(calls.pop(), ['setSide', false, true]) // on home: ws button opens the empty project panel
+})
+
+test('outline chevrons collapse subsections without jumping and stay out of search hits', () => {
+  const src = readFileSync('web/js/70-comments-popovers.js', 'utf8')
+  const code = src.slice(src.indexOf('const olShut ='), src.indexOf('function wc()'))
+  const node = (tag, cls = '', text = '') => ({
+    tag, className: cls, textContent: text, children: [], attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v },
+    getAttribute(k) { return this.attrs[k] },
+    hasAttribute(k) { return k in this.attrs },
+    appendChild(n) { this.children.push(n); return n },
+    replaceChildren() { this.children = [] },
+    hasChildNodes() { return this.children.length > 0 },
+  })
+  const box = node('div', '', ''), jumps = []
+  const headings = [
+    { level: 1, title: 'Intro', line: 1 },
+    { level: 2, title: 'Overview', line: 3 },
+    { level: 3, title: 'Detail', line: 5 },
+    { level: 1, title: 'Methods', line: 10 },
+    { level: 2, title: 'Overview', line: 12 },
+    { level: 3, title: 'Setup', line: 14 },
+  ]
+  const c = vm.createContext({
+    $: id => id === 'ol' ? box : null,
+    document: { createElement: tag => node(tag) },
+    el: (tag, cls, text) => node(tag, cls, text),
+    searchTextEl: (cls, text) => node('span', cls, text),
+    t: k => k,
+    kb: () => {},
+    docId: 'd1', activeFile: '', tplName: '', searching: false,
+    searchOn: () => c.searching,
+    searchFilters: { outline: true },
+    searchMatch: text => text.includes('Detail'),
+    getT: () => '',
+    srcHeadings: () => headings,
+    syncShow: s => s,
+    pvOlMatch: (_t, at) => at,
+    pvOutline: headings.map((_, i) => ({ page: i })),
+    posOfLine: (_t, line) => line,
+    cmJump: pos => jumps.push(pos),
+  })
+  vm.runInContext(code + '; globalThis.paintOutline = paintOutline', c)
+  const titles = () => box.children.map(r => r.children.find(x => x.className === 't').textContent)
+  const foldOf = i => box.children[i].children.find(x => x.className === 'olFold')
+
+  c.paintOutline()
+  assert.deepEqual(titles(), ['Intro', 'Overview', 'Detail', 'Methods', 'Overview', 'Setup'])
+  assert.ok(foldOf(0) && foldOf(1) && !foldOf(2)) // only parents get chevrons
+
+  let stopped = false
+  foldOf(4).onclick({ stopPropagation() { stopped = true } }) // collapse Methods -> Overview
+  assert.equal(stopped, true); assert.deepEqual(jumps, [])
+  assert.deepEqual(titles(), ['Intro', 'Overview', 'Detail', 'Methods', 'Overview'])
+
+  foldOf(0).onclick({ stopPropagation() {} }) // collapse Intro; duplicate Overview under Methods stays collapsed
+  assert.deepEqual(titles(), ['Intro', 'Methods', 'Overview'])
+  assert.equal(foldOf(0).attrs['aria-expanded'], 'false')
+  assert.equal(box.children[1].children.find(x => x.className === 'pg').textContent, '4') // page number preserved
+
+  c.searching = true; c.paintOutline() // search still reveals hits inside collapsed sections
+  assert.deepEqual(titles(), ['Detail'])
+  assert.equal(foldOf(0), undefined)
+
+  c.searching = false; c.docId = 'd2'; c.paintOutline() // switching documents resets collapsed state
+  assert.deepEqual(titles(), ['Intro', 'Overview', 'Detail', 'Methods', 'Overview', 'Setup'])
 })
