@@ -176,7 +176,7 @@
     if (nowFolder) return nowFolder.querySelector('[data-side-menu]') || f
     var group = f.closest && f.closest('[data-project-id]'), id = group && group.dataset.projectId
     var again = id && Array.prototype.slice.call(document.querySelectorAll('[data-project-id]')).filter(function (g) { return g.dataset.projectId === id })[0]
-    if (again) return again.querySelector('.fhd.project [data-side-menu]') || f
+    if (again) return again.querySelector('.fhd.project .mini[data-side-menu]') || f
     var head = f.closest && f.closest('aside h3'), hid = head && head.id
     var nowHead = hid && document.getElementById(hid)
     return nowHead ? nowHead.querySelector('[data-side-menu]') || f : f
@@ -428,6 +428,10 @@
     }
     menu.style.left = left + 'px'; menu.style.top = top + 'px'
   }
+  function menuFade() { // capped menus: the rows fade out while more follow below, the box stays
+    var s = menu.querySelector('.mScroll')
+    if (s) s.classList.toggle('more', s.scrollHeight - s.scrollTop - s.clientHeight > 2)
+  }
   function show(anchor, list, name, align, opts) {
     var r = anchor.getBoundingClientRect() // before closing a parent popover: its child would otherwise measure 0x0
     close(false)
@@ -438,13 +442,17 @@
     })
     var width = MENUBAR[name] ? sharedMenubarWidth() : 0
     menu.replaceChildren()
-    list.forEach(function (d) { paintMenuItem(menu, d) })
+    var capped = !!(anchor.dataset && anchor.dataset.menuCapped !== undefined), host = menu
+    menu.classList.toggle('capped', capped)
+    if (capped) { host = document.createElement('div'); host.className = 'mScroll'; host.addEventListener('scroll', menuFade); menu.appendChild(host) }
+    list.forEach(function (d) { paintMenuItem(host, d) })
     menu.hidden = false
     menu.dataset.name = name
     if (width) menu.style.width = width + 'px'
     else if (opts && opts.matchWidth && r.width) menu.style.width = Math.round(r.width) + 'px'
     else menu.style.removeProperty('width')
     place(anchor, align, r)
+    menuFade()
     anchor.setAttribute('aria-expanded', 'true')
     var row = anchor.closest && anchor.closest('aside .doc, aside .fhd, aside h3')
     if (row) row.classList.add('menu-open') // the whole row keeps the hover while its menu is open
@@ -566,9 +574,9 @@
   if (window.t) paintTheme() // module already ran (deferred): translate at once
   else document.addEventListener('DOMContentLoaded', paintTheme) // module runs before DCL: labels wait for t()
 
-  /* Sidebar (one component: thin strip collapsed, full panel open) */
+  /* Rail: always there; its icons pick what the slot next to it shows */
   function collapsed() { return body.classList.contains('noside') }
-  function expand() { if (collapsed()) click('navToggle') }
+  function expand() { if (collapsed()) window.setSide(true) }
   function section(hid) {
     expand()
     var h = $(hid)
@@ -581,19 +589,45 @@
   }
   var RAIL = {
     toggle: function () { click('navToggle') },
-    new: function () { click('new') },
+    ws: function () { if (body.classList.contains('ws')) window.setSide(false, true) },
     docs: function () { section('ownH') },
-    search: function () { expand(); setTimeout(function () { var q = $('q'); if (q) { q.focus(); q.select() } }, 80) },
-    ol: function () { section('olH') },
-    tpl: function () { section('tplH') },
-    trash: function () { section('trashH') },
+    search: function () { expand(); setTimeout(function () { var q = $('q'); if (q) { q.focus(); q.select() } }, 40) },
     theme: function () { setTheme(effective() === 'dark' ? 'light' : 'dark') },
-    set: function () { click('userMain') },
-    home: function () { window.goHome() }
+    home: function () { window.goHome() },
+    set: function (e) {
+      var av = $('railAv')
+      if (e) e.stopPropagation()
+      if (openFor === av) { close(false); return }
+      show(av, [
+        it(t('shell.railSet'), function () { click('userMain') }),
+        it(t('shell.signOut'), function () { click('out') }, { danger: true })
+      ], 'rail-account', 'left')
+      var ico = [
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.7" fill="var(--card)"/><circle cx="10.5" cy="11.5" r="1.7" fill="var(--card)"/></svg>',
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5"/><path d="M10 5.2L12.8 8 10 10.8M12.8 8H6"/></svg>'
+      ]
+      menu.querySelectorAll('button').forEach(function (b, i) {
+        if (!ico[i]) return
+        var s = document.createElement('span'); s.className = 'mIco'; s.innerHTML = ico[i]
+        b.insertBefore(s, b.firstChild)
+      })
+      var nameNode = $('who') && $('who').firstChild, uname = (nameNode && nameNode.textContent || '').trim()
+      if (uname) {
+        var head = document.createElement('div'); head.className = 'mAcct'
+        var dot = $('meDot') ? $('meDot').cloneNode(true) : null
+        if (dot) { dot.removeAttribute('id'); head.appendChild(dot) }
+        var nm = document.createElement('span'); nm.textContent = uname
+        head.appendChild(nm)
+        menu.insertBefore(document.createElement('hr'), menu.firstChild)
+        menu.insertBefore(head, menu.firstChild)
+      }
+      place(av, 'left')
+      focusItem(0)
+    }
   }
   document.querySelectorAll('[data-rail]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var f = RAIL[b.dataset.rail]; if (f) f()
+    b.addEventListener('click', function (e) {
+      var f = RAIL[b.dataset.rail]; if (f) f(e)
     })
   })
 

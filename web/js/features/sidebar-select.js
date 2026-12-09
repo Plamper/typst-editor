@@ -8,7 +8,8 @@ function sidebarSelectable(row, p, entry) {
   if (sideSel.has(key)) sideSel.set(key, row.sideEntry) // a repaint brings fresh entry data
   row.classList.toggle('sel', sideSel.has(key))
 }
-const sideSelRows = () => [...document.querySelectorAll('aside [data-sel-key]')].filter(row => row.getClientRects().length)
+const sideSelScope = () => document.body.classList.contains('wson') ? $('wsFiles') : $('nav')
+const sideSelRows = () => [...(sideSelScope()?.querySelectorAll('[data-sel-key]') || [])].filter(row => row.getClientRects().length)
 const sideSelHolds = row => sideSel.size > 1 && sideSel.has(row?.dataset.selKey)
 function paintSideSel() {
   const rows = [...document.querySelectorAll('aside [data-sel-key], aside .folderEmpty')], marked = n => !!n?.classList.contains('sel')
@@ -176,7 +177,7 @@ document.addEventListener('keydown', e => { // arrows walk the sidebar rows; Shi
   if (!row || (node !== row && node.parentElement !== row) || node.matches('button,input')) return
   const mod = e.ctrlKey || e.metaKey, key = row.dataset.selKey
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    const list = [...document.querySelectorAll('aside .doc[tabindex], aside .fhd > b[tabindex]')].filter(n => n.getClientRects().length)
+    const list = [...(sideSelScope()?.querySelectorAll('.doc[tabindex], .fhd > b[tabindex]') || [])].filter(n => n.getClientRects().length)
     const next = list[list.indexOf(node) + (e.key === 'ArrowDown' ? 1 : -1)]
     e.preventDefault()
     if (!next) return
@@ -186,7 +187,7 @@ document.addEventListener('keydown', e => { // arrows walk the sidebar rows; Shi
     else if (!mod) sideSelPlain(to.dataset.selKey)
   } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'a') {
     e.preventDefault()
-    sideSelRows().forEach(r => sideSel.set(r.dataset.selKey, r.sideEntry)); paintSideSel()
+    sideSel.clear(); sideSelRows().forEach(r => sideSel.set(r.dataset.selKey, r.sideEntry)); paintSideSel()
   } else if (e.key === 'Escape' && sideSel.size) {
     e.preventDefault(); sideSelLone = ''; sideSelClear()
   } else if (key && mod && e.key === ' ') {

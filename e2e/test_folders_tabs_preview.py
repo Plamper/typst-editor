@@ -1,7 +1,7 @@
 """Project folders in the sidebar, the open-tabs bar and the document preview beside file tabs."""
 from playwright.sync_api import expect
 
-from e2e.helpers import file_paths, put_file, register, type_source
+from e2e.helpers import expand_project, file_paths, put_file, register, type_source
 
 
 def _project(page):
@@ -18,6 +18,7 @@ def _setup(page, name):
     assert page.request.post(f"/api/projects/{pid}/folders", data={"path": "empty/inner"}).ok
     page.reload()
     page.wait_for_function("window.__booted === true")
+    expand_project(page, "Main")
     return did, pid
 
 
@@ -53,7 +54,7 @@ def test_open_tabs_survive_reload_and_module_edit_updates_preview(page):
     expect(page.locator("#tabs button.tab")).to_have_count(2)
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator("aside .doc.sub", has_text="Main").first.click()
+    expect(page.locator("#title")).to_have_text("Main")
     expect(page.locator("#tabs button.tab")).to_have_count(2)
     page.locator("#tabs button.tab", has_text="style.typ").click()
     expect(page.locator("#pvFor")).to_be_visible()
@@ -138,7 +139,7 @@ def test_last_tab_closes_to_the_plain_welcome_screen(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
     if page.locator("#tabs button.tab").count() == 0:
-        page.locator("aside .doc.sub", has_text="Only").first.click()
+        page.locator("#nav .fhd.project b", has_text="Only").first.click()
     expect(page.locator("#tabs button.tab")).to_have_count(1)
     page.locator("#tabs button.tab").last.click(button="right")
     page.locator("#menu button").filter(has_text="Close tab").click()

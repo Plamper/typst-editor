@@ -1,5 +1,5 @@
 """Conversion in the sidebar menu: a document becomes a .typ file and a .typ file a document; nothing else converts."""
-from helpers import file_paths, put_file, register
+from helpers import expand_project, file_paths, put_file, register
 from playwright.sync_api import expect
 
 
@@ -18,6 +18,7 @@ def test_only_typ_files_offer_the_document_conversion(page, base_url):
     assert put_file(api, pid, "data.csv", "a,b").ok
     page.reload()
     page.wait_for_function("window.__booted === true")
+    expand_project(page, "Convert")
     _menu(page, "file::", "data.csv")
     expect(page.locator("#menu")).not_to_contain_text("Convert")
     page.keyboard.press("Escape")
@@ -45,6 +46,7 @@ def test_a_document_converts_to_a_typ_file_in_its_folder(page, base_url):
     api.post(f"{base_url}/api/projects/{pid}/docs", data={"title": "Style", "content": "#let x = 1"})
     page.reload()
     page.wait_for_function("window.__booted === true")
+    expand_project(page, "Convert2")
     _menu(page, "document:", "Style")
     menu = page.locator("#menu")
     expect(menu.locator("button", has_text="Convert to .typ file")).to_have_count(1)

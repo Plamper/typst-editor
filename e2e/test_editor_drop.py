@@ -14,7 +14,7 @@ def _project(page):
         assert put_file(api, pid, name, data).ok
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator("aside .doc.sub", has_text="Main").first.click()
+    page.locator("#nav .fhd.project b", has_text="Drops").first.click()
     expect(page.locator("#cm .cm-content")).to_contain_text("Second line")
     return pid
 

@@ -36,3 +36,16 @@
 :is(#menu, #submenu) .mRange input:focus-visible::-webkit-slider-thumb { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
 :is(#menu, #submenu) .mRange input:focus-visible::-moz-range-thumb { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
 :is(#menu, #submenu) .mRange .val { flex: none; min-width: 36px; text-align: right; font: 11.5px var(--ui); font-variant-numeric: tabular-nums; opacity: .55; }
+#menu.capped { overflow: hidden; }
+#menu .mScroll { max-height: min(188px, calc(100vh - 32px)); overflow-y: auto; margin: -4px; padding: 4px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; } /* about six rows */
+#menu .mScroll::-webkit-scrollbar { width: 6px; }
+#menu .mScroll::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+#menu .mScroll.more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); } /* more rows below */
+#menu[data-name="rail-account"] { min-width: 176px; }
+#menu[data-name="rail-account"] .mAcct { display: flex; align-items: center; gap: 8px; padding: 5px 8px 4px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+#menu[data-name="rail-account"] .mAcct .dot { width: 18px; height: 18px; font: 700 8px/1 var(--ui); letter-spacing: -.02em; color: #fff; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; }
+#menu[data-name="rail-account"] .mAcct .dot img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+#menu[data-name="rail-account"] .mAcct span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu[data-name="rail-account"] button { min-height: 29px; padding: 3px 8px; gap: 8px; }
+#menu[data-name="rail-account"] .mIco { display: inline-flex; flex: none; width: 14px; height: 14px; align-items: center; justify-content: center; color: var(--sub); }
+#menu[data-name="rail-account"] button.danger .mIco { color: currentColor; }

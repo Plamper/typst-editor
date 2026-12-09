@@ -8,51 +8,81 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; background:
 #leftCol { width: 50%; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--editor); }
 #rightCol { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 
-/* Sidebar: one component – thin icon strip when collapsed, full panel when open */
 .mark { width: 32px; height: 32px; flex: none; border-radius: 10px; background: var(--ink); color: var(--on-ink) !important; display: inline-flex; align-items: center; justify-content: center; user-select: none; padding: 0; overflow: hidden; }
 .mark svg { width: 20px; height: 20px; }
 .mark img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
-.sbRail { display: none; flex-direction: column; align-items: center; gap: 4px; height: 100%; width: 100%; opacity: 0; transition: opacity .12s ease, display .15s allow-discrete; }
-.sbRail .mark { margin-bottom: 10px; }
+/* Left side: fixed rail + one collapsible slot showing either all projects or the open project */
+#app { --sideW: 300px; --side-t: .2s cubic-bezier(.2, 0, 0, 1); } /* --sideW: rail + slot */
+#side { flex: none; display: flex; flex-direction: row; min-width: 0; background: var(--panel); border-right: 1px solid var(--line); }
+.sbRail { flex: none; width: var(--rail); padding: calc(12px + env(safe-area-inset-top)) 0 calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel); border-right: 1px solid var(--line); transition: border-color var(--side-t); }
+body.noside:not(.wson) .sbRail { border-right-color: transparent; }
+.sbRail .mark { width: 32px; height: 32px; margin-bottom: 12px; background: var(--ink); border-radius: 9px; cursor: pointer; }
+.sbRail .mark:hover { background: var(--ink); filter: opacity(.85); }
 .sbRail button { width: 36px; height: 36px; padding: 0; position: relative; }
 .sbRail .fill { flex: 1; }
+body:not(.ws) .sbRail [data-rail="ws"] { display: none; }
+body:not(.noside) .sbRail [data-rail="docs"],
+body.wson .sbRail [data-rail="ws"] { background: var(--press); color: var(--text); }
 .sbRail .avBtn { width: 28px; height: 28px; margin-top: 4px; border-radius: 50%; color: #fff !important; font: 700 9.5px/1 var(--ui); letter-spacing: -.02em; }
 .sbRail .avBtn:hover { filter: brightness(1.08); background-color: inherit; }
-.sbRail .mark, .sbHead .mark { background: var(--ink); border-radius: 9px; cursor: pointer; }
-.sbRail .mark:hover, .sbHead .mark:hover { background: var(--ink); filter: opacity(.85); }
-.sbPanel { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; opacity: 1; transition: opacity .14s ease .2s, display .3s allow-discrete; }
-.sbHead { display: flex; align-items: center; gap: 10px; margin: 0 2px 14px; }
-.sbHead .name { flex: 1; min-width: 0; }
-.sbHead .hact { display: flex; gap: 2px; }
-.sbHead .hact button { width: 32px; height: 32px; padding: 0; }
-.sbHead .mark { padding: 0; }
-.sbHead .name { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
 
-/* Sidebar panel */
-aside {
-  width: 256px; min-width: 0; flex: none; display: flex; flex-direction: column; overflow: hidden;
-  padding: calc(12px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-right: 1px solid var(--line);
-  transition: width .22s ease, padding .22s ease;
-} /* min-width:0: drag floor (200px) is enforced by JS (SIDE_MIN); CSS min would snap the expand animation */
-body.sideDrag aside { transition: none; }
-body.noside aside { width: var(--rail) !important; min-width: 0; padding: calc(10px + env(safe-area-inset-top)) 0 calc(10px + env(safe-area-inset-bottom)); }
-body.noside .sbPanel { display: none; opacity: 0; transition: opacity .12s ease, display .15s allow-discrete; }
-body.noside .sbRail { display: flex; opacity: 1; transition: opacity .14s ease .2s, display .3s allow-discrete; }
-@starting-style {
-  body.noside .sbRail { opacity: 0; }
-  body:not(.noside) .sbPanel { opacity: 0; }
+.sbSlot { position: relative; flex: none; width: calc(var(--sideW) - var(--rail)); min-width: 0; overflow: clip; transition: width var(--side-t); }
+body.sideDrag .sbSlot { transition: none; }
+body.noside:not(.wson) .sbSlot { width: 0; }
+body.noside:not(.wson) #sideSplit { display: none; }
+
+.sbPanel, #wsSide {
+  position: absolute; top: 0; bottom: 0; left: 0; width: calc(var(--sideW) - var(--rail));
+  display: flex; flex-direction: column; min-height: 0;
+  padding: calc(12px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+  transition: opacity .14s ease, visibility 0s;
 }
-body.noside #sideSplit { display: none; }
-body.noside aside { border-right-color: var(--line); }
+body.noside .sbPanel,
+body:not(.wson) #wsSide { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .06s ease, visibility 0s .06s; }
+body.noside.wson .sbPanel { transition: none; }
+body.noside:not(.wson) .sbPanel,
+body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2s; }
+
+.sbHead { display: flex; align-items: center; gap: 10px; height: 32px; margin: 0 0 10px; padding: 0 8px; } /* the title on the rows' text line, like the project panel's */
+.sbHead .name { flex: 1; min-width: 0; font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+.sbHead .hact { display: none; gap: 2px; } /* phones only: the rail carries theme and home */
+.sbHead .hact button { width: 32px; height: 32px; padding: 0; }
 #nav { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
 #nav::-webkit-scrollbar { width: 6px; }
 #nav::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+
+/* Project panel: the open project takes the slot next to the rail – name, files on top, outline below */
+#wsFiles, #wsOl #ol { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
+#wsFiles { flex: 0 1 var(--wsf, 50%); min-height: 0; }
+#wsOl { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 -10px; padding: 6px 10px 0; border-top: 1px solid var(--line); }
+#wsOl #ol { flex: 1; min-height: 0; }
+#wsOl .wsH { flex: none; margin: 0 0 2px; }
+#wsSide.olShut #wsFiles { flex: 1 1 auto; }
+#wsSide.olShut #wsOl { flex: none; }
+#wsSide.olShut #wsOl #ol, #wsSide.olShut #wsSplit { display: none !important; }
+#wsHead .fhd.project { height: 32px; margin: 0 0 10px; padding: 0; gap: 2px; background: none; font-size: 14px; font-weight: 650; letter-spacing: -.01em; text-transform: none; color: var(--text); }
+#wsHead .fhd.project:hover { background: none; }
+#wsHead .fhd.project b { flex: 0 1 auto; font-weight: 650; }
+#wsHead .fhd.project b::before { display: none; }
+#wsHead .fhd.project .mini { visibility: visible; }
+.wsName { display: inline-flex; align-items: center; gap: 2px; min-width: 0; height: 32px; margin: 0 auto 0 0; padding: 0 4px 0 8px; border-radius: var(--r-sm); cursor: pointer; }
+.wsName:hover, .wsName:has(.wsPick[aria-expanded="true"]) { background: var(--hover); }
+.wsName b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsPick { flex: none; width: 20px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--sub); }
+.wsPick svg { width: 14px; height: 14px; }
+.wsName:hover .wsPick, .wsPick[aria-expanded="true"] { color: var(--text); }
+#wsSearch { margin: 0 0 8px; }
+#wsFiles .project-group :is(.doc.sub, .fhd.folder, .folderEmpty) { margin-left: calc(var(--lv, 0) * 14px); } /* no project chevron to sit under */
+#wsSplit { flex: none; height: 9px; margin: 4px -10px -5px; cursor: row-resize; position: relative; z-index: 2; touch-action: none; } /* no line of its own: it straddles the outline's top border */
+#wsSplit::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--acc); opacity: 0; transition: opacity .12s ease; }
+#wsSplit:hover::after, #wsSplit.drag::after, #wsSplit:focus-visible::after { opacity: 1; }
+#wsSplit:focus-visible { outline: none; }
 aside .sideSearch { display: flex; align-items: center; gap: 6px; }
 aside .qBox { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
 aside .qBox .qIco { position: absolute; left: 10px; color: var(--faint); pointer-events: none; }
-aside .sideSearch input { padding: 0 30px; min-height: 32px; background: var(--hover); border-color: transparent; }
+aside .sideSearch input { padding: 0 10px 0 30px; min-height: 32px; background: var(--hover); border-color: transparent; }
 aside .sideSearch input:focus { background: var(--field); border-color: var(--acc); }
-aside .sideSearch input:not(:placeholder-shown) { background: var(--acc-soft); border-color: var(--acc); box-shadow: var(--ring); font-weight: 600; }
+aside .sideSearch input:not(:placeholder-shown) { padding-right: 28px; background: var(--acc-soft); border-color: var(--acc); box-shadow: var(--ring); font-weight: 600; }
 aside .qBox:has(input:not(:placeholder-shown)) .qIco,
 aside .qBox:has(input:not(:placeholder-shown)) .qClear { color: var(--acc); }
 aside .qClear { position: absolute; right: 4px; width: 24px; height: 24px; min-width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--faint); border-radius: 6px; cursor: pointer; }
@@ -138,7 +168,7 @@ aside .menu-open .mini { visibility: visible; } /* keep every row action visible
 #ol .ol-l2 { padding-left: 20px; font-size: 12.5px; }
 #ol .ol-l3 { padding-left: 32px; font-size: 12.5px; color: var(--sub); }
 #ol .pg { flex: none; padding-left: 6px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
-#userBox { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#userBox { display: none; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); align-items: center; gap: 8px; font-size: 13px; }
 #userMain { flex: 1; min-width: 0; height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 12px; cursor: pointer; transition: background-color .12s ease; border: 1px solid transparent; }
 #userMain:hover { background: var(--hover); }
 #userMain:active { background: var(--press); }
@@ -157,12 +187,13 @@ aside .menu-open .mini { visibility: visible; } /* keep every row action visible
 #peers .dot:first-child { margin-left: 0; }
 
 /* Splitters */
-#split, #sideSplit { flex: none; width: 9px; margin: 0 -4px; cursor: col-resize; position: relative; touch-action: none; z-index: 5; }
+#split { flex: none; width: 9px; margin: 0 -4px; cursor: col-resize; position: relative; touch-action: none; z-index: 5; }
+#sideSplit { flex: none; width: 8px; margin: 0 -4px; cursor: col-resize; position: relative; touch-action: none; z-index: 5; } /* 0px net layout width: toggling display never shifts main */
 #split::before, #sideSplit::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; width: 17px; }
 #sideSplit::after { display: none; }
 #split::after, #vsplit::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--line); transition: background-color .12s ease, width .12s ease, left .12s ease; }
 #split:hover::after, #split.drag::after, #split:focus-visible::after { background: var(--acc); left: 3px; width: 3px; border-radius: 2px; }
-#sideSplit:hover, #sideSplit.drag, #sideSplit:focus-visible { z-index: 7; background: linear-gradient(to right, transparent 3px, var(--acc) 3px, var(--acc) 6px, transparent 6px); }
+#sideSplit:hover, #sideSplit.drag, #sideSplit:focus-visible { z-index: 7; background: linear-gradient(to right, transparent 2.5px, var(--acc) 2.5px, var(--acc) 5.5px, transparent 5.5px); }
 #split:focus-visible, #sideSplit:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 #vsplit { display: none; }
 #scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: var(--z-scrim); }
@@ -209,6 +240,12 @@ body.editonly #pvTools { display: none; }
 #userBox #out { width: 40px; height: 40px; border-radius: 10px; }
 
 aside .project-single b::before { display: none; }
+aside .fhd.project b::before { display: none; } /* the fold button carries the chevron: the name opens the project */
+aside .fhd.project .fold { flex: none; width: 22px; height: 22px; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: none; color: var(--faint); transition: background .12s ease, color .12s ease; }
+aside .fhd.project .fold::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg); transition: transform .15s ease; }
+aside .fhd.project .fold[aria-expanded="false"]::before { transform: translateX(-1px) rotate(-45deg); }
+aside .fhd.project:hover .fold { color: var(--sub); }
+aside .fhd.project .fold:hover { background: var(--press); color: var(--text); }
 aside .project .mini { flex: 0 0 22px; width: 22px; padding: 2px; white-space: nowrap; }
 
 .project-group { min-width: 0; margin-bottom: 2px; border-radius: var(--r-sm); }
@@ -242,28 +279,34 @@ body.file-view #leftCol { display: flex !important; width: 100% !important; flex
 .sidebar-drop { min-width: 0; border-radius: var(--r-sm); }
 
 /* Project folders: indent follows --lv (0 = project root); the folder header carries the quiet drop fill */
-aside .fhd.project { margin-left: 0; padding-left: 10px; height: 34px; font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--sub); background: transparent; border-radius: var(--r-sm); transition: background .12s ease; }
+aside .fhd.project { margin-left: 0; padding: 0 6px 0 4px; height: 32px; gap: 4px; font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text); background: transparent; border-radius: var(--r-sm); transition: background .12s ease; }
 aside .fhd.project:hover { background: var(--hover); }
 aside .fhd.project.menu-open { background: var(--hover); }
+aside .fhd.project.cur { background: var(--sel); font-weight: 600; }
+aside .fhd.project.cur b { font-weight: 600; }
 aside .project-group + .project-group { margin-top: 2px; padding-top: 0; border-top: 0; }
-aside .fhd.project b { font-weight: 600; }
+aside .fhd.project b { font-weight: 500; }
 aside .doc.sub { margin-left: 30px; } /* shared rows keep the folder-text line */
 aside #tpls .doc.sub, aside #libs .doc.sub, aside #tbls .doc.sub, aside #trash .doc.sub { margin-left: 20px; } /* modules and trash sit closer to their section */
-aside .project-group .doc.sub { margin-left: calc(16px + var(--lv, 0) * 14px); } /* root entries sit on the folder chevron, nested ones on the folder text */
-aside .fhd.folder { margin-left: calc(16px + var(--lv, 0) * 14px); font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); }
+#nav .project-group:has(> .doc, > .fhd.folder, > .folderEmpty) { position: relative; }
+#nav .project-group:has(> .doc, > .fhd.folder, > .folderEmpty)::before { content: ''; position: absolute; left: 14px; top: 34px; bottom: 4px; width: 1px; background: var(--line); pointer-events: none; }
+aside .project-group .doc.sub { margin-left: calc(20px + var(--lv, 0) * 14px); } /* root entries sit on the folder chevron, nested ones on the folder text */
+aside .fhd.folder { margin-left: calc(20px + var(--lv, 0) * 14px); font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text); }
 aside .fhd.folder b { font-weight: 400; }
-aside .folderEmpty { margin-left: calc(16px + var(--lv, 0) * 14px); padding: 3px 8px 5px; font-size: 11.5px; color: var(--faint); }
+aside .folderEmpty { margin-left: calc(20px + var(--lv, 0) * 14px); padding: 3px 8px 5px; font-size: 11.5px; color: var(--faint); }
 aside .fhd.folder.drop-target, aside .fhd.project.drop-target { background: var(--press); border-radius: var(--r-sm); }
 aside .fhd.folder.drop-target b, aside .fhd.project.drop-target b { color: var(--acc); }
 
 /* Watch: bell on the project row (hover only), small check-mark menu */
-#watchBox { position: fixed; z-index: var(--z-pop); min-width: 168px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); color: var(--text); font-size: 12.5px; }
+#watchBox { position: fixed; z-index: var(--z-menu); min-width: 168px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); color: var(--text); font-size: 12.5px; }
 #watchBox .wItem { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 6px; text-align: left; white-space: nowrap; background: none; border: 0; border-radius: var(--r-sm); color: var(--text); font-size: 12.5px; font-weight: 500; }
 #watchBox .wItem:hover, #watchBox .wItem:focus-visible { background: var(--hover); outline: none; }
+#watchBox .wItem { padding-left: 10px; }
+#watchBox .wItem[aria-checked="true"] { font-weight: 650; } /* the current level, no tick */
 #watchBox .ck { flex: none; width: 12px; font-style: normal; font-weight: 700; font-size: 11px; }
 
 /* Search filters: anchored like the watch bell, several toggles stay open */
-#searchFilters { position: fixed; z-index: var(--z-pop); min-width: 196px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); color: var(--text); font-size: 12.5px; }
+#searchFilters { position: fixed; z-index: var(--z-menu); min-width: 196px; padding: 4px; background: var(--card); border-radius: var(--r-md); box-shadow: var(--sh-pop); color: var(--text); font-size: 12.5px; }
 #searchFilters .mhRow { display: flex; align-items: flex-start; gap: 8px; padding-right: 4px; }
 #searchFilters .mh { flex: 1; min-width: 0; padding: 8px 0 3px 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); }
 #searchFilters .mhTools { display: flex; flex: none; gap: 1px; padding-top: 5px; }

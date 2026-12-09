@@ -7,7 +7,7 @@ const files = readFileSync('web/js/80-files-images.js', 'utf8')
 const tabsCode = files.slice(files.indexOf('const OPEN_TABS_KEY'), files.indexOf('const tabErrs'))
 
 function projectCtx(extra = {}) {
-  const c = vm.createContext({ docId: 'd', docProject: 'p', openN: 1, activeFile: '', t: (k, v) => k + (v ? JSON.stringify(v) : ''), toast: () => {}, flushTab: async () => true, flushTpl: async () => true,
+  const c = vm.createContext({ wsShown: '', docId: 'd', docProject: 'p', openN: 1, activeFile: '', t: (k, v) => k + (v ? JSON.stringify(v) : ''), toast: () => {}, flushTab: async () => true, flushTpl: async () => true,
     sidebar: async () => {}, sidebarFresh: async () => {}, shut: new Set(), saveShut: () => {}, tabRemapEntry: () => {}, tabRemapPrefix: () => {}, tabName: k => k, lastOwn: [], lastShared: [], ...extra })
   vm.runInContext(projects, c)
   return c
@@ -218,7 +218,7 @@ test('folder tree preflight catches nested entries that would exceed the depth c
 
 function tabsCtx(extra = {}) {
   const store = {}
-  const c = vm.createContext({ docId: 'd', docProject: 'p', activeFile: '', lastFiles: [], localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v } },
+  const c = vm.createContext({ wsShown: '', docId: 'd', docProject: 'p', activeFile: '', lastFiles: [], localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v } },
     tabName: k => k, projectEntries: p => p.entries, tabSig: 'x', window: {}, paintTabs: () => {}, ...extra })
   vm.runInContext(tabsCode, c)
   return c

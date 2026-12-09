@@ -173,16 +173,16 @@ function openWatchBox(p, btn) {
   ;['mentions', 'proposals', 'all'].forEach(l => {
     const row = el('button', 'wItem'); row.type = 'button'; row.setAttribute('role', 'menuitemradio'); row.dataset.level = l; row.setAttribute('aria-checked', String(l === curLevel()))
     row.title = watchSub(l) // explanation on hover only
-    row.append(el('i', 'ck', l === curLevel() ? '✓' : ''), el('span', 'ln', watchLabel(l)))
+    row.append(el('span', 'ln', watchLabel(l)))
     row.onclick = async e => {
       e.stopPropagation()
-      if (l === curLevel()) return
+      if (l === curLevel()) { closeWatchBox(true); return }
       try {
         await api('PUT', `/api/projects/${p.id}/watch`, { level: l })
         if (l === WATCH_DEFAULT) delete watchLevels[p.id]; else watchLevels[p.id] = l
-        box.querySelectorAll('.wItem').forEach(item => { const on = item.dataset.level === l; item.setAttribute('aria-checked', String(on)); item.querySelector('.ck').textContent = on ? '✓' : '' })
         const live = btn && btn.isConnected ? btn : [...document.querySelectorAll('[data-project-id]')].find(g => g.dataset.projectId === p.id)?.querySelector('button[data-watch-btn]')
-        if (live) { live.innerHTML = watchIcon(l); live.title = t('inbox.watchBtn', { level: watchLabel(l) }); live.setAttribute('aria-label', live.title); live.setAttribute('aria-expanded', 'true') }
+        if (live) { live.innerHTML = watchIcon(l); live.title = t('inbox.watchBtn', { level: watchLabel(l) }); live.setAttribute('aria-label', live.title) }
+        closeWatchBox(true)
       } catch (err) { toast(err.message) }
     }
     box.appendChild(row)

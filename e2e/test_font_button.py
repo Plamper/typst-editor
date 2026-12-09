@@ -42,7 +42,7 @@ def test_font_button_shows_only_in_source_views(page):
     assert put_file(page.request, project, 'picture.png', PNG).ok
 
     def open_file(name):
-        page.locator('#own .doc .t').filter(has_text=name).click()
+        page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text=name).click()
         expect(page.locator('#title')).to_have_text(name)
 
     open_file('sources.bib')

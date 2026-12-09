@@ -23,7 +23,7 @@ def test_proposal_comments_stay_at_changes_and_live_suggestions_can_be_decided(p
     assert page.request.post(url, data={'anchor': 1, 'quote': 'old', 'anchor_quote': 'old', 'text': 'Live note'}).ok
     assert page.request.post(f'/api/docs/{did}/suggestions/batch', data={'changes': [{'old_string': 'second line', 'new_string': 'second row'}]}).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Proposal comments').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Proposal comments').click()
     expect(page.locator('#wsTxt')).to_have_text('Live')
     expect(page.locator('[data-comment-id]')).to_have_text('old')
     page.locator('#suggestionToggle').click()
@@ -65,7 +65,7 @@ def test_a_proposal_can_only_resolve_a_comment(page):
     _wait_for_content(page, did, 'one old text')
     assert page.request.post(f'/api/docs/{did}/comments', data={'anchor': 1, 'quote': 'old', 'anchor_quote': 'old', 'text': 'Live note'}).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Proposal resolve').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Proposal resolve').click()
     expect(page.locator('[data-comment-id]')).to_have_text('old')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
@@ -90,7 +90,7 @@ def test_a_reply_alone_is_sent_as_a_discussion_and_closed_as_done(page):
     _wait_for_content(page, did, 'one old text')
     assert page.request.post(f'/api/docs/{did}/comments', data={'anchor': 1, 'quote': 'old', 'anchor_quote': 'old', 'text': 'Live note'}).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Proposal talk').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Proposal talk').click()
     expect(page.locator('[data-comment-id]')).to_have_text('old')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
@@ -121,7 +121,7 @@ def test_a_card_stays_put_while_its_thread_changes_in_a_proposal(page):
     _wait_for_content(page, did, 'first line\nsecond line with text')
     note = page.request.post(f'/api/docs/{did}/comments', data={'anchor': 2, 'quote': 'text', 'anchor_quote': 'text', 'text': 'Note'}).json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Card stays').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Card stays').click()
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
     page.locator(f'[data-comment-id="{note}"]').click()
@@ -155,7 +155,7 @@ def test_an_open_review_turns_read_only_when_it_is_accepted_elsewhere(browser, b
             {'doc_id': did, 'anchor': 1, 'replaces_id': note, 'text': '', 'resolved': True},
             {'doc_id': did, 'anchor': 1, 'parent_id': note, 'text': 'Why'}]}).json()
         author.reload()
-        author.locator('.doc .t').filter(has_text='Accepted elsewhere').first.click()
+        author.locator('#nav .fhd.project b').filter(has_text='Accepted elsewhere').first.click()
         author.evaluate('a => window.openTopPackage({ project: a[0], id: a[1] })', [project, package['id']])
         author.locator(f'[data-comment-id="{note}"]').click()
         card = author.locator('#pop')

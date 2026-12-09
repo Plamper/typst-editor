@@ -81,7 +81,7 @@ const SPLIT_SNAP = .3 // dragging past a limit by this share of the shrinking pa
 const ED_MIN = 10, ED_MAX = 24, ED_STEP = 1, ED_DEF = 14 // editor font
 const PV_MIN = 30, PV_MAX = 400, PV_STEP = 10, PV_DEF = 100 // preview zoom (400: zoom may exceed container, preview scrolls)
 const PV_SLIDER_STEP = 5 // settings slider granularity (toolbar buttons keep PV_STEP)
-const SIDE_MIN = 200, SIDE_MAX = 420 // sidebar width in px
+const SIDE_MIN = 240, SIDE_MAX = 480 // rail + slot width in px
 let edSize = ED_DEF, pvZoom = PV_DEF // editor font + preview zoom (fit-page is the fresh-user default, see pvZoomMode)
 let tabW = 2 // F25: tab width (persisted below); no compile-delay option
 let wrapOn = true // F26: line wrapping; off: long lines scroll horizontally (persisted below)

@@ -6,7 +6,7 @@ import zlib
 
 from playwright.sync_api import expect
 
-from e2e.helpers import file_paths, put_file, put_source, register
+from e2e.helpers import expand_project, file_paths, put_file, put_source, register
 
 
 def _png() -> bytes:
@@ -25,6 +25,7 @@ def _project(page):
     assert put_file(api, pid, "refs.bib", "@book{k, title={T}}").ok
     page.reload()
     page.wait_for_function("window.__booted === true")
+    expand_project(page, "Tree")
     return pid, did
 
 
@@ -47,7 +48,7 @@ def test_tree_lists_documents_and_nested_files_and_opens_them_as_tabs(page):
     expect(group.locator(".package-files, .doc-files")).to_have_count(0)  # no attachment sub-lists under the document
     group.locator(f'[data-package-key="document:{did}:"]').click()
     expect(page.locator("#title")).to_have_text("Intro")
-    group.locator('[data-package-key="file::Chapters/part.typ"]').click()
+    page.locator('#wsFiles [data-package-key="file::Chapters/part.typ"]').click()
     expect(page.locator("#tabs button.tab[aria-selected=true]")).to_have_attribute("title", "/Chapters/part.typ")
     expect(page.locator("#cm .cm-content")).to_have_text("Part text")
     expect(page.locator("#pvFor")).to_have_text("Preview: Intro.typ")
@@ -56,7 +57,7 @@ def test_tree_lists_documents_and_nested_files_and_opens_them_as_tabs(page):
     page.keyboard.type(" edited")
     expect(page.locator("#save")).to_contain_text("saved", timeout=20_000)
     assert page.request.get(f"/api/projects/{pid}/files/Chapters/part.typ").text() == "Part text edited"
-    group.locator('[data-package-key="file::img/dot.png"]').click()
+    page.locator('#wsFiles [data-package-key="file::img/dot.png"]').click()
     expect(page.locator("#imageFile img")).to_be_visible()
     expect(page.locator("#tabs button.tab")).to_have_count(3)
 

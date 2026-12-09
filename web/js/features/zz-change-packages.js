@@ -720,7 +720,7 @@ function paintSessionSelection() {
   const s = window.changeSession
   if (!s) return
   const current = sessionKey(sessionCurrent())
-  document.querySelectorAll('#own [data-package-key], #shared [data-package-key]').forEach(row => {
+  document.querySelectorAll('#wsFiles [data-package-key], #own [data-package-key], #shared [data-package-key]').forEach(row => {
     row.classList.toggle('cur', row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === current)
   })
 }
@@ -736,8 +736,10 @@ function paintSessionSidebar() {
   const group = el('div', 'package-files')
   const caption = el('span', 'package-caption', s.package?.title || t('packages.draftBadge'))
   caption.title = s.package?.title || t('packages.draft')
+  const ws = !!document.body?.classList?.contains('wson')
+  const keySel = ws ? '#wsFiles [data-package-key]' : '#own [data-package-key], #shared [data-package-key]'
   sessionFiles(s).forEach(file => {
-    const existing = [...document.querySelectorAll('[data-package-key]')].find(row => row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === sessionKey(file))
+    const existing = [...document.querySelectorAll(keySel)].find(row => row.closest('.project-group')?.dataset.projectId === s.project && row.dataset.packageKey === sessionKey(file))
     if (existing) {
       existing.classList.add('package-modified'); existing.classList.toggle('package-deleted', file.action === 'delete')
       if (file.action === 'rename') {
@@ -765,12 +767,12 @@ function paintSessionSidebar() {
     group.append(row)
   })
   // kept drafts belong to the project they were made in (never the top root): attach under that project's group, own or shared
-  const home = [...document.querySelectorAll('#own .project-group, #shared .project-group')].find(g => g.dataset.projectId === s.project)
+  const home = [...document.querySelectorAll(ws ? '#wsFiles .project-group' : '#own .project-group, #shared .project-group')].find(g => g.dataset.projectId === s.project)
   if (home) {
-    const head = home.querySelector('.fhd.project')
+    const head = home.querySelector('.fhd.project') || (home.parentElement?.id === 'wsFiles' ? $('wsHead').querySelector('.fhd.project') : null) // the panel keeps its header above the search
     home.classList.add('has-proposal')
     head?.insertBefore(caption, head.children[1] || null) // badge right after the project name, before its actions
-    home.insertBefore(group, head?.nextSibling || null) // visible even while the group is collapsed
+    home.insertBefore(group, head?.parentNode === home ? head.nextSibling : home.firstChild) // visible even while the group is collapsed
     paintSessionSelection()
     return
   }

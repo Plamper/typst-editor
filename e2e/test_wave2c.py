@@ -1,5 +1,5 @@
 """2C: gallery creation (desktop) + tour."""
-from helpers import register
+from helpers import full_sidebar, register
 from playwright.sync_api import expect
 
 
@@ -10,6 +10,7 @@ def _skip_tour(page, name):
 
 
 def _new_from_gallery(page, card_text, title):
+    full_sidebar(page)
     page.click("#new")
     page.locator("#menu button").first.click()  # "Project" entry of the + menu
     expect(page.locator("#mHead")).to_have_text("New project")
@@ -17,6 +18,7 @@ def _new_from_gallery(page, card_text, title):
     page.fill("#mInp", title)
     page.click("#mYes")
     expect(page.locator("#title")).to_have_text(title)
+    expect(page.locator("#wsHead .fhd.project")).to_contain_text(title)
 
 
 def test_gallery_paper_under_30s(page):

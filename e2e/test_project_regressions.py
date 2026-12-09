@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 def test_file_server_name_and_rename_preview(page):
     register(page, 'project_module_ui')
     create_doc(page, 'Workspace')
-    head = page.locator('aside .project-group').filter(has_text='Workspace').locator('.fhd.project')
+    head = page.locator('#wsHead .fhd.project')
     head.hover()
     head.locator('button.mini').first.click()
     page.locator('#menu button').filter(has_text='New module').click()

@@ -1,7 +1,7 @@
 """Late UI responses stay attached to the document that requested them."""
 from playwright.sync_api import expect
 
-from e2e.helpers import doc_project, put_file, register
+from e2e.helpers import doc_project, expand_project, full_sidebar, put_file, register
 
 
 def _docs(page, username):
@@ -14,12 +14,13 @@ def _docs(page, username):
         ids.append(response.json()["id"])
     page.reload()
     page.wait_for_function("window.__booted === true")
-    expect(page.locator("#own .doc").filter(has_text="Audit first")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b").filter(has_text="Audit first")).to_be_visible()
     return ids
 
 
 def _open(page, title):
-    page.locator("#own .doc .t").filter(has_text=title).click()
+    full_sidebar(page)
+    page.locator("#nav .fhd.project b").filter(has_text=title).click()
     expect(page.locator("#title")).to_have_text(title)
     expect(page.locator("#cm .cm-content")).to_contain_text("Original" if title.endswith("first") else "Untouched")
 
@@ -62,14 +63,15 @@ def test_formatter_does_not_replace_a_document_opened_during_load(page):
 
 def test_keyboard_on_nested_document_action_runs_that_action(page):
     _, other = _docs(page, "audit_keyboard")
+    expand_project(page, "Audit second")
     _open(page, "Audit first")
     before = len(page.request.get("/api/docs").json()["own"])
-    row = page.locator("#own .doc").filter(has_text="Audit first")
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has_text="Audit first")
     row.get_by_role("button", name="Menu", exact=True).press("Enter")
     assert page.request.post(f'/api/docs/{other}/rename', data={'title': 'Sidebar refreshed'}).ok
-    expect(page.locator('#own .doc .t').filter(has_text='Sidebar refreshed')).to_be_visible()
+    expect(page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Sidebar refreshed')).to_have_count(1)
     page.locator('#menu button').filter(has_text='Rename').press('Enter')
-    inp = page.locator('#own input.renameInput')
+    inp = page.locator(':is(#own, #wsFiles) input.renameInput')
     expect(inp).to_be_visible()
     inp.fill('Audit renamed')
     inp.press('Enter')

@@ -1,13 +1,11 @@
 """API key role is editable in place; the secret survives the switch."""
-from helpers import register
+from helpers import open_settings, register
 from playwright.sync_api import expect
 
 
 def _open_api_settings(page):
     register(page, "e2e_key_role")
-    page.click("#who")
-    pop = page.locator("#setPop")
-    expect(pop).to_be_visible()
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="api"]').click()
     expect(pop.locator(".keyCreateRow")).to_be_visible()
     page.wait_for_timeout(600)  # key/session fetches re-render the settings view once
@@ -47,8 +45,7 @@ def test_api_key_role_switch_in_place(page, base_url):
 
 def test_git_email_saves_with_its_button(page, base_url):
     register(page, "e2e_git_mail")
-    page.click("#who")
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="integrations"]').click()
     email, save = pop.locator("#gitEmail"), pop.locator(".gitForm > button")
     expect(save).to_be_disabled()

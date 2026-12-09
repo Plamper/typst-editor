@@ -68,7 +68,7 @@ def test_pv2_pending_render_does_not_replace_template_view(page):
     expect(page.locator("#preview")).to_contain_text(
         "Edit this file here; preview it in a document that uses it."
     )
-    page.locator("#own .doc", has_text="OV stale doc").first.click()
+    page.locator("#nav .fhd.project b", has_text="OV stale doc").first.click()
     expect(page.locator("#title")).to_have_text("OV stale doc")
     expect(page.locator("#preview .pvPage[data-done] canvas").first).to_be_visible(
         timeout=PREVIEW_TIMEOUT

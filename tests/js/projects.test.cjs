@@ -8,7 +8,7 @@ function node(tag, cls, text) { // just enough DOM for structured dialog bodies
     all: function () { return [this.text, ...this.children.map(k => k.all())].filter(Boolean).join(' ') } }
 }
 function setup(extra = {}) {
-  const c = vm.createContext({ el: node, lastOwn: [], lastShared: [], docId: 'd', docProject: 'p', openN: 1, openingDoc: false, activeFile: '', docResReadonly: false,
+  const c = vm.createContext({ el: node, wsShown: '', lastOwn: [], lastShared: [], docId: 'd', docProject: 'p', openN: 1, openingDoc: false, activeFile: '', docResReadonly: false,
     flushTab: async () => true, flushTpl: async () => true, loadTpl: async () => {},
     loadProjectFiles: async () => true, fileUrl: (path, project = 'p') => '/api/projects/' + project + '/files/' + path, docFolder: '',
     refTo: path => path, sidebar: async () => {}, sidebarFresh: async () => {}, t: x => x, toast: () => {}, tabRemapEntry: () => {}, tabRemapPrefix: () => {}, ...extra })
@@ -336,16 +336,71 @@ test('empty trash sends one bulk request for twelve entries and never opens a do
 })
 
 
-test('expanding a project from welcome opens its first document without replacing an open editor', async () => {
-  const fn = source.slice(source.indexOf('    const toggle = async () =>'), source.indexOf('    title.onclick = toggle'))
+test('expanding a project chevron unfolds it in place without opening a document', async () => {
+  const fn = source.slice(source.indexOf('    const toggle = async () =>'), source.indexOf('    if (only) {'))
   const opened = []
-  const c = vm.createContext({ key: 'project:p', shut: new Set(['project:p']), entries: { documents: [{ id: 'first' }, { id: 'second' }] },
+  const c = vm.createContext({ key: 'project:p', p: { id: 'p' }, shut: new Set(), entries: { documents: [{ id: 'first' }, { id: 'second' }] },
     searching: false, searchFold: new Set(), docId: '', tplName: '', saveShut: () => {}, paintOwn: () => {}, paintShared: () => {},
-    lastShared: [], openDoc: async id => opened.push(id) })
+    lastShared: [], openDoc: async id => opened.push(id), matchMedia: () => ({ matches: false }) })
   vm.runInContext(fn + '; globalThis.toggleProject = toggle', c)
   await c.toggleProject()
-  assert.deepEqual(opened, ['first'])
-  c.docId = 'already-open'; c.shut.add('project:p')
-  await c.toggleProject()
-  assert.deepEqual(opened, ['first'])
+  assert.deepEqual(opened, [])
+  assert.equal(c.shut.has('open:p'), true)
+})
+
+test('opening a project swaps the full sidebar for its panel, going home brings it back', () => {
+  const docs = readFileSync('web/js/60-docs.js', 'utf8')
+  const fn = docs.slice(docs.indexOf('let wsShown ='), docs.indexOf('function paintOwn()'))
+  const cls = new Set(), attrs = {}, cleared = []
+  const c = vm.createContext({ docId: '', docProject: '', activeFile: '', projects: [{ id: 'p' }, { id: 'q' }], mobile: false, searching: false,
+    document: { body: { classList: { contains: k => cls.has(k), add: k => cls.add(k), remove: k => cls.delete(k), toggle: (k, on) => on ? cls.add(k) : cls.delete(k) } } },
+    $: id => id === 'navToggle' ? { setAttribute: (k, v) => { attrs[k] = v } } : { replaceChildren() { cleared.push(id) }, setAttribute() {}, value: '' } })
+  c.matchMedia = () => ({ get matches() { return c.mobile } })
+  c.t = k => k
+  c.setTimeout = f => f()
+  c.requestAnimationFrame = f => f()
+  c.searchOn = () => c.searching
+  vm.runInContext(fn + '; globalThis.sync = syncWs; globalThis.shown = () => wsShown', c)
+  const open = (doc, project, file = '') => { c.docId = doc; c.docProject = project; c.activeFile = file; c.sync() }
+
+  c.sync(); assert.equal(cls.has('noside'), false) // start page: the full sidebar
+  open('d1', 'p'); assert.equal(cls.has('noside'), true); assert.equal(c.shown(), 'p'); assert.equal(attrs['aria-pressed'], 'true')
+  cls.add('wsoff'); open('d1', 'p', 'refs.bib'); assert.equal(c.shown(), '') // a tab switch keeps a folded panel folded
+  cls.delete('noside'); open('d2', 'p'); assert.equal(c.shown(), 'p') // opened from the full list: back to the panel
+  cls.delete('noside'); c.searching = true; open('d3', 'q'); assert.equal(cls.has('noside'), false) // a search keeps its hits in view
+  c.searching = false; open('', ''); assert.equal(cls.has('noside'), false); assert.equal(cls.has('ws'), false); assert.deepEqual(cleared.slice(-2), ['wsHead', 'wsFiles'])
+  cls.add('noside'); open('d1', 'p'); assert.equal(c.shown(), ''); open('', ''); assert.equal(cls.has('noside'), true) // a sidebar folded before stays folded
+  cls.delete('noside'); cls.delete('wsoff'); open('d1', 'p'); c.mobile = true; c.sync(); assert.equal(cls.has('noside'), true) // phones: no panel and the drawer stays shut
+})
+
+test('the full list keeps projects folded until opened; the panel project is never unfolded there', () => {
+  const c = setup({ wsShown: 'p', shut: new Set() })
+  c.revealProject('p'); assert.equal(c.shut.has('open:p'), false) // shown in the project panel already
+  const folded = id => vm.runInContext(`projectFolded(${JSON.stringify(id)})`, c) // const: not a context property
+  assert.equal(folded('q'), true)
+  c.revealProject('q'); assert.equal(c.shut.has('open:q'), true); assert.equal(folded('q'), false)
+})
+
+test('rail view buttons open/switch without collapsing; only toggle collapses and restores', () => {
+  const ui = readFileSync('web/js/ui-layer.js', 'utf8')
+  const railCode = ui.slice(ui.indexOf('  var RAIL ='), ui.indexOf('  document.querySelectorAll(\'[data-rail]\')'))
+  const calls = []
+  const cls = new Set(['ws'])
+  const c = vm.createContext({
+    body: { classList: { contains: k => cls.has(k) } },
+    window: { setSide: (m, w) => calls.push(['setSide', m, w]), goHome: () => calls.push(['home']) },
+    click: id => calls.push(['click', id]),
+    section: id => calls.push(['section', id]),
+    expand: () => calls.push(['expand']),
+    $: () => null,
+    setTimeout: f => f(),
+    setTheme: m => calls.push(['theme', m]),
+    effective: () => 'light',
+  })
+  vm.runInContext(railCode + '; globalThis.RAIL = RAIL', c)
+  c.RAIL.toggle(); assert.deepEqual(calls.pop(), ['click', 'navToggle'])
+  c.RAIL.ws(); assert.deepEqual(calls.pop(), ['setSide', false, true])
+  c.RAIL.docs(); assert.deepEqual(calls.pop(), ['section', 'ownH'])
+  c.RAIL.home(); assert.deepEqual(calls.pop(), ['home'])
+  cls.delete('ws'); c.RAIL.ws(); assert.equal(calls.length, 0) // on home: ws button is a no-op
 })

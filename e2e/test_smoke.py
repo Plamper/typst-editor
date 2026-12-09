@@ -45,7 +45,7 @@ def test_4_two_browsers_see_same_edit(browser, base_url, ctx, page):
     try:
         p2 = ctx2.new_page()
         login(p2, "e2e_dave")
-        p2.locator("#own .doc", has_text="Collab doc").first.click()
+        p2.locator("#nav .fhd.project b", has_text="Collab doc").first.click()
         expect(p2.locator("#cm .cm-content")).to_contain_text("shared text from A")
         type_source(p2, "edited in B")
         expect(page.locator("#cm .cm-content")).to_contain_text("edited in B")

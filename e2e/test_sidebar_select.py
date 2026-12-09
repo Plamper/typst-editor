@@ -1,5 +1,5 @@
 """Ctrl/Shift select several sidebar entries across projects and act on all of them."""
-from helpers import file_paths, put_file, register
+from helpers import expand_project, file_paths, full_sidebar, put_file, register
 from playwright.sync_api import expect
 
 
@@ -13,6 +13,8 @@ def _projects(page):
         assert put_file(api, pid, name, "= " + name).ok
     page.reload()
     page.wait_for_function("window.__booted === true")
+    expand_project(page, "Alpha")
+    expand_project(page, "Beta")
     return a, b
 
 
@@ -25,10 +27,12 @@ def test_ctrl_and_shift_click_select_across_projects_and_trash_together(page):
     register(page, "e2e_select_trash")
     a, b = _projects(page)
     _row(page, "Alpha", "a1.typ").click()
+    expect(page.locator("#wsHead .fhd.project")).to_contain_text("Alpha")
+    full_sidebar(page)  # opening a1 shows Alpha's panel; selecting across projects needs the full list
     _row(page, "Alpha", "a3.typ").click(modifiers=["Shift"])
     _row(page, "Beta", "b1.typ").click(modifiers=["ControlOrMeta"])
     _row(page, "Alpha", "a2.typ").click(modifiers=["ControlOrMeta"])
-    expect(page.locator("aside .sel")).to_have_count(3)
+    expect(page.locator("#nav .sel")).to_have_count(3)
     expect(_row(page, "Alpha", "a2.typ")).not_to_have_class("sel")
 
     _row(page, "Beta", "b1.typ").click(button="right")
@@ -49,7 +53,7 @@ def test_shift_arrows_extend_and_a_drag_moves_the_whole_selection(page):
     first.focus()
     page.keyboard.press("Shift+ArrowDown")
     page.keyboard.press("Shift+ArrowDown")
-    expect(page.locator("aside .sel")).to_have_count(3)
+    expect(page.locator("#nav .sel")).to_have_count(3)
     page.keyboard.press("Shift+ArrowUp")
     expect(page.locator("aside .sel")).to_have_count(2)
     page.keyboard.press("ControlOrMeta+Space")

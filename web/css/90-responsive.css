@@ -30,11 +30,15 @@
   #tools .colBtn { width: 40px; height: 40px; }
   aside .mini { min-width: 40px; min-height: 40px; }
   aside .doc, aside .fhd, aside h3 { height: auto; min-height: 40px; }
-  body:not(.noside) aside { position: fixed; left: 0; top: 0; bottom: 0; z-index: var(--z-drawer); width: min(300px, 86vw) !important; min-width: 0; background: var(--panel); border-radius: 0 var(--r-lg) var(--r-lg) 0; box-shadow: 0 12px 48px rgba(0, 0, 0, .35); padding-top: calc(var(--bar) + 12px + env(safe-area-inset-top)); }
-  body.noside aside { width: 0 !important; padding: 0; border-right: 0; pointer-events: none; }
-  body.noside .sbPanel { display: flex; }
-  .sbHead .mark, .sbHead .name { display: none; }
-  .sbHead { justify-content: flex-end; margin: 0 0 8px; }
+  #wsSide { display: none !important; }
+  body:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: var(--z-drawer); width: min(300px, 86vw) !important; min-width: 0; background: var(--panel); border-radius: 0 var(--r-lg) var(--r-lg) 0; box-shadow: 0 12px 48px rgba(0, 0, 0, .35); }
+  body.noside #side { width: 0 !important; padding: 0; border-right: 0; pointer-events: none; overflow: hidden; }
+  .sbSlot { width: 100%; height: 100%; transition: none; }
+  .sbPanel { position: static; width: 100%; height: 100%; padding-top: calc(var(--bar) + 12px + env(safe-area-inset-top)); }
+  .sbHead .name { display: none; }
+  .sbHead .hact { display: flex; }
+  .sbHead { justify-content: flex-end; height: auto; margin: 0 0 8px; }
+  #userBox { display: flex; }
   #cBadge, #eBadge { min-height: 24px; min-width: 0; height: 24px; }
   body.noside #scrim { display: none; }
   #find { flex-wrap: nowrap; overflow-x: auto; }

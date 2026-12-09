@@ -333,7 +333,7 @@ async function openZoteroImport(project, folder = '', draft = null) {
     openZoteroImport(project, folder, { lib: `${lib.type}:${lib.id}`, col: col ? col.key : '', path: target }) // reopen with what was picked
     return
   }
-  shut.delete('project:' + project.id)
+  revealProject(project.id)
   saveShut()
   await sidebarFresh()
   if (docProject === project.id) {

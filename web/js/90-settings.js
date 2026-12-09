@@ -229,7 +229,11 @@ function renderSettings() {
     b.onclick = e => { e.stopPropagation(); activateSettingsCategory(id) } // re-render may detach this button: outside-click must not hide the panel
     buttons[id] = b; nav.appendChild(b); content.appendChild(views[id])
   })
-  rail.appendChild(nav); layout.append(rail, content); p.appendChild(layout)
+  const outBtn = el('button', 'setNavItem setOut'); outBtn.type = 'button'
+  outBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5"/><path d="M10 5.2L12.8 8 10 10.8M12.8 8H6"/></svg>'
+  outBtn.appendChild(el('span', null, t('shell.signOut')))
+  outBtn.onclick = e => { e.stopPropagation(); p.style.display = 'none'; document.body.classList.remove('settings-open'); $('out').click() }
+  rail.append(nav, outBtn); layout.append(rail, content); p.appendChild(layout)
   put('shortcuts', typeof shortcutSettingsView === 'function' ? shortcutSettingsView() : el('div')) // feature file: never break settings if it is not loaded
   const gr = el('div', 'gitForm')
   const ge = keepField(el('input'), 'gitEmail'); ge.type = 'text'; ge.inputMode = 'email'; ge.name = 'git-email'; ge.autocomplete = 'email'; ge.maxLength = 254; ge.placeholder = t('settings.gitEmailPh')
@@ -601,7 +605,6 @@ function updSplitAria() {
     $('split').setAttribute('aria-valuenow', Math.round(parseFloat($('leftCol').style.width) || 50))
   } catch (e) {}
 }
-function updSideAria() { try { $('sideSplit').setAttribute('aria-valuenow', Math.round(sideEl.getBoundingClientRect().width)) } catch (e) {} }
 function updVsplitAria() { try { $('vsplit').setAttribute('aria-valuenow', Math.round($('leftCol').getBoundingClientRect().height)) } catch (e) {} }
 try { const w = +localStorage.getItem('typst_split'); if (w >= SPLIT_MIN && w <= SPLIT_MAX) $('leftCol').style.width = clampSplit(w) + '%' } catch (e) {}
 $('split').addEventListener('mousedown', e => {
@@ -637,15 +640,19 @@ $('split').addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse') return
   $('split').dispatchEvent(new MouseEvent('mousedown', { clientX: e.clientX }))
 })
-$('navToggle').onclick = () => {
-  document.body.classList.toggle('noside'); updScrim()
-  const open = !document.body.classList.contains('noside')
-  $('navToggle').setAttribute('aria-pressed', String(open)) // pressed = sidebar open, not hidden
-  $('navToggle').setAttribute('aria-expanded', String(open)) // disclose pattern for SR
-  if (open && matchMedia('(max-width:720px)').matches) { // drawer opened: focus first control
+function setSide(main, ws = true) { // main: the full sidebar; otherwise the open project's panel (ws) or only the rail
+  document.body.classList.toggle('noside', !main); document.body.classList.toggle('wsoff', !ws)
+  updScrim(); paintOwn(); paintShared(lastShared); announceSearch() // syncWs sets aria-pressed/expanded on navToggle
+  if (main && matchMedia('(max-width:720px)').matches) { // drawer opened: focus first control
     const f = $('side').querySelector('input,button')
     if (f) setTimeout(() => { try { f.focus() } catch (e) {} }, 60)
   }
+}
+window.setSide = setSide
+$('navToggle').onclick = () => {
+  const b = document.body.classList, shown = !b.contains('noside') || b.contains('wson')
+  if (shown) setSide(false, false) // hide whatever panel is there (rail only)
+  else setSide(!(b.contains('ws') && lastSideView !== 'all')) // reopen the last panel (project panel if in a project)
 }
 function updScrim() {
   const mob = matchMedia('(max-width:720px)').matches
@@ -653,21 +660,58 @@ function updScrim() {
 }
 $('scrim').onclick = () => { document.body.classList.add('noside'); updScrim(); $('navToggle').setAttribute('aria-pressed', 'false'); $('navToggle').setAttribute('aria-expanded', 'false'); $('navToggle').focus() } // drawer closed: focus back to toggle
 function autoCloseDrawer() { if (matchMedia('(max-width:720px)').matches) { document.body.classList.add('noside'); updScrim() } }
-const sideEl = $('side') // drag sidebar width, 150-420px
-try { const sw = +localStorage.getItem('typst_side'); if (sw >= SIDE_MIN && sw <= SIDE_MAX) sideEl.style.width = sw + 'px' } catch (e) {}
+const sideW = () => parseFloat(getComputedStyle($('app')).getPropertyValue('--sideW')) || 300
+function setSideW(w) { // rail + slot: all projects and the project panel share the width
+  w = Math.max(SIDE_MIN, Math.min(SIDE_MAX, w))
+  $('app').style.setProperty('--sideW', w + 'px')
+  $('sideSplit').setAttribute('aria-valuenow', Math.round(w))
+}
+try { const sw = +localStorage.getItem('typst_side'); if (sw >= SIDE_MIN && sw <= SIDE_MAX) setSideW(sw) } catch (e) {}
 $('sideSplit').addEventListener('mousedown', e => {
   e.preventDefault()
   document.body.classList.add('sideDrag')
   $('sideSplit').classList.add('drag')
-  const x0 = e.clientX, w0 = sideEl.getBoundingClientRect().width
-  const mv = ev => { sideEl.style.width = Math.max(SIDE_MIN, Math.min(SIDE_MAX, w0 + ev.clientX - x0)) + 'px'; updSideAria() }
+  const x0 = e.clientX, w0 = sideW()
+  const mv = ev => setSideW(w0 + ev.clientX - x0)
   const up = () => {
     removeEventListener('mousemove', mv); removeEventListener('mouseup', up)
     $('sideSplit').classList.remove('drag')
     document.body.classList.remove('sideDrag')
-    lsSet('typst_side', parseFloat(sideEl.style.width))
+    lsSet('typst_side', sideW())
   }
   addEventListener('mousemove', mv); addEventListener('mouseup', up)
+})
+const wsSplitSet = pct => { // project panel: files take pct of the height, the outline the rest
+  pct = Math.round(Math.max(10, Math.min(75, pct)))
+  $('wsSide').style.setProperty('--wsf', pct + '%'); $('wsSplit').setAttribute('aria-valuenow', pct)
+  return pct
+}
+try { wsSplitSet(+localStorage.getItem('typst_ws_split') || 50) } catch (e) {}
+const wsOlFold = shut => { // the outline folds to its header and the files take the panel
+  $('wsSide').classList.toggle('olShut', shut); $('wsOlH').setAttribute('aria-expanded', String(!shut))
+}
+try { wsOlFold(localStorage.getItem('typst_ws_ol') === 'shut') } catch (e) {}
+const wsOlToggle = () => { const shut = !$('wsSide').classList.contains('olShut'); wsOlFold(shut); lsSet('typst_ws_ol', shut ? 'shut' : '') }
+$('wsOlH').onclick = wsOlToggle; kb($('wsOlH'), wsOlToggle)
+$('wsSplit').addEventListener('mousedown', e => {
+  e.preventDefault()
+  const side = $('wsSide'), cs = getComputedStyle(side), top = $('wsFiles').getBoundingClientRect().top
+  const h = side.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) // the basis is a share of the panel's content box
+  const dy = e.clientY - $('wsFiles').getBoundingClientRect().bottom // grab offset: the border follows the pointer without a jump
+  $('wsSplit').classList.add('drag')
+  let pct = 0
+  const mv = ev => { pct = wsSplitSet((ev.clientY - dy - top) / h * 100) }
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up)
+    $('wsSplit').classList.remove('drag')
+    if (pct) lsSet('typst_ws_split', pct)
+  }
+  addEventListener('mousemove', mv); addEventListener('mouseup', up)
+})
+$('wsSplit').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  e.preventDefault()
+  lsSet('typst_ws_split', wsSplitSet(+$('wsSplit').getAttribute('aria-valuenow') + (e.key === 'ArrowDown' ? 5 : -5)))
 })
 function vStart(y0) { // mobile: drag editor height (mouse + touch)
   const r = $('mid').getBoundingClientRect(), h0 = $('leftCol').getBoundingClientRect().height
@@ -686,14 +730,12 @@ function vStart(y0) { // mobile: drag editor height (mouse + touch)
 }
 $('vsplit').addEventListener('mousedown', e => { e.preventDefault(); vStart(e.clientY) })
 $('vsplit').addEventListener('touchstart', e => vStart(e.touches[0].clientY), { passive: true })
-kb($('sideSplit'), () => { document.body.classList.toggle('noside'); updScrim() }) // keyboard: like menu
+kb($('sideSplit'), () => $('navToggle').click()) // keyboard: like menu
 $('sideSplit').addEventListener('keydown', e => { // arrows: resize sidebar width
-  const cur = Math.round(sideEl.getBoundingClientRect().width)
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault()
-    sideEl.style.width = Math.max(SIDE_MIN, Math.min(SIDE_MAX, cur + (e.key === 'ArrowRight' ? 10 : -10))) + 'px'
-    updSideAria()
-    lsSet('typst_side', parseFloat(sideEl.style.width))
+    setSideW(sideW() + (e.key === 'ArrowRight' ? 10 : -10))
+    lsSet('typst_side', sideW())
   }
 })
 kb($('split'), () => { $('leftCol').style.width = '50%'; updSplitAria(); lsSet('typst_split', 50) }) // keyboard: reset width
@@ -719,7 +761,7 @@ $('vsplit').addEventListener('keydown', e => { // arrows: resize editor height
 matchMedia('(max-width:720px)').addEventListener('change', m => { // back on desktop: clear fixed height
   if (!m.matches) { $('leftCol').style.height = ''; $('leftCol').style.flex = ''; document.body.classList.remove('noside') }
   else document.body.classList.add('noside')
-  updScrim()
+  updScrim(); paintOwn(); paintShared(lastShared) // the project panel is desktop only
 })
 function markView(m) { // segment buttons (and the menu ticks read from them) follow at once, also while the panes still slide
   for (const [id, on] of [['vEdit', m === 'editor'], ['vSplit', m === 'split'], ['vRead', m === 'read']]) {

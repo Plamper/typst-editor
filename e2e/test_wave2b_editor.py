@@ -9,7 +9,7 @@ lines.
 """
 import re
 
-from helpers import create_doc, register, type_source
+from helpers import create_doc, open_settings, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000  # first compile loads the WASM compiler
@@ -79,10 +79,7 @@ def test_9_format_shortcut_preview_shortcuts_spell(page):
     page.keyboard.press("ControlOrMeta+S")
     for bit in ("#let x = 1", "#let y = 2", "= Title"):
         expect(page.locator("#cm .cm-content")).to_contain_text(bit)
-    page.locator("#who").click()  # typing closed the dialog: reopen for spellcheck
-    pop = page.locator("#setPop")
-    if not pop.is_visible():
-        page.locator("#who").click()
+    pop = open_settings(page)  # typing closed the dialog: reopen for spellcheck
     pop.locator('.setNavItem[data-category="editor"]').click()
     pop.locator("#spellSel").select_option("de")  # spellcheck language per document
     expect(pop.locator("#spellSel")).to_have_value("de")
@@ -115,8 +112,7 @@ def test_10_line_wrap_setting(page):
     scroll, client = widths()
     assert scroll <= client + 1  # wrapping is on by default
 
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="editor"]').click()
     wrap = pop.locator("#wrapSet")
     expect(wrap).to_be_checked()
@@ -134,8 +130,7 @@ def test_10_line_wrap_setting(page):
     assert page.eval_on_selector("#cmWrap", "n => n.classList.contains('wrapOff')")
     assert page.evaluate("() => localStorage.getItem('typst_wrap')") == "0"
 
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="editor"]').click()
     wrap = pop.locator("#wrapSet")
     expect(wrap).not_to_be_checked()
@@ -147,8 +142,7 @@ def test_10_line_wrap_setting(page):
 
 def test_11_shortcut_settings_conflict_reset(page):
     register(page, "e2e_shortcuts")
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     fmt = pop.locator('[data-shortcut-row="format"]')
     save = pop.locator('[data-shortcut-row="save"]')
@@ -236,8 +230,7 @@ def test_11_shortcut_settings_conflict_reset(page):
     assert page.evaluate("() => JSON.parse(localStorage.getItem('typst_shortcuts'))['format']") == "mod+alt+k"
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     fmt = pop.locator('[data-shortcut-row="format"]')
     save = pop.locator('[data-shortcut-row="save"]')
@@ -507,8 +500,7 @@ def test_12_shortcut_safety_and_behavior(page):
     for bit in ("#let x = 1", "#let y = 2", "= Title"):
         expect(page.locator("#cm .cm-content")).to_contain_text(bit)
 
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     fmt = pop.locator('[data-shortcut-row="format"]')
     search = pop.locator("[data-shortcut-search]")
@@ -583,7 +575,7 @@ def test_12_shortcut_safety_and_behavior(page):
     expect(page.locator("#find")).not_to_be_visible()
 
     # A cleared shortcut no longer fires.
-    page.locator("#who").click()
+    open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     find = pop.locator('[data-shortcut-row="find"]')
     find.locator('[data-shortcut-clear="find"]').click()
@@ -595,7 +587,7 @@ def test_12_shortcut_safety_and_behavior(page):
     page.keyboard.press("Escape")
 
     # A cleared binding no longer advertises its old key in the menu (undo restores it).
-    page.locator("#who").click()
+    open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     save = pop.locator('[data-shortcut-row="save"]')
     save.locator('[data-shortcut-clear="save"]').click()
@@ -608,7 +600,7 @@ def test_12_shortcut_safety_and_behavior(page):
     page.keyboard.press("Escape")
     expect(page.locator("#toast button")).to_be_visible()
     page.locator("#toast button").click()
-    page.locator("#who").click()
+    open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     expect(pop.locator('[data-shortcut-row="save"] .shortcutKbd')).to_have_text("Ctrl+S")
     pop.locator(".sTop button").nth(0).click()
@@ -625,7 +617,7 @@ def test_12_shortcut_safety_and_behavior(page):
     assert page.evaluate("() => document.activeElement && document.activeElement.id") == "navToggle"
 
     # Switching the language clears a stale localized shortcut filter.
-    page.locator("#who").click()
+    open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     search = pop.locator("[data-shortcut-search]")
     search.fill("ctrl+s")
@@ -644,8 +636,7 @@ def test_13_shortcut_fallbacks_and_recorded_tab(page):
     type_source(page, "abc")
 
     # Tab is a recordable shortcut now; it no longer only cancels recording.
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     zoom = pop.locator('[data-shortcut-row="zoomReset"]')
     zoom.locator('[data-shortcut-change="zoomReset"]').click()
@@ -669,10 +660,7 @@ def test_13_shortcut_fallbacks_and_recorded_tab(page):
     assert page.evaluate("() => /^abc/.test(document.querySelector('#cm .cm-line').textContent)")
 
     # A modifier-less F-key works inside the editor; it is not mistaken for typing.
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
-    if not pop.is_visible():
-        page.locator("#who").click()
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     fmt = pop.locator('[data-shortcut-row="format"]')
     fmt.locator('[data-shortcut-change="format"]').click()
@@ -685,10 +673,7 @@ def test_13_shortcut_fallbacks_and_recorded_tab(page):
         expect(page.locator("#cm .cm-content")).to_contain_text(bit)
 
     # Escape closes a layer even when closeLayer has been cleared.
-    page.locator("#who").click()
-    pop = page.locator("#setPop")
-    if not pop.is_visible():
-        page.locator("#who").click()
+    pop = open_settings(page)
     pop.locator('.setNavItem[data-category="shortcuts"]').click()
     close_layer = pop.locator('[data-shortcut-row="closeLayer"]')
     close_layer.locator('[data-shortcut-clear="closeLayer"]').click()

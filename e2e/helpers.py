@@ -100,7 +100,43 @@ def preview_click(page: Page, n: int, fx: float, fy: float, *, center: bool = Tr
     page.wait_for_function("n => (window.__pvClicks || 0) > n", arg=clicks)
 
 
-def create_doc(page: Page, title: str = "New document") -> None:
+def full_sidebar(page: Page) -> None:
+    """An open project shows its own panel instead of the full sidebar; the rail's projects icon brings the full one back."""
+    if page.evaluate("document.body.classList.contains('noside')"):
+        page.click('.sbRail [data-rail="docs"]')
+    expect(page.locator("#side .sbPanel")).to_be_visible()
+
+
+def expand_project(page: Page, title: str) -> None:
+    """Expand a folded project row in the full sidebar so its nested files/folders are visible."""
+    full_sidebar(page)
+    fold = page.locator("#nav .fhd.project").filter(has=page.locator("b", has_text=title)).first.locator("button.fold")
+    expect(fold).to_be_visible()
+    if fold.get_attribute("aria-expanded") == "false":
+        fold.click()
+        expect(fold).to_have_attribute("aria-expanded", "true")
+
+
+def open_project(page: Page, title: str) -> None:
+    """Open a project from the full sidebar (clicking its name opens its document and project panel)."""
+    full_sidebar(page)
+    page.locator("#nav .fhd.project b", has_text=title).first.click()
+
+
+def open_settings(page: Page):
+    """Open the Settings dialog via the rail account menu on desktop (or the drawer user box on mobile)."""
+    if page.locator("#railAv").is_visible():
+        page.click("#railAv")
+        page.locator('#menu[data-name="rail-account"] button').first.click()
+    else:
+        page.click("#who")
+    pop = page.locator("#setPop")
+    expect(pop).to_be_visible()
+    return pop
+
+
+def create_doc(page: Page, title: str = "New document", *, wait_panel: bool = True) -> None:
+    full_sidebar(page)
     page.click("#new")
     page.locator("#menu button").first.click()  # "Project" entry of the + menu
     expect(page.locator("#mHead")).to_have_text("New project")
@@ -109,6 +145,8 @@ def create_doc(page: Page, title: str = "New document") -> None:
     expect(page.locator("#title")).to_have_text(title)
     expect(page.locator("#cm .cm-content")).to_be_visible()
     expect(page.locator("#cm .cm-content")).to_have_attribute("contenteditable", "true")
+    if wait_panel and page.evaluate("() => !matchMedia('(max-width:720px)').matches"):
+        expect(page.locator("#wsHead .fhd.project")).to_contain_text(title)
 
 
 def wait_doc_sync(page: Page, timeout: int = 15_000) -> None:
@@ -155,6 +193,7 @@ def open_private_copy(page: Page, name: str) -> None:
     source = page.locator('#cm .cm-content').inner_text()
     response = page.request.post('/api/templates', data={'name': name, 'content': source})
     assert response.ok, response.text()
+    full_sidebar(page)
     row = page.locator('#tpls .doc').filter(has_text=name)
     expect(row).to_have_count(1)
     if not row.is_visible():

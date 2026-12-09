@@ -282,6 +282,9 @@ body.settings-open :is(#menu, #submenu) { z-index: 303; } /* menus opened from t
 #setPop .setNavItem:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 #setPop .setNavItem:hover { background: var(--hover); color: var(--text); }
 #setPop .setNavItem.active { color: var(--text); background: var(--sel); font-weight: 600; }
+#setPop .setOut { display: flex; align-items: center; margin-top: auto; gap: 8px; line-height: 1; color: var(--sub); }
+#setPop .setOut svg { flex: none; display: block; transform: translateY(1px); }
+#setPop .setOut:hover { background: var(--danger-soft); color: var(--danger); }
 #setPop .setContent { position: relative; min-width: 0; overflow: auto; padding: 16px 22px 22px; background: var(--card); }
 #setPop .setView { display: none; max-width: 760px; }
 #setPop .setView.active { display: block; }

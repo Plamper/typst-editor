@@ -1,12 +1,13 @@
 """Per-document scroll memory: editor + preview spots survive doc switches and reloads."""
-from helpers import create_doc, login, register, type_source
+from helpers import create_doc, full_sidebar, login, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
 
 
 def _open_doc(page, title):
-    row = page.locator('#own .doc').filter(has_text=title).locator('.t')
+    full_sidebar(page)
+    row = page.locator('#nav .fhd.project b').filter(has_text=title)
     expect(row).to_be_visible(timeout=15_000)
     row.click()
     expect(page.locator('#title')).to_have_text(title)
@@ -56,7 +57,7 @@ def test_editor_and_preview_scroll_survive_switch_and_reload(page):
 
     page.reload()
     page.wait_for_function('window.__booted === true')
-    _open_doc(page, 'Scroll memory A')
+    expect(page.locator('#title')).to_have_text('Scroll memory A')
     expect(page.locator('#preview .pvPage').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     page.wait_for_timeout(600)
     editor_reload = page.locator('#cm .cm-scroller').evaluate('el => el.scrollTop')
@@ -93,7 +94,7 @@ def test_scroll_memory_survives_another_tab(ctx):
 
     first.reload()
     first.wait_for_function('window.__booted === true')
-    _open_doc(first, 'Tab scroll A')
+    expect(first.locator('#title')).to_have_text('Tab scroll A')
     expect(first.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     first.wait_for_timeout(600)
     editor_a2 = first.locator('#cm .cm-scroller').evaluate('el => el.scrollTop')
@@ -103,7 +104,7 @@ def test_scroll_memory_survives_another_tab(ctx):
 
     second.reload()
     second.wait_for_function('window.__booted === true')
-    _open_doc(second, 'Tab scroll B')
+    expect(second.locator('#title')).to_have_text('Tab scroll B')
     expect(second.locator('#preview .pvPage[data-done]').first).to_be_visible(timeout=PREVIEW_TIMEOUT)
     second.wait_for_timeout(600)
     editor_b = second.locator('#cm .cm-scroller').evaluate('el => el.scrollTop')
@@ -130,9 +131,10 @@ def test_search_hit_wins_over_scroll_restore(page):
     restored = page.locator('#cm .cm-scroller').evaluate('el => el.scrollTop')
     assert abs(restored - saved) < 80, f'saved spot not restored: {saved} -> {restored}'
 
+    full_sidebar(page)
     page.fill('#q', 'Section 30')  # content search is on by default
     expect(page.locator('#qCount')).not_to_have_text('', timeout=15_000)  # results painted
-    hit = page.locator('#own .doc').filter(has_text='Search vs scroll').first
+    hit = page.locator(':is(#own, #wsFiles) .doc').filter(has_text='Search vs scroll').first
     expect(hit).to_be_visible()
     hit.click()
     expect(page.locator('#title')).to_have_text('Search vs scroll')

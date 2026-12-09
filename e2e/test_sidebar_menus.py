@@ -24,7 +24,7 @@ def _assert_anchored(page, menu, button):
 def test_sidebar_doc_menu_anchors_and_renames_inline(page):
     register(page, "e2e_sidebar_doc")
     create_doc(page, "Sidebar menu doc")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Sidebar menu doc")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Sidebar menu doc")).first
     row.hover()
     more = row.locator("button[data-side-menu]")
     expect(more).to_be_visible()
@@ -38,12 +38,12 @@ def test_sidebar_doc_menu_anchors_and_renames_inline(page):
     _assert_anchored(page, menu, more)
 
     menu.locator("button").filter(has_text="Rename").click()
-    inp = page.locator("#own input.renameInput")
+    inp = page.locator(":is(#own, #wsFiles) input.renameInput")
     expect(inp).to_be_visible()
     inp.fill("Sidebar renamed doc")
     inp.press("Enter")
-    expect(page.locator("#own .doc .t", has_text="Sidebar renamed doc")).to_be_visible()
-    expect(page.locator("#own input.renameInput")).to_have_count(0)
+    expect(page.locator(":is(#own, #wsFiles) .doc .t", has_text="Sidebar renamed doc")).to_be_visible()
+    expect(page.locator(":is(#own, #wsFiles) input.renameInput")).to_have_count(0)
 
 
 def test_personal_resource_rename_after_sidebar_refresh(page):
@@ -68,7 +68,7 @@ def test_personal_resource_rename_after_sidebar_refresh(page):
 
     response = page.request.post("/api/docs/create", data={"title": "Refresh trigger", "content": ""})
     assert response.ok, response.text()
-    expect(page.locator("#own .doc .t", has_text="Refresh trigger")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b", has_text="Refresh trigger")).to_be_visible()
     assert page.evaluate("node => !node.isConnected", old_row)
 
     menu.locator("button").filter(has_text="Rename").click()
@@ -83,12 +83,12 @@ def test_personal_resource_rename_after_sidebar_refresh(page):
 def test_inline_rename_survives_sidebar_refresh(page):
     register(page, "e2e_rename_refresh")
     create_doc(page, "Rename stays")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Rename stays")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Rename stays")).first
     row.hover()
     row.locator("button[data-side-menu]").click()
     page.locator("#menu button").filter(has_text="Rename").click()
 
-    inp = page.locator("#own input.renameInput")
+    inp = page.locator(":is(#own, #wsFiles) input.renameInput")
     expect(inp).to_be_visible()
     inp.fill("Rename kept")
     response = page.request.post("/api/docs/create", data={"title": "Refresh during rename", "content": ""})
@@ -96,14 +96,14 @@ def test_inline_rename_survives_sidebar_refresh(page):
     page.wait_for_function("window.__sidebarDeferred === true")
     expect(inp).to_be_visible()
     inp.press("Enter")
-    expect(page.locator("#own .doc .t", has_text="Rename kept")).to_be_visible()
-    expect(page.locator("#own .doc .t", has_text="Refresh during rename")).to_be_visible()
+    expect(page.locator(":is(#own, #wsFiles) .doc .t", has_text="Rename kept")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b", has_text="Refresh during rename")).to_have_count(1)  # another project: in the full list
 
 
 def test_sidebar_menu_keyboard_escape_returns_focus(page):
     register(page, "e2e_sidebar_keys")
     create_doc(page, "Keyboard row")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Keyboard row")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Keyboard row")).first
     row.hover()
     more = row.locator("button[data-side-menu]")
     more.focus()
@@ -113,7 +113,7 @@ def test_sidebar_menu_keyboard_escape_returns_focus(page):
     expect(menu.locator("button").first).to_be_focused()
     response = page.request.post("/api/docs/create", data={"title": "Keyboard refresh", "content": ""})  # repaints the sidebar under the open menu
     assert response.ok, response.text()
-    expect(page.locator("#own .doc .t", has_text="Keyboard refresh")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b", has_text="Keyboard refresh")).to_have_count(1)  # another project: in the full list
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
     expect(more).to_be_focused()
@@ -149,8 +149,7 @@ def test_sidebar_project_menu_opens_anchored(page):
 def test_project_and_folder_plus_open_the_same_compact_menu(page):
     register(page, "e2e_plus_menus")
     create_doc(page, "Plus menu doc")
-    group = page.locator(".project-group").filter(has=page.locator(".fhd.project b", has_text="Plus menu doc")).first
-    head = group.locator(".fhd.project")
+    head = page.locator("#wsHead .fhd.project")
     menu = page.locator("#menu")
     entries = ("New document", "New module", "New folder", "Upload file", "Import from my modules")
 
@@ -180,7 +179,7 @@ def test_project_and_folder_plus_open_the_same_compact_menu(page):
 def test_copy_submenu_can_be_reached_with_the_mouse(page):
     register(page, "e2e_submenu_reach")
     create_doc(page, "Submenu doc")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Submenu doc")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Submenu doc")).first
     row.hover()
     row.locator("button[data-side-menu]").click()
     copy = page.locator("#menu button").filter(has_text="Copy to").first
@@ -212,7 +211,7 @@ def test_copy_to_another_folder_keeps_the_document_title(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
 
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Keep title")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Keep title")).first
     row.hover()
     row.locator("button[data-side-menu]").click()
     page.locator("#menu button").filter(has_text="Copy to").first.hover()
@@ -221,7 +220,7 @@ def test_copy_to_another_folder_keeps_the_document_title(page):
     page.locator("#pickPop button.pkRow").filter(has_text="target").first.click()
     expect(page.locator("#pickPop")).to_have_count(0)
 
-    expect(page.locator("#own .doc .t", has_text="Keep title")).to_have_count(2)
+    expect(page.locator(":is(#own, #wsFiles) .doc .t", has_text="Keep title")).to_have_count(2)
     docs = page.request.get(f"/api/projects/{pid}").json()["documents"]
     assert sorted((d["title"], d["folder"]) for d in docs) == [("Keep title", ""), ("Keep title", "target")]
 
@@ -302,11 +301,11 @@ def test_duplicate_document_does_not_clone_files_in_other_folders(page):
 
     page.reload()
     page.wait_for_function("window.__booted === true")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Duplicate files")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Duplicate files")).first
     row.hover()
     row.locator("button[data-side-menu]").click()
     page.locator("#menu button").filter(has_text="Duplicate").click()
-    expect(page.locator("#own .doc .t", has_text="Duplicate files (copy)")).to_be_visible()
+    expect(page.locator(":is(#own, #wsFiles) .doc .t", has_text="Duplicate files (copy)")).to_be_visible()
 
     project = page.request.get(f"/api/projects/{pid}").json()
     assert [f["path"] for f in project["files"]] == ["bilder/pfeil.svg"]  # the project file stays shared, not cloned
@@ -401,7 +400,7 @@ def test_move_into_a_subfolder_and_copy_to_another_project(page):
     page.wait_for_function("window.__booted === true")
 
     def row():
-        item = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Transfer source")).first
+        item = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Transfer source")).first
         button = item.locator("button[data-side-menu]")
         for _ in range(10):  # a repaint after the first action swaps the row under a resting pointer: hover again
             item.hover()
@@ -449,6 +448,7 @@ def test_read_only_member_can_still_copy_entries_out_of_a_shared_project(page, b
         assert page.request.post(f"/api/projects/{pid}/members", data={"username": "e2e_ro_reviewer", "role": "reviewer"}).ok
         peer.reload()
         peer.wait_for_function("window.__booted === true")
+        peer.locator("#shared .fhd.project").filter(has=peer.locator("b", has_text="Shared source")).first.locator("button.fold").click()
         for name in ("Shared source", "layout.typ"):
             row = peer.locator("#shared .doc").filter(has=peer.locator(".t", has_text=name)).first
             row.hover()
@@ -474,7 +474,7 @@ def test_folder_copy_to_another_project_is_rolled_back_when_an_entry_conflicts(p
     page.reload()
     page.wait_for_function("window.__booted === true")
 
-    row = page.locator("#own .fhd.folder").filter(has=page.locator("b", has_text="src")).first
+    row = page.locator(":is(#own, #wsFiles) .fhd.folder").filter(has=page.locator("b", has_text="src")).first
     row.hover()
     row.locator("button[data-side-menu]").click()
     page.locator("#menu button").filter(has_text="Copy to").first.hover()
@@ -509,7 +509,7 @@ def test_a_stale_sidebar_list_never_closes_a_fresh_document(page):
         page.wait_for_timeout(50)
     assert held.get("route"), "the sidebar refresh never asked for the list"
 
-    create_doc(page, "Stale list B")
+    create_doc(page, "Stale list B", wait_panel=False)
     expect(page.locator("#title")).to_have_text("Stale list B")
 
     held["route"].fulfill(response=held["response"])
@@ -521,7 +521,7 @@ def test_a_stale_sidebar_list_never_closes_a_fresh_document(page):
 def test_a_sidebar_repaint_keeps_keyboard_focus_on_the_row(page):
     register(page, "e2e_side_focus")
     create_doc(page, "Focus row")
-    row = page.locator("#own .doc").filter(has=page.locator(".t", has_text="Focus row")).first
+    row = page.locator(":is(#own, #wsFiles) .doc").filter(has=page.locator(".t", has_text="Focus row")).first
     more = row.locator("button[data-side-menu]")
     more.focus()
     more.press("ArrowDown")
@@ -531,5 +531,5 @@ def test_a_sidebar_repaint_keeps_keyboard_focus_on_the_row(page):
 
     assert page.request.post("/api/docs/create", data={"title": "Focus refresh", "content": ""}).ok
     page.evaluate("window.dispatchEvent(new Event('online'))")
-    expect(page.locator("#own .doc .t", has_text="Focus refresh")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b", has_text="Focus refresh")).to_have_count(1)  # another project: in the full list
     expect(more).to_be_focused()

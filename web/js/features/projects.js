@@ -162,8 +162,11 @@ function sidebarInlineCreate(container, value = '', opts = {}) { // create in pl
 }
 function projectCreateTarget(projectId, folder = '') {
   if (typeof document === 'undefined' || !document.querySelector) return null
+  const b = document.body?.classList
+  if (b?.contains('noside') && !b.contains('wson')) return null
+  const root = b?.contains('wson') ? $('wsFiles') : $('nav')
   const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(projectId) : projectId
-  const group = document.querySelector(`.project-group[data-project-id="${esc}"]`)
+  const group = (root || document).querySelector(`.project-group[data-project-id="${esc}"]`)
   if (!group || !group.offsetParent) return null
   const after = folder
     ? ([...group.querySelectorAll('.fhd.folder')].find(r => r.dataset.folderPath === folder) || group.querySelector('.fhd.project'))
@@ -225,23 +228,25 @@ function revealActiveFolder(p, tree) { // opening a file shows its folder: unfol
   const dir = tree.dirOf(entry)
   if (dir) { for (const f of folderParents(dir)) shut.delete('folder:' + p.id + ':' + f); saveShut() }
 }
-function paintProjects(box, shared) {
+function paintProjects(box, shared, only = '') { // only: the project panel, one project, always unfolded
   const searching = searchOn()
-  if (searching && !searchFilters[shared ? 'shared' : 'projects']) return
-  projects.filter(p => (p.role !== 'owner') === shared).forEach(p => {
+  if (searching && !only && !searchFilters[shared ? 'shared' : 'projects']) return
+  projects.filter(p => only ? p.id === only : (p.role !== 'owner') === shared && p.id !== wsShown).forEach(p => {
     const entries = projectEntries(p), tree = projectTree(p, entries)
     const titleHit = searching && searchMatch(p.title)
+    const filtering = searching && (!!only || !titleHit) // the panel is its project: its name matches nothing, the area filters only shape the full list
     const entryKey = item => item.kind === 'document' ? 'd:' + item.d.id : 'f:' + p.id + '/' + item.name
-    const folderHit = path => searchMatch(path)
+    const names = !only || searchFilters.files // off: contents only (project panel toggle)
+    const folderHit = path => names && searchMatch(path)
     const inFolderHit = dir => !!dir && folderParents(dir).some(folderHit)
-    const itemHit = item => titleHit || inFolderHit(item.dir) ||
-      searchMatch(item.kind === 'document' ? item.d.title : item.name) || searchContent(entryKey(item)) > 0
-    const items = searching && !titleHit ? new Set(tree.allItems.filter(itemHit)) : null
+    const itemHit = item => (titleHit && !only) || inFolderHit(item.dir) ||
+      (names && searchMatch(item.kind === 'document' ? item.d.title : item.name)) || searchContent(entryKey(item)) > 0
+    const items = filtering ? new Set(tree.allItems.filter(itemHit)) : null
     const folders = new Set()
-    if (searching && !titleHit) {
+    if (filtering) {
       for (const item of items) folderParents(item.dir).filter(Boolean).forEach(f => folders.add(f))
       for (const f of tree.all) if (folderHit(f)) folderParents(f).filter(Boolean).forEach(x => folders.add(x))
-      if (!items.size && !folders.size) return // this project has no matching entry or folder
+      if (!items.size && !folders.size && !only) return // this project has no matching entry or folder; the panel keeps its header
     }
     const group = el('div', 'project-group')
     group.dataset.projectId = p.id // anchor for session draft placement (paintSessionSidebar)
@@ -249,20 +254,35 @@ function paintProjects(box, shared) {
     const h = el('div', 'fhd project'), key = 'project:' + p.id
     const title = document.createElement('b')
     title.appendChild(searchFrag(p.title))
-    title.title = p.title; title.setAttribute('role', 'button')
-    const expanded = searching ? !searchFold.has(key) : !shut.has(key) // search folds per query without touching the saved state
-    title.setAttribute('aria-expanded', String(expanded))
+    title.title = p.title
+    const expanded = !!only || (searching ? !searchFold.has(key) : shut.has('open:' + p.id)) // folded until opened; search folds per query without touching the saved state
+    if (!only) title.setAttribute('role', 'button')
     const toggle = async () => {
       if (searching) {
         searchFold.has(key) ? searchFold.delete(key) : searchFold.add(key)
         paintOwn(); paintShared(lastShared)
         return
       }
-      const opening = shut.has(key)
-      opening ? shut.delete(key) : shut.add(key); saveShut(); paintOwn(); paintShared(lastShared)
-      if (opening && !docId && !tplName && entries.documents[0]) await openDoc(entries.documents[0].id)
+      const opening = !shut.has('open:' + p.id)
+      opening ? shut.add('open:' + p.id) : shut.delete('open:' + p.id); saveShut(); paintOwn(); paintShared(lastShared)
     }
-    title.onclick = toggle; kb(title, toggle); h.appendChild(title)
+    if (only) {
+      const pick = icoBtn('wsPick', svgI('<path d="M4.5 6.5L8 10l3.5-3.5"/>')); pick.title = t('shell.wsSwitch'); pick.setAttribute('aria-label', pick.title)
+      pick.setAttribute('aria-haspopup', 'menu'); pick.setAttribute('aria-expanded', 'false')
+      pick.dataset.sideMenu = ''; pick.dataset.menuCapped = '' // ui-layer opens it below the button: a few rows high, fading while more follow
+      pick.sideMenuItems = () => projects.filter(x => x.id !== p.id)
+        .sort((a, b) => lastEdited(b.id).localeCompare(lastEdited(a.id)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+        .map(x => ({ label: x.title, run: () => openProject(x) }))
+      const name = el('span', 'wsName') // name and arrow are one control
+      name.onclick = e => { if (e.target.closest('.wsPick')) return; e.stopPropagation(); pick.click() } // stop: the document click would close the menu it just opened
+      name.append(title, pick); h.append(name)
+    } else {
+      const fold = el('button', 'fold'); fold.type = 'button'; fold.title = t('docs.expandCollapse'); fold.setAttribute('aria-label', p.title + ' ' + t('docs.expandCollapse'))
+      fold.setAttribute('aria-expanded', String(expanded)); fold.onclick = e => { e.stopPropagation(); toggle() }
+      const open = () => matchMedia('(max-width:720px)').matches ? toggle() : openProject(p) // desktop: the name opens the project, phones keep the tree
+      title.onclick = open; kb(title, open); h.append(fold, title)
+    }
+    if (!only && !expanded && p.id === docProject) h.classList.add('cur') // folded: highlight the project; expanded: its open doc carries the highlight
     if (projectEditable(p)) {
       const add = projectAction(h, ICO_PLUS, t('docs.newPick'), () => projectMenu(p, '', add))
       add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', 'false')
@@ -278,7 +298,7 @@ function paintProjects(box, shared) {
     }
     compactSidebarActions(h, projectEditable(p) ? 2 : 1, actions => actions.map(button => menuButtonItem(button, 'project')))
     projectDropTarget(h, p) // header = project root; only this row lights up, not the whole group
-    group.appendChild(h)
+    only ? $('wsHead').replaceChildren(h) : group.appendChild(h) // the panel's header sits above its search
     if (!expanded) return // collapsed: the header alone, folders stay folded
     group.classList.toggle('with-folders', tree.all.length > 0)
     const folderRows = new Map() // a drop anywhere inside a folder lights up its header, not the whole group
@@ -321,7 +341,7 @@ function paintProjects(box, shared) {
       group.appendChild(row)
     }
     const documentRow = (d, level, folder) => {
-      const row = docRow({ ...d, project_id: p.id, role: d.role || p.role }, shared, true)
+      const row = docRow({ ...d, project_id: p.id, owner: d.owner || p.owner, role: d.role || p.role }, only ? p.role !== 'owner' : shared, true)
       row.dataset.packageKey = ['document', d.id, ''].join(':')
       row.classList.add('sub'); row.classList.toggle('cur', d.id === docId && !activeFile); row.style.setProperty('--lv', level)
       const first = row.querySelector('button.mini')
@@ -369,7 +389,7 @@ function paintProjects(box, shared) {
     }
     const paintDir = (dir, level) => {
       for (const f of tree.folders(dir)) {
-        if (searching && !titleHit && !folders.has(f)) continue
+        if (filtering && !folders.has(f)) continue
         if (!folderRow(f, level)) continue
         paintDir(f, level + 1)
         if (!searching && !tree.folders(f).length && !tree.items(f).length) {
@@ -380,28 +400,39 @@ function paintProjects(box, shared) {
         }
       }
       for (const item of tree.items(dir)) {
-        if (searching && !titleHit && !items.has(item)) continue
+        if (filtering && !items.has(item)) continue
         item.kind === 'document' ? documentRow(item.d, level, dir) : entryRow(item, level, dir)
       }
     }
     if (!searching) revealActiveFolder(p, tree)
     paintDir('', 0)
+    if (only && searching && !group.hasChildNodes()) group.appendChild(el('div', 'empty', t('docs.noHits')))
   })
   if (box.querySelector('.sel')) paintSideSel() // a selected run only joins once all its rows are painted (no mark before boot ends)
+}
+const projectFolded = id => id !== wsShown && !shut.has('open:' + id) // the project panel always shows its own project
+function revealProject(id) { if (projectFolded(id)) shut.add('open:' + id) }
+const lastEdited = id => [...lastOwn, ...lastShared].reduce((m, x) => x.project_id === id && String(x.updated_at || '') > m ? String(x.updated_at) : m, '')
+function openProject(p) { // a project opens with its last edited document
+  if (p.id === docProject && docId) return setSide(false) // already open: back to its panel
+  const at = d => String([...lastOwn, ...lastShared].find(x => x.id === d.id)?.updated_at || '')
+  const d = [...projectEntries(p).documents].sort((a, b) => at(b).localeCompare(at(a)))[0]
+  if (d) return openDoc(d.id)
+  shut.add('open:' + p.id); saveShut(); setSide(true) // nothing to open: show it unfolded in the full list
 }
 async function newProjectDoc(id, folder = '') {
   const choice = await askNewDoc()
   if (!choice?.title?.trim()) return
   const r = await api('POST', `/api/projects/${id}/docs`, { title: choice.title.trim(), content: galleryContent(choice.tpl), folder })
-  shut.delete('project:' + id); saveShut()
+  revealProject(id); saveShut()
   await openDoc(r.id)
   return r.id
 }
 async function newProjectResource(id, folder = '', chosenExt = '') {
   const ext = chosenExt || await chooseFileType()
   if (!ext) return
-  if (shut.has('project:' + id) || (folder && shut.has('folder:' + id + ':' + folder))) {
-    shut.delete('project:' + id)
+  if (projectFolded(id) || (folder && shut.has('folder:' + id + ':' + folder))) {
+    revealProject(id)
     if (folder) for (const f of folderParents(folder)) shut.delete('folder:' + id + ':' + f)
     saveShut(); await sidebar()
   }
@@ -490,7 +521,7 @@ async function uploadProjectFiles(p, files, folder = '') {
       } else await putFile(fileUrl(at(file.name), p.id), file)
     }
   } finally {
-    shut.delete('project:' + p.id); saveShut(); await sidebar()
+    revealProject(p.id); saveShut(); await sidebar()
     if (docProject === p.id && docId) { await loadProjectFiles(true); queueRender() }
   }
 }
@@ -534,8 +565,8 @@ function projectMenu(p, folder = '', anchor) { // the + on a project/folder open
   window.showMenuAt(anchor, items, 'left')
 }
 async function newProjectFolder(p, parent = '') {
-  if (shut.has('project:' + p.id) || (parent && shut.has('folder:' + p.id + ':' + parent))) {
-    shut.delete('project:' + p.id)
+  if (projectFolded(p.id) || (parent && shut.has('folder:' + p.id + ':' + parent))) {
+    revealProject(p.id)
     if (parent) for (const f of folderParents(parent)) shut.delete('folder:' + p.id + ':' + f)
     saveShut(); await sidebar()
   }
@@ -549,7 +580,7 @@ async function newProjectFolder(p, parent = '') {
   if (path.split('/').length > FOLDER_LEVELS) { toast(t('projects.folderDepth', { n: FOLDER_LEVELS })); return }
   await api('POST', `/api/projects/${p.id}/folders`, { path })
   for (const f of folderParents(path)) shut.delete('folder:' + p.id + ':' + f)
-  shut.delete('project:' + p.id); saveShut(); await sidebar()
+  revealProject(p.id); saveShut(); await sidebar()
 }
 async function deleteFolder(p, path) {
   if (window.changeSession || window.suggestionDraft) { toast(t('packages.sourceBlocked')); return }

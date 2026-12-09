@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from e2e.helpers import create_doc, file_paths, file_text, put_file, register
+from e2e.helpers import create_doc, expand_project, file_paths, file_text, put_file, register
 
 
 # covers every pair of extension, action and change instead of the full 2x2x2 matrix
@@ -33,13 +33,13 @@ def test_structured_proposal_actions_without_source_mode(page, extension, action
     assert response.ok, response.text()
     package = response.json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Structured review').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Structured review').click()
     expect(page.locator('#title')).to_have_text('Structured review')
     expect(page.locator('#wsTxt')).to_have_text('Live')
     expect(page.locator('#suggestionToggle')).to_be_enabled()
     page.evaluate('entry => window.openTopPackage(entry)', {'project': project, 'id': package})
     page.wait_for_function('id => window.changeSession?.package?.id === id', arg=package)
-    page.locator('#own .doc .t').filter(has_text=name).click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text=name).click()
     expect(page.locator('#title')).to_have_text(name)
     expect(page.locator('#cmWrap')).not_to_be_visible()
     if extension == 'csv':
@@ -85,8 +85,8 @@ def test_bib_draft_marks_and_opens_changed_input_immediately(page):
     base = '@book{key, title={Old title}, author={Jane}, year={2026}}\n'
     assert put_file(page.request, project, 'sources.bib', base).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Live Bib').click()
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Live Bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     expect(page.locator('#wsTxt')).to_have_text('Live')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')
@@ -122,8 +122,8 @@ def test_bib_form_adds_custom_field(page):
     base = '@book{key, title={Sample}, author={Doe, Jane}, year={2026}}\n'
     assert put_file(page.request, project, 'sources.bib', base).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Added field').click()
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Added field').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     page.get_by_role('button', name='Add field', exact=True).click()
     page.fill('.bibInlineAdd input', 'isbn')
     page.keyboard.press('Enter')
@@ -143,8 +143,8 @@ def test_bib_form_pending_field_survives_entry_rename(page):
     base = '@book{first, title={Sample}}\n@misc{second, title={Other}}\n'
     assert put_file(page.request, project, 'sources.bib', base).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Pending rename').click()
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Pending rename').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     page.get_by_role('button', name='Add field', exact=True).click()
     page.fill('.bibInlineAdd input', 'isbn')
     page.keyboard.press('Enter')
@@ -169,8 +169,8 @@ def test_bib_form_add_field_rejects_duplicate_invalid_and_cancel(page):
     base = '@book{key, title={Sample}, author={Doe, Jane}, year={2026}}\n'
     assert put_file(page.request, project, 'sources.bib', base).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Field checks').click()
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Field checks').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     add = page.get_by_role('button', name='Add field', exact=True)
     add.click()
     inp = page.locator('.bibInlineAdd input')
@@ -201,8 +201,8 @@ def test_bib_form_add_field_accepts_ui_label_names(page):
     base = '@book{key, title={Sample}, author={Doe, Jane}, year={2026}}\n'
     assert put_file(page.request, project, 'sources.bib', base).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Field labels').click()
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Field labels').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     for name, value in [('Type', 'article'), ('constructor', 'value')]:
         page.get_by_role('button', name='Add field', exact=True).click()
         page.fill('.bibInlineAdd input', name)
@@ -234,13 +234,13 @@ def test_csv_review_accepts_and_discards_only_clicked_cell(page):
     assert response.ok, response.text()
     package = response.json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Cell review').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Cell review').click()
     expect(page.locator('#title')).to_have_text('Cell review')
     expect(page.locator('#wsTxt')).to_have_text('Live')
     expect(page.locator('#suggestionToggle')).to_be_enabled()
     page.evaluate('entry => window.openTopPackage(entry)', {'project': project, 'id': package})
     page.wait_for_function('id => window.changeSession?.package?.id === id', arg=package)
-    page.locator('#own .doc .t').filter(has_text='data.csv').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='data.csv').click()
     page.locator('.csvEditor input[aria-label="C2"]').click()
     expect(page.locator('#pop .proposalCells tr')).to_have_count(1)
     expect(page.locator('#pop .proposalCells th')).to_have_text('C2')
@@ -276,12 +276,12 @@ def test_project_deletions_stage_undo_and_accept_without_live_delete(page, kind)
         image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==')
         assert put_file(page.request, project, name, image).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Delete review').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Delete review').click()
     expect(page.locator('#title')).to_have_text('Delete review')
     expect(page.locator('#wsTxt')).to_have_text('Live')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')
-    row = page.locator('#own .doc').filter(has=page.locator('.t', has_text=re.compile('^' + re.escape(name) + '$')))
+    row = page.locator(':is(#own, #wsFiles) .doc').filter(has=page.locator('.t', has_text=re.compile('^' + re.escape(name) + '$')))
     row.hover()
     row.locator('button[title="Menu"]').click()
     page.locator('#menu button').filter(has_text='Move to trash').click()
@@ -346,13 +346,13 @@ def test_reviewer_can_stage_project_document_and_module_deletions_immediately(pa
         register(peer, 'delete_reviewer')
         assert page.request.post(f'/api/projects/{project}/members', data={'username': 'delete_reviewer', 'role': 'reviewer'}).ok
         peer.reload()
-        peer.locator('#shared .doc .t').filter(has_text='Shared delete').click()
+        peer.locator('#shared .fhd.project b').filter(has_text='Shared delete').click()
         expect(peer.locator('#title')).to_have_text('Shared delete')
         expect(peer.locator('#wsTxt')).to_have_text('Live')
         peer.locator('#suggestionToggle').click()
         expect(peer.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')
         for name in ('Target', 'layout.typ'):
-            row = peer.locator('#shared .doc').filter(has=peer.locator('.t', has_text=re.compile('^' + re.escape(name) + '$')))
+            row = peer.locator(':is(#shared, #wsFiles) .doc').filter(has=peer.locator('.t', has_text=re.compile('^' + re.escape(name) + '$')))
             row.hover()
             row.locator('button[title="Menu"]').click()
             peer.locator('#menu button').filter(has_text='Move to trash').click()
@@ -413,19 +413,19 @@ def test_staged_delete_and_rename_can_be_discarded_per_file(page):
     source = 'Original resource text'
     assert put_file(page.request, project, 'notes.typ', source).ok
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='File undo').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='File undo').click()
     expect(page.locator('#title')).to_have_text('File undo')
     expect(page.locator('#wsTxt')).to_have_text('Live')
-    page.locator('#own .doc .t').filter(has_text='notes.typ').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='notes.typ').click()
     expect(page.locator('#title')).to_have_text('notes.typ')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')
-    row = page.locator('#own .doc').filter(has_text='notes.typ')
+    row = page.locator(':is(#own, #wsFiles) .doc').filter(has_text='notes.typ')
     for label, action in (('Rename', 'rename'), ('Move to trash', 'delete')):
         row.locator('button[title="Menu"]').click()
         page.locator('#menu button').filter(has_text=label).click()
         if action == 'rename':
-            inp = page.locator('#own input.renameInput')
+            inp = page.locator(':is(#own, #wsFiles) input.renameInput')
             expect(inp).to_be_visible()
             inp.fill('renamed.typ')
             inp.press('Enter')
@@ -484,7 +484,8 @@ def test_review_across_empty_document_and_resource_toggle_preserve_view(page):
     assert response.ok, response.text()
     package = response.json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Empty').click()
+    expand_project(page, 'Report')
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Empty').click()
     expect(page.locator('#title')).to_have_text('Empty')
     expect(page.locator('#wsTxt')).to_have_text('Live')
     expect(page.locator('#suggestionToggle')).to_be_enabled()
@@ -495,7 +496,7 @@ def test_review_across_empty_document_and_resource_toggle_preserve_view(page):
     expect(page.locator('#cm .cm-content')).to_contain_text('position')
     page.locator('#sugDiscard').click()
     page.wait_for_function('!window.changeSession')
-    page.locator('#own .doc .t').filter(has_text='sources.bib').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='sources.bib').click()
     expect(page.locator('#title')).to_have_text('sources.bib')
     expect(page.locator('#tools')).to_be_visible()
     expect(page.locator('#fontBtn')).to_be_hidden()  # graphical bibliography: no editor font to set
@@ -516,7 +517,7 @@ def test_conflicting_source_keeps_draft_and_explains_problem(page):
     response = page.request.post('/api/docs/create', data={'title': 'Conflict draft', 'content': 'alpha beta gamma\n'})
     document = response.json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='Conflict draft').click()
+    page.locator('#nav .fhd.project b').filter(has_text='Conflict draft').click()
     expect(page.locator('#wsTxt')).to_have_text('Live')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#suggestionToggle')).to_have_attribute('aria-pressed', 'true')  # input before the session stands goes live or is dropped
@@ -554,13 +555,13 @@ def test_own_repetitive_csv_proposal_can_be_viewed_and_withdrawn(page):
     assert response.ok, response.text()
     package = response.json()['id']
     page.reload()
-    page.locator('#own .doc .t').filter(has_text='CSV review').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='CSV review').click()
     expect(page.locator('#title')).to_have_text('CSV review')
     expect(page.locator('#wsTxt')).to_have_text('Live')
     expect(page.locator('#suggestionToggle')).to_be_enabled()
     page.evaluate('entry => window.openTopPackage(entry)', {'project': project, 'id': package})
     page.wait_for_function('id => window.changeSession?.package?.id === id', arg=package)
-    page.locator('#own .doc .t').filter(has_text='data.csv').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='data.csv').click()
     expect(page.locator('#title')).to_have_text('data.csv')
     assert page.evaluate("[...window.changeSession.files.values()].find(f => f.path === 'data.csv').content") == content
     expect(page.locator('.package-modified .t').filter(has_text='data.csv')).to_be_visible()
@@ -606,7 +607,7 @@ def test_document_only_guest_can_still_propose_text(page, browser, base_url):
         register(peer, 'proposal_guest')
         assert page.request.post(f'/api/docs/{document}/share', data={'username': 'proposal_guest', 'role': 'reviewer'}).ok
         peer.reload()
-        peer.locator('#shared .doc .t').filter(has_text='Shared proposal').click()
+        peer.locator('#shared :is(.fhd.project b, .doc .t)').filter(has_text='Shared proposal').first.click()
         expect(peer.locator('#cm .cm-content')).to_have_text('Original shared')
         expect(peer.locator('#wsTxt')).to_have_text('Live')
         peer.locator('#suggestionToggle').click()
@@ -631,7 +632,7 @@ def test_hover_preview_never_stacks_with_an_open_comment_card(page):
     document = response.json()['id']
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator('#own .doc .t').filter(has_text='Hover cards').click()
+    page.locator('#nav .fhd.project b').filter(has_text='Hover cards').click()
     expect(page.locator('#cm .cm-content')).to_contain_text('Hover card line')
     posted = page.request.post(f'/api/docs/{document}/comments', data={'anchor': 1, 'text': 'Hover card note', 'quote': 'Hover card line'})
     assert posted.ok, posted.text()
@@ -682,7 +683,7 @@ def test_large_binary_draft_survives_reload(page):
       return rows.map(row => ({ package: row.package, files: row.files.map(file => file.path) }))
     }""")
     assert any('large.png' in row['files'] for row in restored), restored
-    page.locator('#own .doc .t').filter(has_text='Large proposal').click()
+    page.locator(':is(#own, #wsFiles) .doc .t').filter(has_text='Large proposal').click()
     expect(page.locator('#title')).to_have_text('Large proposal')
     page.locator('#suggestionToggle').click()
     expect(page.locator('#modal')).to_be_visible()

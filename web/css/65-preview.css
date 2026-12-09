@@ -71,7 +71,7 @@ body.present #preview { padding: 0; }
 
 body.present #preview:focus-visible { outline: none; }
 
-body.present-switch aside, body.present-switch .sbPanel, body.present-switch .sbRail,
+body.present-switch aside, body.present-switch .sbSlot, body.present-switch .sbPanel, body.present-switch .sbRail, body.present-switch #wsSide,
 body.present-switch #leftCol, body.present-switch #rightCol, body.present-switch #preview,
 body.present-switch .pvPage { transition: none !important; }
 #pvFor { flex: none; height: 0; padding: 0 14px; font-size: 12px; line-height: 17px; color: var(--sub); background: var(--card); border-bottom: 1px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: height .16s ease, padding .16s ease, opacity .12s ease, border-color .16s ease; }

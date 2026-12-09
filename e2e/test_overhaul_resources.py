@@ -1,7 +1,7 @@
 """Own/global shelves and shared-document resource permissions in the real UI."""
 from playwright.sync_api import expect
 
-from e2e.helpers import hover_click, register
+from e2e.helpers import full_sidebar, hover_click, register
 
 
 def test_global_library_and_table_can_be_created_and_reused(page):
@@ -43,12 +43,13 @@ def test_global_library_and_table_can_be_created_and_reused(page):
     expect(page.locator("#tpls")).to_contain_text("sources.bib")
     expect(page.locator("#tpls")).to_contain_text("numbers.csv")
     for title in ["Global one", "Global two"]:
-        page.locator("#own .doc .t").filter(has_text=title).click()
+        full_sidebar(page)
+        page.locator("#nav .fhd.project b").filter(has_text=title).click()
         expect(page.locator("#title")).to_have_text(title)
         expect(page.locator("#preview .pvPage[data-done]").first).to_be_visible(timeout=60_000)
         expect(page.locator("#eBadge")).not_to_be_visible()
-        expect(page.locator("aside")).to_contain_text("numbers.csv")
-        expect(page.locator("aside")).to_contain_text("sources.bib")
+        expect(page.locator("#tpls")).to_contain_text("numbers.csv")
+        expect(page.locator("#tpls")).to_contain_text("sources.bib")
 
 
 def test_shared_same_name_uses_owner_copy_and_cannot_edit_it(page, browser, base_url):
@@ -64,10 +65,10 @@ def test_shared_same_name_uses_owner_copy_and_cannot_edit_it(page, browser, base
         assert page.request.post(f"/api/docs/{did}/share", data={"username": "shared_shelf_peer", "role": "editor"}).ok
         peer.reload()
         peer.wait_for_function("window.__booted === true")
-        peer.locator("#shared .doc .t").filter(has_text="Shared resource test").click()
+        peer.locator("#shared .fhd.project b").filter(has_text="Shared resource test").click()
         expect(peer.locator("#title")).to_have_text("Shared resource test")
         expect(peer.locator("#preview .pvPage[data-done]").first).to_be_visible(timeout=60_000)
-        peer.locator("#shared .doc.sub .t").filter(has_text="shared.typ").click()
+        peer.locator(":is(#shared, #wsFiles) .doc.sub .t").filter(has_text="shared.typ").click()
         expect(peer.locator("#cm .cm-content")).to_contain_text("Owner-only marker")
         expect(peer.locator("#cm .cm-content")).to_have_attribute("contenteditable", "false")
         peer.click("#cm .cm-content")
@@ -93,12 +94,13 @@ def test_undo_does_not_import_previous_document_text(page):
         assert page.request.post("/api/docs/create", data={"title": title, "content": content}).ok
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator("#own .doc .t").filter(has_text="Undo first").click()
+    page.locator("#nav .fhd.project b").filter(has_text="Undo first").click()
     expect(page.locator("#cm .cm-content")).to_contain_text("First original")
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+A")
     page.keyboard.type("First changed")
-    page.locator("#own .doc .t").filter(has_text="Undo second").click()
+    full_sidebar(page)
+    page.locator("#nav .fhd.project b").filter(has_text="Undo second").click()
     expect(page.locator("#cm .cm-content")).to_contain_text("Second original")
     page.click("#cm .cm-content")
     page.keyboard.press("ControlOrMeta+Z")

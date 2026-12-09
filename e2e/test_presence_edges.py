@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from helpers import register
+from helpers import full_sidebar, register
 from playwright.sync_api import expect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,7 +73,7 @@ def test_offscreen_peer_chips(page):
     doc_id = created.json()["id"]
     page.reload()  # the sidebar event can fire before the page subscribes on slow runners
     page.wait_for_function("window.__booted === true")
-    page.locator("#own .doc", has_text=TITLE).first.click()
+    page.locator("#nav .fhd.project b", has_text=TITLE).first.click()
     expect(page.locator("#title")).to_have_text(TITLE)
     expect(page.locator("#wsTxt")).to_have_text("Live")
 
@@ -137,7 +137,8 @@ def test_offscreen_peer_chips(page):
 
     # Leaving the document clears both edge rows right away, not on the next scroll.
     page.set_viewport_size({"width": 1280, "height": 800})
-    page.locator("#own .doc", has_text="Tutorial").first.click()
+    full_sidebar(page)
+    page.locator("#nav .fhd.project b", has_text="Tutorial").first.click()
     expect(page.locator("#title")).to_have_text("Tutorial")
     expect(page.locator("#peerTop button, #peerBottom button")).to_have_count(0)
     expect(page.locator("#peerTop")).to_be_hidden()

@@ -7,7 +7,7 @@ document is closed.
 """
 import re
 
-from helpers import create_doc, doc_project, open_private_copy, put_file, register, type_source
+from helpers import create_doc, doc_project, full_sidebar, open_private_copy, put_file, register, type_source
 from playwright.sync_api import expect
 
 
@@ -59,7 +59,7 @@ def test_word_count_follows_tab_and_document_switches(page):
 
     open_private_copy(page, 'Word count template.typ')
     expect(page.locator('#pos')).to_contain_text('5 words')  # template text is a normal buffer too
-    page.locator('#own .doc .t').filter(has_text=re.compile(r'^Word count doc$')).click()
+    page.locator('#nav .fhd.project b').filter(has_text=re.compile(r'^Word count doc$')).click()
     expect(page.locator('#title')).to_have_text('Word count doc')
     expect(page.locator('#pos')).to_contain_text('5 words')
 
@@ -68,11 +68,12 @@ def test_word_count_follows_tab_and_document_switches(page):
     type_source(page, 'alpha beta gamma delta')
     expect(page.locator('#pos')).to_contain_text('4 words')
 
-    page.locator('#own .doc .t').filter(has_text=re.compile(r'^Word count doc$')).click()
+    full_sidebar(page)
+    page.locator('#nav .fhd.project b').filter(has_text=re.compile(r'^Word count doc$')).click()
     expect(page.locator('#title')).to_have_text('Word count doc')
     expect(page.locator('#pos')).to_contain_text('5 words')
 
-    row = page.locator('#own .doc').filter(has_text=re.compile(r'^Word count doc$'))  # no doc open: welcome must drop the last count
+    row = page.locator(':is(#own, #wsFiles) .doc').filter(has_text=re.compile(r'^Word count doc$'))  # no doc open: welcome must drop the last count
     row.hover()
     row.locator('button.mini[data-side-menu]').click()
     page.get_by_role('menuitem', name='Move to trash').click()

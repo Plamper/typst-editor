@@ -25,12 +25,11 @@ def test_invite_link_then_live_module(browser, base_url):
         register(alice, "live_alice")
         api = alice.request
         pid = api.post("/api/projects", data={"title": "Thesis"}).json()["id"]
-        did = api.post(f"/api/projects/{pid}/docs", data={"title": "Main", "content": '#include "chapter.typ"\n'}).json()["id"]
+        assert api.post(f"/api/projects/{pid}/docs", data={"title": "Main", "content": '#include "chapter.typ"\n'}).ok
         assert put_file(api, pid, "chapter.typ", "Chapter one").ok
         alice.reload()
         alice.wait_for_function("window.__booted === true")
-        group = alice.locator("aside .project-group").filter(has_text="Thesis").first
-        group.locator(f'[data-package-key="document:{did}:"]').click()
+        alice.locator("#nav .fhd.project b", has_text="Thesis").first.click()
         expect(alice.locator("#title")).to_have_text("Main")
 
         alice.click("#shareBtn")
@@ -55,7 +54,7 @@ def test_invite_link_then_live_module(browser, base_url):
 
         for page in (alice, bob):
             page.locator("#sharePop").evaluate("p => p.style.display = 'none'")
-            page.locator("aside .project-group").filter(has_text="Thesis").first.locator('[data-package-key="file::chapter.typ"]').click()
+            page.locator('#wsFiles [data-package-key="file::chapter.typ"]').click()
             expect(page.locator("#tabs button.tab[aria-selected=true]")).to_have_attribute("title", "/chapter.typ")
             expect(page.locator("#cm .cm-content")).to_have_text("Chapter one")
         _type_at_end(alice, " from Alice")

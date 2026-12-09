@@ -12,7 +12,7 @@ def _setup(page, name):
     assert put_file(page.request, pid, "lib.typ", "#let a = 1").ok
     page.reload()
     page.wait_for_function("window.__booted === true")
-    page.locator("aside .doc.sub", has_text="Main").first.click()
+    page.locator("#nav .fhd.project b", has_text="Main").first.click()
     expect(page.locator("#title")).to_have_text("Main")
     expect(page.locator("#wsTxt")).to_contain_text("Live")
     return doc["id"], pid
