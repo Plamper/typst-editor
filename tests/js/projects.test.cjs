@@ -388,7 +388,7 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
   const cls = new Set(['ws'])
   const c = vm.createContext({
     body: { classList: { contains: k => cls.has(k), add: k => cls.add(k) } },
-    window: { setSide: (m, w) => calls.push(['setSide', m, w]), goHome: () => calls.push(['home']) },
+    window: { setSide: (m, w, s) => calls.push(['setSide', m, w, s]), goHome: () => calls.push(['home']) },
     click: id => calls.push(['click', id]),
     section: id => calls.push(['section', id]),
     expand: () => calls.push(['expand']),
@@ -398,11 +398,44 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
     effective: () => 'light',
   })
   vm.runInContext(railCode + '; globalThis.RAIL = RAIL', c)
+  assert.equal('search' in c.RAIL, false)
   c.RAIL.toggle(); assert.deepEqual(calls.pop(), ['click', 'navToggle'])
-  c.RAIL.ws(); assert.deepEqual(calls.pop(), ['setSide', false, true])
+  c.RAIL.ws(); assert.deepEqual(calls.pop(), ['setSide', false, true, undefined])
   c.RAIL.docs(); assert.deepEqual(calls.pop(), ['section', 'ownH'])
+  c.RAIL.modules(); assert.deepEqual(calls.pop(), ['setSide', false, false, 'modules'])
+  c.RAIL.trash(); assert.deepEqual(calls.pop(), ['setSide', false, false, 'trash'])
   c.RAIL.home(); assert.deepEqual(calls.pop(), ['home'])
-  cls.delete('ws'); c.RAIL.ws(); assert.equal(cls.has('wsnone'), true); assert.deepEqual(calls.pop(), ['setSide', false, true]) // on home: ws button opens the empty project panel
+  cls.delete('ws'); c.RAIL.ws(); assert.equal(cls.has('wsnone'), true); assert.deepEqual(calls.pop(), ['setSide', false, true, undefined]) // on home: ws button opens the empty project panel
+})
+
+test('project switcher marks shared projects with an icon and leaves own projects plain', () => {
+  const src = readFileSync('web/js/features/projects.js', 'utf8')
+  const start = src.indexOf('const sharedIcon =')
+  const end = src.indexOf('const name = el(\'span\', \'wsName\')')
+  const snippet = src.slice(start, end)
+  const p = { id: 'p1', title: 'Current', role: 'owner' }
+  const projects = [
+    p,
+    { id: 'p2', title: 'Own B', role: 'owner', owner: 'me' },
+    { id: 'p3', title: 'Shared C', role: 'editor', owner: 'alice' },
+  ]
+  const pick = { title: '', dataset: {}, setAttribute() {} }
+  const c = vm.createContext({
+    p, projects,
+    svgI: d => `<svg>${d}</svg>`,
+    icoBtn: () => pick,
+    t: k => k,
+    lastEdited: () => '',
+    openProject: () => {},
+  })
+  vm.runInContext(snippet, c)
+  const items = pick.sideMenuItems()
+  assert.equal(items.length, 2)
+  assert.equal(items[0].label, 'Own B')
+  assert.equal(items[0].icon, '')
+  assert.equal(items[1].label, 'Shared C')
+  assert.match(items[1].icon, /^<svg>/)
+  assert.equal(items[1].title, 'Shared C (alice)')
 })
 
 test('outline chevrons collapse subsections without jumping and stay out of search hits', () => {

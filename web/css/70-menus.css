@@ -47,5 +47,8 @@
 #menu[data-name="rail-account"] .mAcct .dot img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 #menu[data-name="rail-account"] .mAcct span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #menu[data-name="rail-account"] button { min-height: 29px; padding: 3px 8px; gap: 8px; }
-#menu[data-name="rail-account"] .mIco { display: inline-flex; flex: none; width: 14px; height: 14px; align-items: center; justify-content: center; color: var(--sub); }
+#menu .mIco, #submenu .mIco { display: inline-flex; flex: none; width: 14px; height: 14px; align-items: center; justify-content: center; color: var(--faint); }
+#menu .mIco svg, #submenu .mIco svg { width: 14px; height: 14px; }
+#menu button:hover:not(:disabled) .mIco, #menu button:focus-visible .mIco { color: var(--sub); }
+#menu[data-name="rail-account"] .mIco { color: var(--sub); }
 #menu[data-name="rail-account"] button.danger .mIco { color: currentColor; }

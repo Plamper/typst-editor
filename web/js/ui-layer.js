@@ -177,7 +177,7 @@
     var group = f.closest && f.closest('[data-project-id]'), id = group && group.dataset.projectId
     var again = id && Array.prototype.slice.call(document.querySelectorAll('[data-project-id]')).filter(function (g) { return g.dataset.projectId === id })[0]
     if (again) return again.querySelector('.fhd.project .mini[data-side-menu]') || f
-    var head = f.closest && f.closest('aside h3'), hid = head && head.id
+    var head = f.closest && f.closest('aside h3, aside .sbHead'), hid = head && head.id
     var nowHead = hid && document.getElementById(hid)
     return nowHead ? nowHead.querySelector('[data-side-menu]') || f : f
   }
@@ -186,7 +186,7 @@
     var next = liveAnchor(openFor)
     if (!next || !next.isConnected) return // no stable row to move to: leave the open menu alone
     next.setAttribute('aria-expanded', 'true')
-    var row = next.closest && next.closest('aside .doc, aside .fhd, aside h3')
+    var row = next.closest && next.closest('aside .doc, aside .fhd, aside h3, aside .sbHead')
     if (row) row.classList.add('menu-open')
     openFor = next
   }
@@ -358,6 +358,7 @@
     var l = document.createElement('span'); l.className = 'lb'; l.textContent = d.label
     if (d.checked !== undefined) b.appendChild(c)
     b.appendChild(l)
+    if (d.icon) { var ic = document.createElement('span'); ic.className = 'mIco'; ic.innerHTML = d.icon; ic.setAttribute('aria-hidden', 'true'); b.appendChild(ic) }
     if (d.kbd) { var k = document.createElement('span'); k.className = 'kbd'; k.textContent = d.kbd; b.appendChild(k) }
     if (d.ext) { var x = document.createElement('span'); x.className = 'ext'; x.innerHTML = EXT_ICON; b.appendChild(x) } // link leaves Typst
     var hasSub = !!(d.submenu && (typeof d.submenu === 'function' || d.submenu.length))
@@ -594,7 +595,8 @@
       window.setSide(false, true)
     },
     docs: function () { section('ownH') },
-    search: function () { expand(); setTimeout(function () { var q = $('q'); if (q) { q.focus(); q.select() } }, 40) },
+    modules: function () { window.setSide(false, false, 'modules') },
+    trash: function () { window.setSide(false, false, 'trash') },
     theme: function () { setTheme(effective() === 'dark' ? 'light' : 'dark') },
     home: function () { window.goHome() },
     set: function (e) {

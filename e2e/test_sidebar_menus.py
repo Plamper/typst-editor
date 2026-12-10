@@ -2,7 +2,7 @@
 import io
 import zipfile
 
-from helpers import create_doc, file_paths, hover_click, put_file, register
+from helpers import create_doc, file_paths, modules_panel, put_file, register, trash_panel
 from playwright.sync_api import expect
 
 
@@ -53,12 +53,8 @@ def test_personal_resource_rename_after_sidebar_refresh(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
 
+    modules_panel(page)
     row = page.locator("#tpls .doc").filter(has=page.locator(".t", has_text="module.typ")).first
-    # The template list arrives after boot; checking visibility too early used to
-    # toggle the section closed instead of opening it, so wait for the row first.
-    expect(row).to_have_count(1)
-    if page.locator("#tplH").get_attribute("aria-expanded") == "false":
-        page.locator("#tplH").press("Enter")
     expect(row).to_be_visible()
     old_row = row.element_handle()
     row.hover()
@@ -68,7 +64,7 @@ def test_personal_resource_rename_after_sidebar_refresh(page):
 
     response = page.request.post("/api/docs/create", data={"title": "Refresh trigger", "content": ""})
     assert response.ok, response.text()
-    expect(page.locator("#nav .fhd.project b", has_text="Refresh trigger")).to_be_visible()
+    expect(page.locator("#nav .fhd.project b", has_text="Refresh trigger")).to_have_count(1)
     assert page.evaluate("node => !node.isConnected", old_row)
 
     menu.locator("button").filter(has_text="Rename").click()
@@ -254,8 +250,9 @@ def test_folder_module_submenu_skips_the_type_picker(page):
 
 def test_module_suggestion_selects_only_the_name(page):
     register(page, "e2e_mod_suggest")
+    modules_panel(page)
     head = page.locator("#tplH")
-    hover_click(head, head.locator("button.mini"))
+    head.locator("button.mini").click()
     page.locator("#menu button").filter(has_text="Typst").first.click()
 
     inp = page.locator("#tpls input.renameInput")
@@ -357,10 +354,9 @@ def test_empty_trash_lives_behind_the_section_three_dot(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
 
+    trash_panel(page)
     head = page.locator("#trashH")
     more = head.locator("button[data-side-menu]")
-    expect(more).to_be_hidden()  # row action like every other section
-    head.hover()
     expect(more).to_be_visible()
     more.click()
     menu = page.locator("#menu")
@@ -384,8 +380,10 @@ def test_module_and_trash_rows_sit_close_to_their_sections(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
 
-    assert page.locator("#tpls .doc").first.evaluate("el => getComputedStyle(el).marginLeft") == "20px"
-    assert page.locator("#trash .doc").first.evaluate("el => getComputedStyle(el).marginLeft") == "20px"
+    modules_panel(page)
+    assert page.locator("#tpls .doc").first.evaluate("el => getComputedStyle(el).marginLeft") == "0px"
+    trash_panel(page)
+    assert page.locator("#trash .doc").first.evaluate("el => getComputedStyle(el).marginLeft") == "0px"
 
 
 def test_move_into_a_subfolder_and_copy_to_another_project(page):

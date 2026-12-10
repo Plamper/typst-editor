@@ -1,13 +1,14 @@
 """Own/global shelves and shared-document resource permissions in the real UI."""
 from playwright.sync_api import expect
 
-from e2e.helpers import full_sidebar, hover_click, register
+from e2e.helpers import full_sidebar, modules_panel, register
 
 
 def test_global_library_and_table_can_be_created_and_reused(page):
     register(page, "shelf_creator")
     for ext, label, name in [("bib", "BibLaTeX", "sources.bib"), ("csv", "CSV", "numbers.csv")]:
-        hover_click(page.locator("#tplH"), page.locator("#tplH button[aria-label='New module']"))
+        modules_panel(page)
+        page.locator("#tplH button[aria-label='New module']").click()
         page.locator("#menu button").filter(has_text=label).click()
         inp = page.locator("#tpls input.renameInput")
         expect(inp).to_be_visible()

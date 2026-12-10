@@ -42,16 +42,16 @@ def test_filter_menu_states_and_session_persistence(page):
     _setup(page, "search_filters")
     menu = _open_filters(page)
     expect(menu.locator('[data-sf="projects"]')).to_have_attribute("aria-checked", "true")
-    expect(menu.locator('[data-sf="modules"]')).to_have_attribute("aria-checked", "true")
     expect(menu.locator('[data-sf="shared"]')).to_have_attribute("aria-checked", "true")
-    expect(menu.locator('[data-sf="trash"]')).to_have_attribute("aria-checked", "true")
+    expect(menu.locator('[data-sf="modules"]')).to_have_count(0)  # modules live in their own rail panel
+    expect(menu.locator('[data-sf="trash"]')).to_have_count(0)  # trash lives in its own rail panel
     expect(menu.locator('[data-sf="outline"]')).to_have_count(0)  # the outline is searched from the project panel
     expect(menu.locator('[data-sf="files"]')).to_have_count(0)  # file-name toggle lives in the project panel
     expect(menu.locator('[data-sf="content"]')).to_have_attribute("aria-checked", "true")
     assert not _has_filter_dot(page)
-    menu.locator('[data-sf="trash"]').click()
-    expect(menu.locator('[data-sf="trash"]')).to_have_attribute("aria-checked", "false")
-    expect(menu.locator('[data-sf="trash"] .ck')).to_have_text("")
+    menu.locator('[data-sf="shared"]').click()
+    expect(menu.locator('[data-sf="shared"]')).to_have_attribute("aria-checked", "false")
+    expect(menu.locator('[data-sf="shared"] .ck')).to_have_text("")
     assert _has_filter_dot(page)
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
@@ -59,10 +59,10 @@ def test_filter_menu_states_and_session_persistence(page):
     page.reload()
     page.wait_for_function("window.__booted === true")
     menu = _open_filters(page)
-    expect(menu.locator('[data-sf="trash"]')).to_have_attribute("aria-checked", "false")
+    expect(menu.locator('[data-sf="shared"]')).to_have_attribute("aria-checked", "false")
     assert _has_filter_dot(page)
     # back to defaults: the dot disappears
-    menu.locator('[data-sf="trash"]').click()
+    menu.locator('[data-sf="shared"]').click()
     assert not _has_filter_dot(page)
 
 
@@ -90,7 +90,7 @@ def test_filter_menu_tools_and_content_checkbox(page):
 
     menu.locator('[data-act="clear"]').click()
     expect(menu).to_be_visible()  # stays open so the cleared selection is visible
-    for key in ("projects", "modules", "shared", "trash", "content"):
+    for key in ("projects", "shared", "content"):
         expect(menu.locator(f'[data-sf="{key}"]')).to_have_attribute("aria-checked", "false")
         expect(menu.locator(f'[data-sf="{key}"] .ck')).to_have_text("")
     expect(page.locator("#q")).to_have_value("anything")  # clear drops the areas, not the query
@@ -110,24 +110,17 @@ def test_filter_menu_tools_and_content_checkbox(page):
         page.eval_on_selector("body", "e => getComputedStyle(e).color")
 
 
-def test_modules_and_trash_areas_drop_out_when_filtered(page):
+def test_projects_and_shared_areas_drop_out_when_filtered(page):
     register(page, "search_areas")
-    assert page.request.post("/api/templates", data={"name": "needle-module.typ", "content": "#let a = 1"}).ok
-    trashed = page.request.post("/api/docs/create", data={"title": "Trash needle", "content": "x"}).json()
-    assert page.request.delete(f"/api/docs/{trashed['id']}").ok
+    assert page.request.post("/api/docs/create", data={"title": "Own needle", "content": "x"}).ok
     page.reload()
     page.wait_for_function("window.__booted === true")
 
     page.fill("#q", "needle")
-    expect(page.locator("#tpls .doc", has_text="needle-module.typ")).to_be_visible()
-    expect(page.locator("#trash .doc", has_text="Trash needle")).to_be_visible()
+    expect(page.locator("#own .fhd.project b", has_text="Own needle")).to_be_visible()
 
-    _toggle_filter(page, "modules")
-    expect(page.locator("#tplH")).to_be_hidden()
-    expect(page.locator("#tpls .doc")).to_have_count(0)
-    _toggle_filter(page, "trash")
-    expect(page.locator("#trashH")).to_be_hidden()
-    expect(page.locator("#trash .doc")).to_have_count(0)
+    _toggle_filter(page, "shared")
+    expect(page.locator("#sharedH")).to_be_hidden()
     _toggle_filter(page, "projects")
     expect(page.locator("#ownH")).to_be_hidden()
     expect(page.locator(":is(#own, #wsFiles) .project-group")).to_have_count(0)

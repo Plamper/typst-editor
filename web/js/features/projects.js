@@ -267,12 +267,18 @@ function paintProjects(box, shared, only = '') { // only: the project panel, one
       opening ? shut.add('open:' + p.id) : shut.delete('open:' + p.id); saveShut(); paintOwn(); paintShared(lastShared)
     }
     if (only) {
+      const sharedIcon = svgI('<circle cx="5.8" cy="5.5" r="2.2"/><path d="M1.8 13c.3-2 1.8-3.2 4-3.2s3.7 1.2 4 3.2"/><circle cx="11.4" cy="6.2" r="1.6"/><path d="M11.4 9.8c1.3.2 2.3 1.1 2.5 2.7"/>')
       const pick = icoBtn('wsPick', svgI('<path d="M4.5 6.5L8 10l3.5-3.5"/>')); pick.title = t('shell.wsSwitch'); pick.setAttribute('aria-label', pick.title)
       pick.setAttribute('aria-haspopup', 'menu'); pick.setAttribute('aria-expanded', 'false')
       pick.dataset.sideMenu = ''; pick.dataset.menuCapped = '' // ui-layer opens it below the button: a few rows high, fading while more follow
       pick.sideMenuItems = () => projects.filter(x => x.id !== p.id)
         .sort((a, b) => lastEdited(b.id).localeCompare(lastEdited(a.id)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
-        .map(x => ({ label: x.title, run: () => openProject(x) }))
+        .map(x => ({
+          label: x.title,
+          icon: x.role !== 'owner' ? sharedIcon : '',
+          title: x.role !== 'owner' && x.owner ? `${x.title} (${x.owner})` : undefined,
+          run: () => openProject(x),
+        }))
       const name = el('span', 'wsName') // name and arrow are one control
       name.onclick = e => { if (e.target.closest('.wsPick')) return; e.stopPropagation(); pick.click() } // stop: the document click would close the menu it just opened
       name.append(title, pick); h.append(name)

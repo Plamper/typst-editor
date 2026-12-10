@@ -107,6 +107,24 @@ def full_sidebar(page: Page) -> None:
     expect(page.locator("#side .sbPanel")).to_be_visible()
 
 
+def modules_panel(page: Page) -> None:
+    """Open the Modules rail panel on desktop (or the drawer on mobile)."""
+    if page.locator('.sbRail [data-rail="modules"]').is_visible():
+        page.click('.sbRail [data-rail="modules"]')
+    else:
+        full_sidebar(page)
+    expect(page.locator("#modSide")).to_be_visible()
+
+
+def trash_panel(page: Page) -> None:
+    """Open the Trash rail panel on desktop (or the drawer on mobile)."""
+    if page.locator('.sbRail [data-rail="trash"]').is_visible():
+        page.click('.sbRail [data-rail="trash"]')
+    else:
+        full_sidebar(page)
+    expect(page.locator("#trashSide")).to_be_visible()
+
+
 def expand_project(page: Page, title: str) -> None:
     """Expand a folded project row in the full sidebar so its nested files/folders are visible."""
     full_sidebar(page)
@@ -193,11 +211,10 @@ def open_private_copy(page: Page, name: str) -> None:
     source = page.locator('#cm .cm-content').inner_text()
     response = page.request.post('/api/templates', data={'name': name, 'content': source})
     assert response.ok, response.text()
-    full_sidebar(page)
+    modules_panel(page)
     row = page.locator('#tpls .doc').filter(has_text=name)
     expect(row).to_have_count(1)
-    if not row.is_visible():
-        page.locator('#tplH').press('Enter')
+    expect(row).to_be_visible()
     row.locator('.t').click()
     expect(page.locator('#title')).to_have_text(name)
 

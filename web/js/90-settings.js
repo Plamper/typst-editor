@@ -640,8 +640,11 @@ $('split').addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse') return
   $('split').dispatchEvent(new MouseEvent('mousedown', { clientX: e.clientX }))
 })
-function setSide(main, ws = true) { // main: the full sidebar; otherwise the open project's panel (ws) or only the rail
-  document.body.classList.toggle('noside', !main); document.body.classList.toggle('wsoff', !ws)
+function setSide(main, ws = true, sub = '') { // main: all projects; sub: 'modules'/'trash'; otherwise open project (ws) or rail only
+  const b = document.body.classList
+  b.toggle('noside', !main); b.toggle('wsoff', !ws || !!sub)
+  b.toggle('modon', !main && sub === 'modules'); b.toggle('trashon', !main && sub === 'trash')
+  if (main || sub) b.remove('wsnone')
   updScrim(); paintOwn(); paintShared(lastShared); announceSearch() // syncWs sets aria-pressed/expanded on navToggle
   if (main && matchMedia('(max-width:720px)').matches) { // drawer opened: focus first control
     const f = $('side').querySelector('input,button')
@@ -650,8 +653,9 @@ function setSide(main, ws = true) { // main: the full sidebar; otherwise the ope
 }
 window.setSide = setSide
 $('navToggle').onclick = () => {
-  const b = document.body.classList, shown = !b.contains('noside') || b.contains('wson')
+  const b = document.body.classList, shown = !b.contains('noside') || b.contains('wson') || b.contains('modon') || b.contains('trashon')
   if (shown) setSide(false, false) // hide whatever panel is there (rail only)
+  else if (lastSideView === 'modules' || lastSideView === 'trash') setSide(false, false, lastSideView)
   else setSide(!(b.contains('ws') && lastSideView !== 'all')) // reopen the last panel (project panel if in a project)
 }
 function updScrim() {

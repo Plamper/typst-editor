@@ -19,7 +19,6 @@ async function loadTpl() { // list only: never touches editor text (SSE-safe, di
 }
 const fileRefs = () => lastFiles.map(f => refTo(f.path)) // completion labels: as the open text would quote them
 const RES_EXT = { template: '.typ', library: '.bib', table: '.csv', resource: '.typ', data: '.json' }
-const resLabel = kind => kind === 'library' ? t('templates.kindlibrary') : kind === 'table' ? t('templates.kindtable') : t('templates.kindModule')
 const resKind = t => (t && t.kind) || (((t || {}).name || '').toLowerCase().endsWith('.bib') ? 'library' : ((t || {}).name || '').toLowerCase().endsWith('.csv') ? 'table' : 'template')
 const resOf = kind => (kind === 'resource' ? myTpl : myTpl.filter(t => resKind(t) === kind)).slice().sort((a, b) => a.name.localeCompare(b.name))
 // Project-only completions (vendor typst_lezer handles the Typst language itself:

@@ -15,40 +15,50 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; background:
 #app { --sideW: 300px; --side-t: .2s cubic-bezier(.2, 0, 0, 1); } /* --sideW: rail + slot */
 #side { flex: none; display: flex; flex-direction: row; min-width: 0; background: var(--panel); border-right: 1px solid var(--line); }
 .sbRail { flex: none; width: var(--rail); padding: calc(12px + env(safe-area-inset-top)) 0 calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel); border-right: 1px solid var(--line); transition: border-color var(--side-t); }
-body.noside:not(.wson) .sbRail { border-right-color: transparent; }
+body.noside:not(.wson, .modon, .trashon) .sbRail { border-right-color: transparent; }
 .sbRail .mark { width: 32px; height: 32px; margin-bottom: 12px; background: var(--ink); border-radius: 9px; cursor: pointer; }
 .sbRail .mark:hover { background: var(--ink); filter: opacity(.85); }
 .sbRail button { width: 36px; height: 36px; padding: 0; position: relative; }
+.sbRail button.drop-target { background: var(--acc-soft); color: var(--acc); }
 .sbRail .fill { flex: 1; }
 body:not(.noside) .sbRail [data-rail="docs"],
-body.wson .sbRail [data-rail="ws"] { background: var(--press); color: var(--text); }
+body.wson .sbRail [data-rail="ws"],
+body.modon .sbRail [data-rail="modules"],
+body.trashon .sbRail [data-rail="trash"] { background: var(--press); color: var(--text); }
 .sbRail .avBtn { width: 28px; height: 28px; margin-top: 4px; border-radius: 50%; color: #fff !important; font: 700 9.5px/1 var(--ui); letter-spacing: -.02em; }
 .sbRail .avBtn:hover { filter: brightness(1.08); background-color: inherit; }
 
 .sbSlot { position: relative; flex: none; width: calc(var(--sideW) - var(--rail)); min-width: 0; overflow: clip; transition: width var(--side-t); }
 body.sideDrag .sbSlot { transition: none; }
-body.noside:not(.wson) .sbSlot { width: 0; }
-body.noside:not(.wson) #sideSplit { display: none; }
+body.noside:not(.wson, .modon, .trashon) .sbSlot { width: 0; }
+body.noside:not(.wson, .modon, .trashon) #sideSplit { display: none; }
 
-.sbPanel, #wsSide {
+.sbPanel, #wsSide, .sbSub {
   position: absolute; top: 0; bottom: 0; left: 0; width: calc(var(--sideW) - var(--rail));
   display: flex; flex-direction: column; min-height: 0;
   padding: calc(12px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
   transition: opacity .14s ease, visibility 0s;
 }
 body.noside .sbPanel,
-body:not(.wson) #wsSide { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .06s ease, visibility 0s .06s; }
-body.noside.wson .sbPanel { transition: none; }
-body.noside:not(.wson) .sbPanel,
-body.noside:not(.wson) #wsSide { transition: opacity .16s ease, visibility 0s .2s; }
+body:not(.wson) #wsSide,
+body:not(.modon) #modSide,
+body:not(.trashon) #trashSide { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .06s ease, visibility 0s .06s; }
+body.noside:is(.wson, .modon, .trashon) .sbPanel { transition: none; }
+body.noside:not(.wson, .modon, .trashon) :is(.sbPanel, #wsSide, .sbSub) { transition: opacity .16s ease, visibility 0s .2s; }
 
 .sbHead { display: flex; align-items: center; gap: 10px; height: 32px; margin: 0 0 10px; padding: 0 8px; } /* the title on the rows' text line, like the project panel's */
 .sbHead .name { flex: 1; min-width: 0; font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+.sbHead .mini { visibility: visible; }
 .sbHead .hact { display: none; gap: 2px; } /* phones only: the rail carries theme and home */
 .sbHead .hact button { width: 32px; height: 32px; padding: 0; }
+.sbSub .sbBody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
+.sbSub .sbBody::-webkit-scrollbar { width: 6px; }
+.sbSub .sbBody::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
 #nav { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
 #nav::-webkit-scrollbar { width: 6px; }
 #nav::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+#sharedH { position: relative; margin-top: 20px; }
+#sharedH::before { content: ''; position: absolute; left: 4px; right: 4px; top: -10px; height: 1px; background: var(--line); pointer-events: none; }
 
 /* Project panel: the open project takes the slot next to the rail – name, files on top, outline below */
 #wsFiles, #wsOl #ol { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: 0 -4px; padding: 0 4px; }
