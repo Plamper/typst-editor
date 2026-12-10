@@ -347,6 +347,7 @@ def test_reviewer_can_stage_project_document_and_module_deletions_immediately(pa
         assert page.request.post(f'/api/projects/{project}/members', data={'username': 'delete_reviewer', 'role': 'reviewer'}).ok
         peer.reload()
         peer.locator('#shared .fhd.project b').filter(has_text='Shared delete').click()
+        peer.locator('#wsFiles .doc .t', has_text='Shared delete').click()
         expect(peer.locator('#title')).to_have_text('Shared delete')
         expect(peer.locator('#wsTxt')).to_have_text('Live')
         peer.locator('#suggestionToggle').click()
