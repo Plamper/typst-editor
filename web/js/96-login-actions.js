@@ -103,7 +103,7 @@ let renBusy = false // double-click: no second dialog/POST while one rename flie
 $('renBtn').onclick = async () => { // pencil behind title (owner only, template too) -> renames inline in sidebar
   if (renBusy) return; renBusy = true
   try {
-  if (document.body.classList.contains('ws')) setSide(false) // the row to rename sits in the project panel
+  if (document.body.classList.contains('ws') && !tplName) setSide(false) // the row to rename sits in the project panel
   else if (document.body.classList.contains('noside')) setSide(true)
   if (tplName) { await renamePersonalResource(tplName); return }
   if (!docId || docRole !== 'owner') return
@@ -164,7 +164,7 @@ function openNewMenu(anchor) {
   window.showMenuAt(anchor, [
     { label: t('docs.newProject'), title: t('docs.pickDocSub'), run: newProjectFromMenu },
     { label: t('docs.pickUp'), title: t('docs.pickUpSub'), run: () => $('docPick').click() },
-  ], 'left', { matchWidth: true })
+  ], 'left', { matchWidth: anchor === $('new') })
 }
 function openNewResourceMenu(anchor) {
   if (!window.showMenuAt) { newResource('resource'); return }

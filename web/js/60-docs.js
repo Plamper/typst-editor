@@ -363,17 +363,19 @@ function sidebarRenaming() { // an in-flight or direct repaint must not wipe the
 function reanchorSideMenu() { // an open row menu moves to the new row instead of hiding its actions
   if (window.reanchorSidebarMenu) window.reanchorSidebarMenu()
 }
-let wsShown = '', wsAt = '', lastSideView = 'all' // project panel: the project it shows, the doc/file it last followed, last open slot view
+let wsShown = '', wsAt = '', wsLast = '', lastSideView = 'all' // project panel: the project it shows, the doc/file it last followed, the project a module or trash peek keeps, last open slot view
 function syncWs() { // an open project gets its own panel: the slot shows either the open project, all projects, or nothing (rail only)
   const b = document.body.classList
   const mobile = matchMedia('(max-width:720px)').matches // phones keep the drawer with the full tree
-  const p = !mobile && docProject && projects.some(x => x.id === docProject) ? docProject : ''
-  const at = p && p + '/' + docId + '/' + activeFile
+  const aside = !docProject && !!(tplName || trashEntryId) // modules and trash peeks are their own context: the open project stays loaded
+  wsLast = docProject || (aside ? wsLast : '')
+  const p = !mobile && wsLast && projects.some(x => x.id === wsLast) ? wsLast : ''
+  const at = aside ? wsAt : p && p + '/' + docId + '/' + activeFile
   const sub = b.contains('modon') ? 'modules' : b.contains('trashon') ? 'trash' : ''
   if (at !== wsAt) {
     if (p && !wsAt && b.contains('noside') && !sub) b.add('wsoff') // entered a project while sidebar was already closed: stay closed
     else if (p && !searchOn() && (!b.contains('noside') || sub)) { b.add('noside'); b.remove('wsoff'); b.remove('modon'); b.remove('trashon') } // opened from all projects / modules / trash: switch to project panel
-    if (!p && wsAt && !mobile && !b.contains('wsoff')) b.remove('noside') // back home from an open project panel: show all projects again
+    if (!p && wsAt && !mobile && !b.contains('wsoff') && !sub) b.remove('noside') // back home from an open project panel: show all projects again
     wsAt = at
   }
   const activeSub = !mobile && b.contains('noside') ? (b.contains('modon') ? 'modules' : b.contains('trashon') ? 'trash' : '') : ''

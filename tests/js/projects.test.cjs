@@ -352,7 +352,7 @@ test('opening a project swaps the full sidebar for its panel, going home brings 
   const docs = readFileSync('web/js/60-docs.js', 'utf8')
   const fn = docs.slice(docs.indexOf('let wsShown ='), docs.indexOf('function paintOwn()'))
   const cls = new Set(), attrs = {}, cleared = []
-  const c = vm.createContext({ docId: '', docProject: '', activeFile: '', projects: [{ id: 'p' }, { id: 'q' }], mobile: false, searching: false,
+  const c = vm.createContext({ docId: '', docProject: '', activeFile: '', tplName: '', trashEntryId: '', projects: [{ id: 'p' }, { id: 'q' }], mobile: false, searching: false,
     document: { body: { classList: { contains: k => cls.has(k), add: k => cls.add(k), remove: k => cls.delete(k), toggle: (k, on) => on ? cls.add(k) : cls.delete(k) } } },
     $: id => id === 'navToggle' ? { setAttribute: (k, v) => { attrs[k] = v } } : { replaceChildren() { cleared.push(id) }, setAttribute() {}, value: '' } })
   c.matchMedia = () => ({ get matches() { return c.mobile } })
@@ -376,6 +376,13 @@ test('opening a project swaps the full sidebar for its panel, going home brings 
   cls.add('noside'); cls.delete('wsoff'); vm.runInContext("wsAt = docProject + '/' + docId + '/' + activeFile", c); c.sync()
   assert.equal(cls.has('wsoff'), false); assert.equal(cls.has('wson'), true); assert.equal(c.shown(), 'q')
   open('', ''); cls.add('noside'); open('d1', 'p'); assert.equal(c.shown(), ''); open('', ''); assert.equal(cls.has('noside'), true) // a sidebar folded before stays folded
+  cls.delete('noside'); cls.delete('wsoff'); open('d1', 'p'); assert.equal(c.shown(), 'p')
+  cls.add('wsoff'); cls.add('modon'); c.tplName = 'm.typ'; open('', '') // a module is its own context: the modules panel stays, the project stays loaded
+  assert.equal(cls.has('modon'), true); assert.equal(cls.has('ws'), true); assert.equal(c.shown(), '')
+  cls.delete('wsoff'); cls.delete('modon'); c.sync(); assert.equal(c.shown(), 'p') // the rail brings the project panel back
+  c.tplName = ''; c.trashEntryId = 't1'; cls.add('wsoff'); cls.add('trashon'); open('', ''); assert.equal(cls.has('ws'), true) // same for a trash peek
+  c.trashEntryId = ''; open('', ''); assert.equal(cls.has('ws'), false); assert.equal(cls.has('trashon'), true) // home unloads it, the trash panel stays
+  cls.delete('trashon')
   cls.delete('noside'); cls.delete('wsoff'); open('d1', 'p'); c.mobile = true; c.sync(); assert.equal(cls.has('noside'), true) // phones: no panel and the drawer stays shut
 })
 
