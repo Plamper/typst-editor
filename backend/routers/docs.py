@@ -398,26 +398,39 @@ def get_trash_entry(entry_id: str, req: Request, user: str = Depends(deps.me)) -
             "SELECT t.id, t.kind, t.name, t.project_id, t.folder, t.content, p.title AS project_title "
             "FROM trash_entries t LEFT JOIN projects p ON p.id=t.project_id "
             "WHERE t.id=? AND t.owner=?", (entry_id, user)).fetchone()
+        if row:
+            raw = bytes(row["content"] or b"")
+            try:
+                text, binary = raw.decode("utf-8"), False
+            except UnicodeDecodeError:
+                text, binary = "", True
+            return {
+                "id": row["id"],
+                "kind": row["kind"],
+                "name": row["name"],
+                "project_id": row["project_id"] or "",
+                "project_title": row["project_title"] or "",
+                "folder": row["folder"] or "",
+                "content": text,
+                "binary": binary,
+            }
+        doc = con.execute(
+            "SELECT d.id, d.title, d.project_id, d.folder, d.content, p.title AS project_title "
+            "FROM docs d LEFT JOIN projects p ON p.id=d.project_id "
+            "WHERE d.id=? AND d.owner=? AND d.trashed=1", (entry_id, user)).fetchone()
     finally:
         con.close()
-    if not row:
+    if not doc:
         raise HTTPException(404, "Trash entry gone")
-    raw = bytes(row["content"] or b"")
-    try:
-        text = raw.decode("utf-8")
-        binary = False
-    except UnicodeDecodeError:
-        text = ""
-        binary = True
     return {
-        "id": row["id"],
-        "kind": row["kind"],
-        "name": row["name"],
-        "project_id": row["project_id"] or "",
-        "project_title": row["project_title"] or "",
-        "folder": row["folder"] or "",
-        "content": text,
-        "binary": binary,
+        "id": doc["id"],
+        "kind": "document",
+        "name": doc["title"],
+        "project_id": doc["project_id"] or "",
+        "project_title": doc["project_title"] or "",
+        "folder": doc["folder"] or "",
+        "content": doc["content"] or "",
+        "binary": False,
     }
 
 

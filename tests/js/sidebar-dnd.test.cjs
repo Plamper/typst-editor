@@ -126,7 +126,7 @@ test('failed draft flush blocks dragging an open document into trash', async () 
 })
 test('restoration refreshes the source project before moving to the target folder', async () => {
   const calls = [], target = { id: 'target' }, original = { id: 'original' }
-  const c = context({ docId: '', openedTrashed: false, lastOwn: [], projects: [], api: async (...args) => calls.push(args),
+  const c = context({ docId: '', trashEntryId: '', openN: 0, openedTrashed: false, lastOwn: [], projects: [], api: async (...args) => calls.push(args),
     sidebar: async () => { c.lastOwn = [{ id: 'd', title: 'Restored', folder: 'a/b', project_id: 'original' }]; c.projects = [original] },
     transferProjectEntry: async (...args) => calls.push(args) })
   await c.restoreSidebarDocument({ entry: { doc_id: 'd' } }, target)

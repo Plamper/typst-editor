@@ -264,3 +264,27 @@ def test_file_restore_with_stale_checkpoint_does_not_deadlock(c):
     assert not t.is_alive(), "trash restore deadlocked on its own files lock"
     assert out["r"].status_code == 200, out["r"].text
     assert c.get(f"/api/projects/{pid}/files/pic.png").content == b"png"
+
+
+def test_trash_preview_reads_trashed_doc_and_module_owner_only(c):
+    register_user(c, "bob")
+    register_user(c, "alice")
+    did = c.post("/api/docs/create", json={"title": "Trashed Doc", "content": "= Secret"}).json()["id"]
+    assert c.delete(f"/api/docs/{did}").json()["trashed"] is True
+    assert c.get(f"/api/docs/{did}").status_code == 410  # normal doc route stays 410
+
+    r_doc = c.get(f"/api/trash/{did}")
+    assert r_doc.status_code == 200
+    assert r_doc.json()["kind"] == "document"
+    assert r_doc.json()["content"] == "= Secret"
+
+    assert c.post("/api/templates", json={"name": "m.typ", "content": "#let a = 1"}).status_code == 200
+    trash_id = c.delete("/api/templates/m.typ").json()["trash_id"]
+    r_mod = c.get(f"/api/trash/{trash_id}")
+    assert r_mod.status_code == 200
+    assert r_mod.json()["kind"] == "personal"
+    assert r_mod.json()["content"] == "#let a = 1"
+
+    login(c, "bob")
+    assert c.get(f"/api/trash/{did}").status_code == 404
+    assert c.get(f"/api/trash/{trash_id}").status_code == 404

@@ -482,22 +482,23 @@ function paintTrash(trash) { // click peeks in (trash view), restore, delete per
   reanchorSideMenu()
   trash.forEach(x => {
     const isEntry = x.kind === 'personal' || x.kind === 'file'
-    const isCur = isEntry ? x.id === trashEntryId : (x.id === docId && !activeFile)
+    const isCur = x.id === trashEntryId || (!isEntry && x.id === docId && !activeFile)
     const div = el('div', 'doc' + (isCur ? ' cur' : ''))
     div.setAttribute('role', 'button')
     div.appendChild(el('span', 't', x.title))
     const restoreHint = t('docs.trashRestoreTo', { dest: trashRestoreDest(x) })
     div.title = x.title + t('docs.trashViewSuffix') + ' · ' + restoreHint
     sidebarDrag(div, { trashed: true, trashId: isEntry ? x.id : '', project: x.project_id || '', entry: { kind: x.kind || 'document', doc_id: x.doc_id || x.id, name: x.title } }, 'move')
-    const openTrash = () => isEntry ? openTrashEntry(x) : openDoc(x.id)
+    const openTrash = () => openTrashEntry(x)
     div.onclick = openTrash; kb(div, openTrash)
     const back = icoBtn('mini', ICO_UNDO); back.title = restoreHint; back.setAttribute('aria-label', restoreHint)
     back.onclick = e => {
       e.stopPropagation()
+      const epoch = openN
       api('POST', trashEntryUrl(x) + '/restore').then(() => {
-        if (isEntry && x.id === trashEntryId) closeView()
+        if (epoch === openN && x.id === trashEntryId) isEntry ? closeView() : openDoc(x.id)
         sidebar()
-        if (!isEntry && x.id === docId) openDoc(x.id)
+        if (epoch === openN && !isEntry && x.id === docId) openDoc(x.id)
       }).catch(e => toast(e.message))
     }
     const kill = icoBtn('mini', ICO_X); kill.title = t('docs.delPermBtn'); kill.setAttribute('aria-label', kill.title)
@@ -822,14 +823,14 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   $('cBadge').style.display = 'none'
   const eb = $('eBadge'); if (eb) eb.style.display = 'none'
 }
-async function openTrashEntry(entry) { // read-only peek for trashed modules/files, like openTpl
+async function openTrashEntry(entry) { // read-only peek for trashed docs, modules, and project files
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return
   const n = ++openN
   if (!(await flushTpl())) return
   if (n !== openN || !await flushTab(true) || n !== openN) return
   let data
   try { data = await api('GET', '/api/trash/' + encodeURIComponent(entry.id)) } catch (e) { toast(e.message); return }
-  if (n !== openN) return
+  if (n !== openN || tplDirty || tabDirty) return // stale or unsaved edits while loading
   autoCloseDrawer()
   leaveDoc()
   docId = ''; tplName = ''; trashEntryId = entry.id; docRole = ''; window.__docSynced = true
@@ -837,9 +838,16 @@ async function openTrashEntry(entry) { // read-only peek for trashed modules/fil
   setView('split')
   $('title').textContent = data.name || entry.title; $('title').classList.remove('is-empty')
   $('tools').style.display = 'none'; $('pvTools').style.display = 'none'
+  const isEntry = entry.kind === 'personal' || entry.kind === 'file'
   const restoreHint = t('docs.trashRestoreTo', { dest: trashRestoreDest(entry) })
   $('role').textContent = t('docs.trashBadge'); $('role').style.cursor = 'pointer'; $('role').title = restoreHint
-  $('role').onclick = () => api('POST', trashEntryUrl(entry) + '/restore').then(() => { closeView(); sidebar() }).catch(e => toast(e.message))
+  $('role').onclick = () => {
+    const epoch = openN
+    api('POST', trashEntryUrl(entry) + '/restore').then(() => {
+      if (epoch === openN && trashEntryId === entry.id) isEntry ? closeView() : openDoc(entry.id)
+      sidebar()
+    }).catch(e => toast(e.message))
+  }
   $('roBanner').style.display = ''; $('renBtn').style.display = 'none'
   $('viewSeg').style.display = 'none'; $('cNew').style.display = 'none'
   $('shareBtn').style.display = 'none'; $('imgBtn').style.display = 'none'; $('mediaBtn').style.display = 'none'
@@ -854,7 +862,7 @@ async function openTrashEntry(entry) { // read-only peek for trashed modules/fil
   $('preview').innerHTML = '<p class="empty">' + (data.binary ? t('docs.trashBinary') : t('templates.previewNa')) + '</p>'
   $('save').style.display = 'none'
   for (const s of ['wsDot', 'wsTxt']) $(s).style.display = 'none'
-  paintTrash(lastTrash)
+  syncWs(); paintTrash(lastTrash)
 }
 async function openTpl(name) {
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return

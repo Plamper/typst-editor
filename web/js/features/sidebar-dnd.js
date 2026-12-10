@@ -105,9 +105,10 @@ async function trashSidebarDocument(document) {
   await sidebar()
 }
 async function restoreSidebarDocument(data, target = null, modules = false) {
-  const document = data.entry.doc_id
+  const document = data.entry.doc_id, epoch = openN
   const result = await api('POST', data.trashId ? '/api/trash/' + data.trashId + '/restore' : '/api/docs/' + document + '/restore', {})
   if (data.trashId) {
+    if (epoch === openN && trashEntryId === data.trashId) closeView()
     await loadTpl(); await sidebar()
     if (target && result.kind === 'personal') return pullLibrary({ source_scope: 'personal', source: result.name }, { scope: 'project', project_id: target.id })
     if (modules && result.kind === 'file') return copyFileToPersonal(result.project_id, result.name)
@@ -127,7 +128,7 @@ async function restoreSidebarDocument(data, target = null, modules = false) {
       await transferProjectEntry(source, { kind: 'document', doc_id: document, name: restored.title, folder: restored.folder || '' }, true, target, true)
     }
   }
-  if (docId === document && openedTrashed) await openDoc(document)
+  if (epoch === openN && (trashEntryId === document || (docId === document && openedTrashed))) await openDoc(document)
 }
 async function uploadModuleFiles(files) {
   try {
