@@ -431,6 +431,7 @@ async function openProject(p) { // a project opens with its last edited document
   const at = d => String([...lastOwn, ...lastShared].find(x => x.id === d.id)?.updated_at || '')
   const d = [...projectEntries(p).documents].sort((a, b) => at(b).localeCompare(at(a)))[0]
   if (d) return openDoc(d.id)
+  if (window.changeSession && typeof endChangeSession === 'function' && !await endChangeSession()) return
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return
   if (!(await flushTpl()) || !(await flushTab(true))) return
   closeView()

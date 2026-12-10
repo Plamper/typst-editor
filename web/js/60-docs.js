@@ -721,17 +721,12 @@ function resRow(tpl) { // click opens in editor, drag copies into a project
   searchHitBadge(div, 't:' + tpl.name)
   return div
 }
-function paintKind(boxId, kind, emptyKey) { // one resource section (.typ/.bib/.csv) from the shared myTpl shelf
-  const box = $(boxId); if (!box) return
-  box.replaceChildren()
-  resOf(kind).forEach(t => box.appendChild(resRow(t)))
-  if (!box.hasChildNodes()) box.appendChild(el('div', 'empty', t(emptyKey))) // create via + in header
-}
-function paintTpls() { // templates + libraries + tables sections: click opens in editor
+function paintTpls() { // personal modules: click opens in editor
   if (sidebarRenaming()) return
-  paintKind('tpls', 'resource', 'templates.noTpls', 'tpl:')
-  paintKind('libs', 'library', 'templates.noLibs', 'lib:')
-  paintKind('tbls', 'table', 'templates.noTbls', 'tbl:')
+  const box = $('tpls'); if (!box) return
+  box.replaceChildren()
+  resOf('resource').forEach(t => box.appendChild(resRow(t)))
+  if (!box.hasChildNodes()) box.appendChild(el('div', 'empty', t('templates.noTpls'))) // create via + in header
   reanchorSideMenu()
 }
 let tplName = '' // resource in editor (no doc): preview n/a, no read mode
@@ -824,6 +819,7 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   const eb = $('eBadge'); if (eb) eb.style.display = 'none'
 }
 async function openTrashEntry(entry) { // read-only peek for trashed docs, modules, and project files
+  if (window.changeSession && typeof endChangeSession === 'function' && !await endChangeSession()) return
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return
   const n = ++openN
   if (!(await flushTpl())) return
