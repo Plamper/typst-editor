@@ -9,7 +9,7 @@ pv2 (stale switch): a render queued for the doc must not replace the template
 pv3 (long doc): 30 pages render virtualized; a re-render keeps the deep scroll
     anchor; cursor follow reaches the first/last page through the text index.
 """
-from helpers import create_doc, doc_project, open_private_copy, put_file, register, type_source
+from helpers import create_doc, doc_project, full_sidebar, open_private_copy, put_file, register, type_source
 from playwright.sync_api import expect
 
 PREVIEW_TIMEOUT = 60_000
@@ -68,6 +68,7 @@ def test_pv2_pending_render_does_not_replace_template_view(page):
     expect(page.locator("#preview")).to_contain_text(
         "Edit this file here; preview it in a document that uses it."
     )
+    full_sidebar(page)
     page.locator("#nav .fhd.project b", has_text="OV stale doc").first.click()
     expect(page.locator("#title")).to_have_text("OV stale doc")
     expect(page.locator("#preview .pvPage[data-done] canvas").first).to_be_visible(

@@ -59,6 +59,7 @@ def test_word_count_follows_tab_and_document_switches(page):
 
     open_private_copy(page, 'Word count template.typ')
     expect(page.locator('#pos')).to_contain_text('5 words')  # template text is a normal buffer too
+    full_sidebar(page)
     page.locator('#nav .fhd.project b').filter(has_text=re.compile(r'^Word count doc$')).click()
     expect(page.locator('#title')).to_have_text('Word count doc')
     expect(page.locator('#pos')).to_contain_text('5 words')
