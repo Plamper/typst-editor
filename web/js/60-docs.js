@@ -367,7 +367,7 @@ let wsShown = '', wsAt = '', lastSideView = 'all' // project panel: the project 
 function syncWs() { // an open project gets its own panel: the slot shows either the open project, all projects, or nothing (rail only)
   const b = document.body.classList
   const mobile = matchMedia('(max-width:720px)').matches // phones keep the drawer with the full tree
-  const p = !mobile && docId && projects.some(x => x.id === docProject) ? docProject : ''
+  const p = !mobile && docProject && projects.some(x => x.id === docProject) ? docProject : ''
   const at = p && p + '/' + docId + '/' + activeFile
   const sub = b.contains('modon') ? 'modules' : b.contains('trashon') ? 'trash' : ''
   if (at !== wsAt) {

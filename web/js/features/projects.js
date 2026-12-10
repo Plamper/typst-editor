@@ -419,19 +419,23 @@ function paintProjects(box, shared, only = '') { // only: the project panel, one
     }
     if (!searching) revealActiveFolder(p, tree)
     paintDir('', 0)
-    if (only && searching && !group.hasChildNodes()) group.appendChild(el('div', 'empty', t('docs.noHits')))
+    if (only && !group.hasChildNodes()) group.appendChild(el('div', 'empty', searching ? t('docs.noHits') : t('docs.noDocs')))
   })
   if (box.querySelector('.sel')) paintSideSel() // a selected run only joins once all its rows are painted (no mark before boot ends)
 }
 const projectFolded = id => id !== wsShown && !shut.has('open:' + id) // the project panel always shows its own project
 function revealProject(id) { if (projectFolded(id)) shut.add('open:' + id) }
 const lastEdited = id => [...lastOwn, ...lastShared].reduce((m, x) => x.project_id === id && String(x.updated_at || '') > m ? String(x.updated_at) : m, '')
-function openProject(p) { // a project opens with its last edited document
-  if (p.id === docProject && docId) return setSide(false) // already open: back to its panel
+async function openProject(p) { // a project opens with its last edited document, or empty in its panel
+  if (p.id === docProject && (docId || !projectEntries(p).documents.length)) return setSide(false) // already open: back to its panel
   const at = d => String([...lastOwn, ...lastShared].find(x => x.id === d.id)?.updated_at || '')
   const d = [...projectEntries(p).documents].sort((a, b) => at(b).localeCompare(at(a)))[0]
   if (d) return openDoc(d.id)
-  shut.add('open:' + p.id); saveShut(); setSide(true) // nothing to open: show it unfolded in the full list
+  if (window.suggestionDraft && !await leaveSuggestionDraft()) return
+  if (!(await flushTpl()) || !(await flushTab(true))) return
+  closeView()
+  docProject = p.id
+  setSide(false, true)
 }
 async function newProjectDoc(id, folder = '') {
   const choice = await askNewDoc()

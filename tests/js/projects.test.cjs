@@ -369,7 +369,8 @@ test('opening a project swaps the full sidebar for its panel, going home brings 
   cls.delete('noside'); open('d2', 'p'); assert.equal(c.shown(), 'p') // opened from the full list: back to the panel
   cls.delete('noside'); c.searching = true; open('d3', 'q'); assert.equal(cls.has('noside'), false) // a search keeps its hits in view
   c.searching = false; open('', ''); assert.equal(cls.has('noside'), false); assert.equal(cls.has('ws'), false); assert.deepEqual(cleared.slice(-2), ['wsHead', 'wsFiles'])
-  cls.add('noside'); open('d1', 'p'); assert.equal(c.shown(), ''); open('', ''); assert.equal(cls.has('noside'), true) // a sidebar folded before stays folded
+  open('', 'q'); assert.equal(cls.has('ws'), true); assert.equal(c.shown(), 'q') // empty project (no doc yet) still opens its panel
+  open('', ''); cls.add('noside'); open('d1', 'p'); assert.equal(c.shown(), ''); open('', ''); assert.equal(cls.has('noside'), true) // a sidebar folded before stays folded
   cls.delete('noside'); cls.delete('wsoff'); open('d1', 'p'); c.mobile = true; c.sync(); assert.equal(cls.has('noside'), true) // phones: no panel and the drawer stays shut
 })
 
