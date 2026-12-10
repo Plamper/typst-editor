@@ -33,6 +33,11 @@
   padding: 4px 8px; border: 0; border-radius: var(--r-xs); background: transparent; box-shadow: none;
   color: var(--text); text-align: left; font: 450 13px/1.35 var(--ui); cursor: pointer;
 }
+#pickPop .pkRow.with-ico { flex-direction: row; align-items: center; gap: 7px; }
+#pickPop .pkIco { display: inline-flex; flex: none; width: 14px; height: 14px; align-items: center; justify-content: center; color: var(--faint); }
+#pickPop .pkIco svg { width: 14px; height: 14px; }
+#pickPop .pkRow:hover .pkIco, #pickPop .pkRow:focus-visible .pkIco { color: var(--sub); }
+#pickPop .pkTxt { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1; }
 #pickPop .pkRow:hover, #pickPop .pkRow:focus-visible { background: var(--hover); outline: none; }
 #pickPop .pkRow:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 #pickPop .pkRow:active { background: var(--press); }

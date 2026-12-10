@@ -25,6 +25,7 @@ body:not(.noside) .sbRail [data-rail="docs"],
 body.wson .sbRail [data-rail="ws"],
 body.modon .sbRail [data-rail="modules"],
 body.trashon .sbRail [data-rail="trash"] { background: var(--press); color: var(--text); }
+body:not(.ws) .sbRail [data-rail="ws"] { opacity: .4; }
 .sbRail .avBtn { width: 28px; height: 28px; margin-top: 4px; border-radius: 50%; color: #fff !important; font: 700 9.5px/1 var(--ui); letter-spacing: -.02em; }
 .sbRail .avBtn:hover { filter: brightness(1.08); background-color: inherit; }
 
@@ -87,12 +88,6 @@ body.noside:not(.wson, .modon, .trashon) :is(.sbPanel, #wsSide, .sbSub) { transi
 #wsSplit::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--acc); opacity: 0; transition: opacity .12s ease; }
 #wsSplit:hover::after, #wsSplit.drag::after, #wsSplit:focus-visible::after { opacity: 1; }
 #wsSplit:focus-visible { outline: none; }
-#wsNone { display: none; padding: 18px 8px; text-align: center; }
-#wsNone > span { display: block; }
-#wsNone a { color: var(--acc); text-decoration: none; }
-#wsNone a:hover { text-decoration: underline; }
-body.wsnone #wsSide > :not(#wsNone) { display: none; }
-body.wsnone #wsNone { display: block; }
 aside .sideSearch { display: flex; align-items: center; gap: 6px; }
 aside .qBox { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
 aside .qBox .qIco { position: absolute; left: 10px; color: var(--faint); pointer-events: none; }

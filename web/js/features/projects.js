@@ -1,4 +1,12 @@
 // Projects own documents and one file tree (every other file at a project path).
+function projectIcon(p) {
+  return p.role !== 'owner'
+    ? svgI('<circle cx="5.8" cy="5.5" r="2.2"/><path d="M1.8 13c.3-2 1.8-3.2 4-3.2s3.7 1.2 4 3.2"/><circle cx="11.4" cy="6.2" r="1.6"/><path d="M11.4 9.8c1.3.2 2.3 1.1 2.5 2.7"/>')
+    : svgI('<path d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.8l1.4 1.5h4.8a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/>')
+}
+function projectPickOpt(p) {
+  return [p.title, '', projectIcon(p), p.role !== 'owner' && p.owner ? `${p.title} (${p.owner})` : '']
+}
 function projectEditable(p) { return p.can_edit_library ?? ['owner', 'editor'].includes(p.role) }
 function canStageProjectDelete(project) {
   const s = window.changeSession
@@ -267,7 +275,6 @@ function paintProjects(box, shared, only = '') { // only: the project panel, one
       opening ? shut.add('open:' + p.id) : shut.delete('open:' + p.id); saveShut(); paintOwn(); paintShared(lastShared)
     }
     if (only) {
-      const sharedIcon = svgI('<circle cx="5.8" cy="5.5" r="2.2"/><path d="M1.8 13c.3-2 1.8-3.2 4-3.2s3.7 1.2 4 3.2"/><circle cx="11.4" cy="6.2" r="1.6"/><path d="M11.4 9.8c1.3.2 2.3 1.1 2.5 2.7"/>')
       const pick = icoBtn('wsPick', svgI('<path d="M4.5 6.5L8 10l3.5-3.5"/>')); pick.title = t('shell.wsSwitch'); pick.setAttribute('aria-label', pick.title)
       pick.setAttribute('aria-haspopup', 'menu'); pick.setAttribute('aria-expanded', 'false')
       pick.dataset.sideMenu = ''; pick.dataset.menuCapped = '' // ui-layer opens it below the button: a few rows high, fading while more follow
@@ -275,7 +282,7 @@ function paintProjects(box, shared, only = '') { // only: the project panel, one
         .sort((a, b) => lastEdited(b.id).localeCompare(lastEdited(a.id)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
         .map(x => ({
           label: x.title,
-          icon: x.role !== 'owner' ? sharedIcon : '',
+          icon: projectIcon(x),
           title: x.role !== 'owner' && x.owner ? `${x.title} (${x.owner})` : undefined,
           run: () => openProject(x),
         }))
@@ -493,7 +500,7 @@ async function pullLibrary(source, target, targetFolder = '') {
 
 async function pullPersonalResource(name, anchor) {
   const targets = projects.filter(projectEditable)
-  const i = await pickPop(t('projects.pullProject'), targets.map(p => [p.title, '']), anchor || $('tplH'), { empty: t('projects.noOtherProject') })
+  const i = await pickPop(t('projects.pullProject'), targets.map(projectPickOpt), anchor || $('tplH'), { empty: t('projects.noOtherProject') })
   if (i == null || i < 0 || !targets[i]) return
   const folder = myTpl.find(r => r.name === name)?.folder || ''
   return pullLibrary({ source_scope: 'personal', source: name }, { scope: 'project', project_id: targets[i].id }, folder)
@@ -533,7 +540,7 @@ async function uploadProjectFiles(p, files, folder = '') {
 }
 async function uploadToProject(files) {
   const choices = projects.filter(projectEditable).slice().sort((a, b) => Number(b.id === docProject) - Number(a.id === docProject))
-  const i = await pickPop(t('files.uploadTarget'), [...choices.map(p => [p.title, '']), [t('projects.new'), '']], $('upDoc'))
+  const i = await pickPop(t('files.uploadTarget'), [...choices.map(projectPickOpt), [t('projects.new'), '']], $('upDoc'))
   if (i == null || i < 0) return
   let project = choices[i]
   if (!project) {
@@ -859,7 +866,7 @@ async function pickProjectAndFolder(targets, head, reserve = 0, anchor = null) {
   const pos = typeof window !== 'undefined' && window.__menuPopOrigin && Date.now() - window.__menuPopOrigin.at < 2000
     ? { left: window.__menuPopOrigin.left, top: window.__menuPopOrigin.top, anchorLeft: window.__menuPopOrigin.anchorLeft } : null
   while (true) {
-    const i = await pickPop(head, targets.map(x => [x.title, '']), anchor, pos ? { pos, keepMenu: true } : { keepMenu: true })
+    const i = await pickPop(head, targets.map(projectPickOpt), anchor, pos ? { pos, keepMenu: true } : { keepMenu: true })
     if (i == null || i < 0 || !targets[i]) return null
     let target
     try { target = await api('GET', `/api/projects/${targets[i].id}`) } catch (e) { toast(e.message); if (window.closeMenu) window.closeMenu(false); return null }
@@ -1110,7 +1117,7 @@ async function transferProjectEntry(p, entry, move, selectedTarget, direct = fal
   let target = selectedTarget
   if (!target) {
     const targets = projects.filter(projectEditable)
-    const i = await pickPop(t(move ? 'menu.moveTo' : 'menu.copyTo'), targets.map(x => [x.title, '']), entryAnchor(p, entry), { empty: t('projects.noOtherProject') })
+    const i = await pickPop(t(move ? 'menu.moveTo' : 'menu.copyTo'), targets.map(projectPickOpt), entryAnchor(p, entry), { empty: t('projects.noOtherProject') })
     if (i == null || !targets[i]) return
     target = targets[i]
   }

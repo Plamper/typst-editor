@@ -34,9 +34,14 @@ def list_docs(req: Request, user: str = Depends(deps.me)) -> dict:
             "LEFT JOIN shares s ON s.doc_id=d.id AND s.username=? "
             "LEFT JOIN project_members m ON m.project_id=d.project_id AND m.username=? "
             "WHERE (s.username IS NOT NULL OR m.username IS NOT NULL) AND d.owner<>? AND d.trashed=0 ORDER BY d.updated_at DESC", (user,user,user)).fetchall()
-        trash = con.execute("SELECT id, title, updated_at FROM docs WHERE owner=? AND trashed=1 "
-                            "ORDER BY updated_at DESC", (user,)).fetchall()
-        trash_items = con.execute("SELECT id,name AS title,created_at AS updated_at,kind,project_id,doc_id FROM trash_entries WHERE owner=? ORDER BY created_at DESC", (user,)).fetchall()
+        trash = con.execute(
+            "SELECT d.id, d.title, d.updated_at, d.project_id, d.folder, p.title AS project_title "
+            "FROM docs d LEFT JOIN projects p ON p.id=d.project_id "
+            "WHERE d.owner=? AND d.trashed=1 ORDER BY d.updated_at DESC", (user,)).fetchall()
+        trash_items = con.execute(
+            "SELECT t.id, t.name AS title, t.created_at AS updated_at, t.kind, t.project_id, t.doc_id, t.folder, p.title AS project_title "
+            "FROM trash_entries t LEFT JOIN projects p ON p.id=t.project_id "
+            "WHERE t.owner=? ORDER BY t.created_at DESC", (user,)).fetchall()
         return {"own": [dict(r) for r in own],
                 "shared": [dict(r) for r in shared],
                 "trash": [dict(r) for r in trash] + [dict(r) for r in trash_items]}
@@ -382,6 +387,38 @@ def search_content(req: Request, q: str = "", user: str = Depends(deps.me)) -> d
     finally:
         con.close()
     return {"entries": entries}
+
+
+@router.get("/api/trash/{entry_id}")
+def get_trash_entry(entry_id: str, req: Request, user: str = Depends(deps.me)) -> dict:
+    deps.limited(req, "files_list")
+    con = db.connect()
+    try:
+        row = con.execute(
+            "SELECT t.id, t.kind, t.name, t.project_id, t.folder, t.content, p.title AS project_title "
+            "FROM trash_entries t LEFT JOIN projects p ON p.id=t.project_id "
+            "WHERE t.id=? AND t.owner=?", (entry_id, user)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        raise HTTPException(404, "Trash entry gone")
+    raw = bytes(row["content"] or b"")
+    try:
+        text = raw.decode("utf-8")
+        binary = False
+    except UnicodeDecodeError:
+        text = ""
+        binary = True
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "name": row["name"],
+        "project_id": row["project_id"] or "",
+        "project_title": row["project_title"] or "",
+        "folder": row["folder"] or "",
+        "content": text,
+        "binary": binary,
+    }
 
 
 @router.post("/api/trash/{entry_id}/restore")

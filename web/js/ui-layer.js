@@ -357,8 +357,8 @@
     var c = document.createElement('span'); c.className = 'chk'; c.setAttribute('aria-hidden', 'true'); c.textContent = d.checked ? '\u2713' : ''
     var l = document.createElement('span'); l.className = 'lb'; l.textContent = d.label
     if (d.checked !== undefined) b.appendChild(c)
-    b.appendChild(l)
     if (d.icon) { var ic = document.createElement('span'); ic.className = 'mIco'; ic.innerHTML = d.icon; ic.setAttribute('aria-hidden', 'true'); b.appendChild(ic) }
+    b.appendChild(l)
     if (d.kbd) { var k = document.createElement('span'); k.className = 'kbd'; k.textContent = d.kbd; b.appendChild(k) }
     if (d.ext) { var x = document.createElement('span'); x.className = 'ext'; x.innerHTML = EXT_ICON; b.appendChild(x) } // link leaves Typst
     var hasSub = !!(d.submenu && (typeof d.submenu === 'function' || d.submenu.length))
@@ -591,7 +591,7 @@
   var RAIL = {
     toggle: function () { click('navToggle') },
     ws: function () {
-      if (!body.classList.contains('ws')) body.classList.add('wsnone') // no open project: the panel points to all projects
+      if (!body.classList.contains('ws')) { if (window.toast) window.toast(t('shell.wsNone')); return }
       window.setSide(false, true)
     },
     docs: function () { section('ownH') },

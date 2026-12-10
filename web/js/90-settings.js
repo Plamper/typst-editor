@@ -641,10 +641,10 @@ $('split').addEventListener('pointerdown', e => {
   $('split').dispatchEvent(new MouseEvent('mousedown', { clientX: e.clientX }))
 })
 function setSide(main, ws = true, sub = '') { // main: all projects; sub: 'modules'/'trash'; otherwise open project (ws) or rail only
+  if (typeof closePickPop === 'function') closePickPop()
   const b = document.body.classList
   b.toggle('noside', !main); b.toggle('wsoff', !ws || !!sub)
   b.toggle('modon', !main && sub === 'modules'); b.toggle('trashon', !main && sub === 'trash')
-  if (main || sub) b.remove('wsnone')
   updScrim(); paintOwn(); paintShared(lastShared); announceSearch() // syncWs sets aria-pressed/expanded on navToggle
   if (main && matchMedia('(max-width:720px)').matches) { // drawer opened: focus first control
     const f = $('side').querySelector('input,button')

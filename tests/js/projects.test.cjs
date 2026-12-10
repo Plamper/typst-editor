@@ -329,7 +329,7 @@ test('empty trash sends one bulk request for twelve entries and never opens a do
     openDoc: () => assert.fail('deletion must not open a document'), toast: message => assert.fail(message),
     api: async (method, url) => { writes.push([method, url]); return { documents: [] } } })
   const docs = readFileSync('web/js/60-docs.js', 'utf8')
-  vm.runInContext(docs.slice(docs.indexOf('function paintTrash('), docs.indexOf("$('q').oninput")), c)
+  vm.runInContext(docs.slice(docs.indexOf('let trashEntryId ='), docs.indexOf("$('q').oninput")), c)
   c.paintTrash(Array.from({ length: 12 }, (_, i) => ({ id: 'trash' + i, title: 'Old ' + i })))
   await nodes.get('trashH').children[1].sideMenuItems()[0].run()
   assert.deepEqual(writes, [['DELETE', '/api/trash']])
@@ -388,7 +388,8 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
   const cls = new Set(['ws'])
   const c = vm.createContext({
     body: { classList: { contains: k => cls.has(k), add: k => cls.add(k) } },
-    window: { setSide: (m, w, s) => calls.push(['setSide', m, w, s]), goHome: () => calls.push(['home']) },
+    window: { setSide: (m, w, s) => calls.push(['setSide', m, w, s]), goHome: () => calls.push(['home']), toast: m => calls.push(['toast', m]) },
+    t: k => k,
     click: id => calls.push(['click', id]),
     section: id => calls.push(['section', id]),
     expand: () => calls.push(['expand']),
@@ -405,14 +406,15 @@ test('rail view buttons open/switch without collapsing; only toggle collapses an
   c.RAIL.modules(); assert.deepEqual(calls.pop(), ['setSide', false, false, 'modules'])
   c.RAIL.trash(); assert.deepEqual(calls.pop(), ['setSide', false, false, 'trash'])
   c.RAIL.home(); assert.deepEqual(calls.pop(), ['home'])
-  cls.delete('ws'); c.RAIL.ws(); assert.equal(cls.has('wsnone'), true); assert.deepEqual(calls.pop(), ['setSide', false, true, undefined]) // on home: ws button opens the empty project panel
+  cls.delete('ws'); c.RAIL.ws(); assert.deepEqual(calls.pop(), ['toast', 'shell.wsNone']) // on home: ws button shows a message instead of opening an empty panel
 })
 
-test('project switcher marks shared projects with an icon and leaves own projects plain', () => {
+test('project switcher gives own and shared projects distinct icons', () => {
   const src = readFileSync('web/js/features/projects.js', 'utf8')
-  const start = src.indexOf('const sharedIcon =')
+  const helper = src.slice(src.indexOf('function projectIcon'), src.indexOf('function projectEditable'))
+  const start = src.indexOf('const pick = icoBtn(\'wsPick\'')
   const end = src.indexOf('const name = el(\'span\', \'wsName\')')
-  const snippet = src.slice(start, end)
+  const snippet = helper + '\n' + src.slice(start, end)
   const p = { id: 'p1', title: 'Current', role: 'owner' }
   const projects = [
     p,
@@ -432,9 +434,10 @@ test('project switcher marks shared projects with an icon and leaves own project
   const items = pick.sideMenuItems()
   assert.equal(items.length, 2)
   assert.equal(items[0].label, 'Own B')
-  assert.equal(items[0].icon, '')
+  assert.match(items[0].icon, /^<svg>/)
   assert.equal(items[1].label, 'Shared C')
   assert.match(items[1].icon, /^<svg>/)
+  assert.notEqual(items[0].icon, items[1].icon)
   assert.equal(items[1].title, 'Shared C (alice)')
 })
 

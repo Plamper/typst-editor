@@ -371,17 +371,16 @@ function syncWs() { // an open project gets its own panel: the slot shows either
   const at = p && p + '/' + docId + '/' + activeFile
   const sub = b.contains('modon') ? 'modules' : b.contains('trashon') ? 'trash' : ''
   if (at !== wsAt) {
-    if (p && !wsAt && b.contains('noside') && !b.contains('wsnone') && !sub) b.add('wsoff') // entered a project while sidebar was already closed: stay closed
+    if (p && !wsAt && b.contains('noside') && !sub) b.add('wsoff') // entered a project while sidebar was already closed: stay closed
     else if (p && !searchOn() && (!b.contains('noside') || sub)) { b.add('noside'); b.remove('wsoff'); b.remove('modon'); b.remove('trashon') } // opened from all projects / modules / trash: switch to project panel
     if (!p && wsAt && !mobile && !b.contains('wsoff')) b.remove('noside') // back home from an open project panel: show all projects again
     wsAt = at
   }
   const activeSub = !mobile && b.contains('noside') ? (b.contains('modon') ? 'modules' : b.contains('trashon') ? 'trash' : '') : ''
   wsShown = p && b.contains('noside') && !b.contains('wsoff') && !activeSub ? p : ''
-  const none = !p && !mobile && b.contains('wsnone') && b.contains('noside') && !b.contains('wsoff') && !activeSub // the rail's project icon without an open project: a pointer to all projects
-  b.toggle('ws', !!p); b.toggle('wson', !!wsShown || none); b.toggle('wsnone', none)
+  b.toggle('ws', !!p); b.toggle('wson', !!wsShown)
   if (!p) { $('wsHead').replaceChildren(); $('wsFiles').replaceChildren() }
-  const view = !b.contains('noside') ? 'all' : activeSub || (wsShown || none ? 'ws' : '')
+  const view = !b.contains('noside') ? 'all' : activeSub || (wsShown ? 'ws' : '')
   if (view) lastSideView = view
   $('navToggle').setAttribute('aria-pressed', String(!!view)); $('navToggle').setAttribute('aria-expanded', String(!!view))
   if (document.querySelector) {
@@ -445,6 +444,13 @@ function paintShared(list) { // one folder per person; one file = user/file like
   if (!box.hasChildNodes() && !searchPending()) box.appendChild(searching ? searchEmpty() : el('div', 'empty', t('docs.noShared')))
   reanchorSideMenu()
 }
+let trashEntryId = '' // trashed personal module or project file currently open read-only
+function trashRestoreDest(x) {
+  if (x.kind === 'personal') return x.folder ? t('docs.secFiles') + '/' + x.folder : t('docs.secFiles')
+  const base = x.project_title || t('docs.secDocs')
+  const sub = x.folder || (x.kind === 'file' && String(x.title || '').includes('/') ? x.title.slice(0, x.title.lastIndexOf('/')) : '')
+  return sub ? base + '/' + sub : base
+}
 function paintTrash(trash) { // click peeks in (trash view), restore, delete permanently
   const h = $('trashH')
   h.replaceChildren()
@@ -462,7 +468,7 @@ function paintTrash(trash) { // click peeks in (trash view), restore, delete per
   const emptyItem = async () => {
     if (!await ask(trash.length === 1 ? t('docs.emptyTrashConfirmOne') : t('docs.emptyTrashConfirmMany', { n: trash.length }), { noInput: true, ok: t('common.delete'), danger: true })) return
     const result = await api('DELETE', '/api/trash')
-    if (result.documents.includes(docId)) closeView()
+    if (result.documents.includes(docId) || trashEntryId) closeView()
     await sidebar()
   }
   const empty = icoBtn('mini', ICO_MORE) // trash actions live behind the three-dot like every other header
@@ -475,24 +481,31 @@ function paintTrash(trash) { // click peeks in (trash view), restore, delete per
   h.appendChild(empty)
   reanchorSideMenu()
   trash.forEach(x => {
-    const div = el('div', 'doc' + (x.id === docId && !activeFile ? ' cur' : ''))
+    const isEntry = x.kind === 'personal' || x.kind === 'file'
+    const isCur = isEntry ? x.id === trashEntryId : (x.id === docId && !activeFile)
+    const div = el('div', 'doc' + (isCur ? ' cur' : ''))
     div.setAttribute('role', 'button')
     div.appendChild(el('span', 't', x.title))
-    div.title = x.title + t('docs.trashViewSuffix')
-    const isEntry = x.kind === 'personal' || x.kind === 'file'
+    const restoreHint = t('docs.trashRestoreTo', { dest: trashRestoreDest(x) })
+    div.title = x.title + t('docs.trashViewSuffix') + ' · ' + restoreHint
     sidebarDrag(div, { trashed: true, trashId: isEntry ? x.id : '', project: x.project_id || '', entry: { kind: x.kind || 'document', doc_id: x.doc_id || x.id, name: x.title } }, 'move')
-    if (!isEntry) {
-      const openTrash = () => openDoc(x.id)
-      div.onclick = openTrash; kb(div, openTrash)
+    const openTrash = () => isEntry ? openTrashEntry(x) : openDoc(x.id)
+    div.onclick = openTrash; kb(div, openTrash)
+    const back = icoBtn('mini', ICO_UNDO); back.title = restoreHint; back.setAttribute('aria-label', restoreHint)
+    back.onclick = e => {
+      e.stopPropagation()
+      api('POST', trashEntryUrl(x) + '/restore').then(() => {
+        if (isEntry && x.id === trashEntryId) closeView()
+        sidebar()
+        if (!isEntry && x.id === docId) openDoc(x.id)
+      }).catch(e => toast(e.message))
     }
-    const back = icoBtn('mini', ICO_UNDO); back.title = t('docs.restore'); back.setAttribute('aria-label', back.title)
-    back.onclick = e => { e.stopPropagation(); api('POST', trashEntryUrl(x) + '/restore').then(() => { sidebar(); if (!isEntry && x.id === docId) openDoc(x.id) }).catch(e => toast(e.message)) }
     const kill = icoBtn('mini', ICO_X); kill.title = t('docs.delPermBtn'); kill.setAttribute('aria-label', kill.title)
     kill.onclick = async e => {
       e.stopPropagation()
       if (!await ask(t('docs.delPermConfirm', { title: x.title }), { noInput: true, ok: t('common.delete'), danger: true })) return
       try { await api('DELETE', trashEntryUrl(x)) } catch (err) { toast(err.message); return }
-      if (x.id === docId) closeView()
+      if (x.id === docId || x.id === trashEntryId) closeView()
       sidebar()
     }
     div.append(back, kill)
@@ -514,7 +527,6 @@ $('wsQ').onkeydown = e => {
   e.stopPropagation(); clearSearch(); $('wsQ').focus()
 }
 $('wsQClear').onclick = () => { clearSearch(); $('wsQ').focus() }
-$('wsNoneGo').onclick = e => { e.preventDefault(); setSide(true) }
 $('searchInContent').onclick = () => toggleSearchFilter('content')
 for (const id of ['qFilter', 'wsQFilter']) $(id).onclick = e => {
   e.stopPropagation()
@@ -774,6 +786,7 @@ async function resSync() { // SSE follow-up: fresh list first, open resource fol
   }
 }
 function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
+  trashEntryId = ''
   window.__docSynced = false
   setWelcome(false)
   clearTimeout(scrollT)
@@ -808,6 +821,40 @@ function leaveDoc() { // reset sync/peers/threads/media (openTpl/openDoc/del)
   clearPeerEdges()
   $('cBadge').style.display = 'none'
   const eb = $('eBadge'); if (eb) eb.style.display = 'none'
+}
+async function openTrashEntry(entry) { // read-only peek for trashed modules/files, like openTpl
+  if (window.suggestionDraft && !await leaveSuggestionDraft()) return
+  const n = ++openN
+  if (!(await flushTpl())) return
+  if (n !== openN || !await flushTab(true) || n !== openN) return
+  let data
+  try { data = await api('GET', '/api/trash/' + encodeURIComponent(entry.id)) } catch (e) { toast(e.message); return }
+  if (n !== openN) return
+  autoCloseDrawer()
+  leaveDoc()
+  docId = ''; tplName = ''; trashEntryId = entry.id; docRole = ''; window.__docSynced = true
+  hidePops()
+  setView('split')
+  $('title').textContent = data.name || entry.title; $('title').classList.remove('is-empty')
+  $('tools').style.display = 'none'; $('pvTools').style.display = 'none'
+  const restoreHint = t('docs.trashRestoreTo', { dest: trashRestoreDest(entry) })
+  $('role').textContent = t('docs.trashBadge'); $('role').style.cursor = 'pointer'; $('role').title = restoreHint
+  $('role').onclick = () => api('POST', trashEntryUrl(entry) + '/restore').then(() => { closeView(); sidebar() }).catch(e => toast(e.message))
+  $('roBanner').style.display = ''; $('renBtn').style.display = 'none'
+  $('viewSeg').style.display = 'none'; $('cNew').style.display = 'none'
+  $('shareBtn').style.display = 'none'; $('imgBtn').style.display = 'none'; $('mediaBtn').style.display = 'none'
+  $('del').style.display = 'none'; $('dlPdf').style.display = 'none'; $('dlPng').style.display = 'none'; $('dlSvg').style.display = 'none'; $('dlZip').style.display = 'none'
+  $('dlTyp').style.display = 'none'; $('tplBtn').style.display = 'none'
+  $('histBtn').style.display = 'none'; $('symBtn').style.display = 'none'; $('colWrap').hidden = true
+  paintSuggestionControls()
+  cm.dispatch({ effects: editableComp.reconfigure(editMode(false)) })
+  gutter()
+  setT(data.binary ? '' : data.content)
+  paintOutline()
+  $('preview').innerHTML = '<p class="empty">' + (data.binary ? t('docs.trashBinary') : t('templates.previewNa')) + '</p>'
+  $('save').style.display = 'none'
+  for (const s of ['wsDot', 'wsTxt']) $(s).style.display = 'none'
+  paintTrash(lastTrash)
 }
 async function openTpl(name) {
   if (window.suggestionDraft && !await leaveSuggestionDraft()) return

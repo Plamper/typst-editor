@@ -255,9 +255,17 @@ function pickPop(head, opts, anchor = null, o = {}) { // compact menu-style anch
     const list = el('div', 'pkList')
     if (!opts.length) list.appendChild(el('div', 'pkEmpty', o.empty || t('docs.noHits')))
     opts.forEach((opt, i) => {
-      const b = el('button', 'pkRow'); b.type = 'button'; b.setAttribute('role', 'menuitem')
-      b.appendChild(el('b', null, opt[0]))
-      if (opt[1]) b.appendChild(el('span', null, opt[1]))
+      const b = el('button', 'pkRow' + (opt[2] ? ' with-ico' : '')); b.type = 'button'; b.setAttribute('role', 'menuitem')
+      if (opt[2]) {
+        const ic = el('span', 'pkIco'); ic.innerHTML = opt[2]; ic.setAttribute('aria-hidden', 'true'); b.appendChild(ic)
+        const tx = el('span', 'pkTxt'); tx.appendChild(el('b', null, opt[0]))
+        if (opt[1]) tx.appendChild(el('span', null, opt[1]))
+        b.appendChild(tx)
+      } else {
+        b.appendChild(el('b', null, opt[0]))
+        if (opt[1]) b.appendChild(el('span', null, opt[1]))
+      }
+      if (opt[3]) b.title = opt[3]
       b.onclick = () => done(i)
       list.appendChild(b)
     })
@@ -288,12 +296,16 @@ function pickPop(head, opts, anchor = null, o = {}) { // compact menu-style anch
       if (e.key === 'ArrowDown') { e.preventDefault(); btns[(cur + 1 + btns.length) % btns.length].focus() }
       else if (e.key === 'ArrowUp') { e.preventDefault(); btns[(cur < 0 ? btns.length - 1 : (cur - 1 + btns.length) % btns.length)].focus() }
     }
+    const onBlur = () => done(-1)
+    const onVis = () => { if (document.hidden) done(-1) }
     let closed = false
     const done = (v, dropMenu = false) => {
       if (closed) return; closed = true
       pickPopClose = null
       document.removeEventListener('mousedown', onDown, true)
       document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVis)
       pop.remove()
       if (((v !== -1 && v !== 'back' && !o.keepMenu) || dropMenu) && window.closeMenu) window.closeMenu(false)
       if (v === -1 && prev && document.contains(prev)) try { prev.focus() } catch (e) {}
@@ -302,6 +314,8 @@ function pickPop(head, opts, anchor = null, o = {}) { // compact menu-style anch
     pickPopClose = done
     document.addEventListener('mousedown', onDown, true)
     document.addEventListener('keydown', onKey, true)
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onVis)
     setTimeout(() => pop.focus({ preventScroll: true }), 10)
   })
 }
